@@ -15,6 +15,9 @@
 # so we must NOT inject X-API-Key onto daemon requests — only onto browser
 # requests (which carry no X-Mac-Host-ID).
 :80 {
+	# Loopback only: Tailscale Serve (:443) is the way in, so the LAN never sees plain HTTP.
+	# Both families, because the deploy checks use localhost:80.
+	bind 127.0.0.1 ::1
 	# Daemon requests (have X-Mac-Host-ID): proxy through untouched, no key injection.
 	@daemon {
 		path /api/*
