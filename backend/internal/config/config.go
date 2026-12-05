@@ -291,7 +291,7 @@ type RiverConfig struct {
 //     on "off" unless UnsafeAllowOffMode is explicitly set (via
 //     EVENT_BUS_CADENCE_UNSAFE_ALLOW_OFF=true). Does NOT restore a
 //     direct write path. Real rollback is `git revert`, not a
-//     flag flip. See backend/internal/eventbus/README.md.
+//     flag flip.
 //   - "cutover": default. CadenceUpdater is the sole writer of the
 //     four cadence columns; InteractionRecorder inline-applies on
 //     fresh writes; queued deliveries are durable no-ops via the
@@ -343,8 +343,7 @@ const (
 // override is active AND cadence mode is actually "off". Safe to call
 // from non-test config load paths (Load, reload hooks). No-op when the
 // config is in a normal state. The WARN fields are a stable contract
-// for operator-facing alerting; do not rename them without updating
-// backend/internal/eventbus/README.md. Uses the zerolog package-level
+// for operator-facing alerting; do not rename them. Uses the zerolog package-level
 // logger directly (not internal/logger) to avoid a circular import —
 // internal/logger already depends on internal/config.
 func (c *EventBusConfig) MaybeWarnUnsafeOff() {

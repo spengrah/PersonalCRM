@@ -277,7 +277,7 @@ func TestSyncAPI_TriggerSync(t *testing.T) {
 // sync-state/log rows or the in-memory provider registry, with generic
 // GET-by-key 404 and malformed-id 400 framework contracts. Per
 // spec/README.md ("a generic framework-level contract... that no behavior
-// owns simply carries no marker") and the arc's leave-uncited sanction, no
+// owns carries no marker") and the arc's leave-uncited sanction, no
 // SET behavior is minted for this surface — the tests are still valuable
 // (they lock the read shapes) but deliberately carry no spec citation.
 func TestSyncAPI_ReadEndpoints(t *testing.T) {

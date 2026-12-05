@@ -93,7 +93,7 @@ func TestRematch_RiverUniqueOpts_DedupsByContactAndJobID(t *testing.T) {
 	require.NoError(t, publishWithSourceID(sourceB), "second publish (UniqueOpts dedup)")
 
 	// Two distinct event rows (source_id differs) — assert via the
-	// sqlc-generated repo query (core.md forbids raw SQL in Go).
+	// sqlc-generated repo query (raw_sql_static_test.go forbids raw SQL in Go).
 	envA, err := eventRepo.FindEventBySource(ctx, "manual", sourceA)
 	require.NoError(t, err)
 	require.NotNil(t, envA, "event A must persist")
@@ -104,7 +104,7 @@ func TestRematch_RiverUniqueOpts_DedupsByContactAndJobID(t *testing.T) {
 	// Only one river job for the (ContactID, RematchJobID) tuple.
 	// ByArgs with river:"unique" tags on ContactID + RematchJobID
 	// collapses the second InsertTx to the existing job. Count via
-	// sqlc-generated repo helper (raw SQL is forbidden by core.md).
+	// sqlc-generated repo helper (raw SQL is forbidden by raw_sql_static_test.go).
 	riverJobCount, err := eventRepo.CountRematchDispatcherJobs(ctx, contactID, jobID)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), riverJobCount, "River UniqueOpts{ByArgs} must dedupe the second enqueue")

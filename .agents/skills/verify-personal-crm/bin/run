@@ -2,14 +2,21 @@
 # Run a Playwright drive script against the verify instance and keep its
 # evidence. Creates .agents/log/verify/runs/<UTC timestamp>-<label>/, exports the
 # VERIFY_* variables plus VERIFY_EVIDENCE_DIR, runs the script with node, and
-# prints the evidence directory. The script imports ../lib/pw.mjs by absolute
-# path (see SKILL.md). Exit code is the script's.
+# prints the evidence directory. The script imports lib/pw.mjs by a relative or
+# absolute path. Exit code is the script's.
+# Refuses when bin/doctor fails, and when the script waits on networkidle or a
+# fixed sleep instead of rendered content.
 # Usage: bin/run <label> <script.mjs>
 set -euo pipefail
 source "$(dirname "$0")/_common.sh"
 [ $# -eq 2 ] || { echo "usage: bin/run <label> <script.mjs>" >&2; exit 2; }
 label="$(printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '-')"
 script="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+if grep -nE 'networkidle|waitForTimeout' "$script" >&2; then
+  echo "✗ run: wait for rendered content (locator.waitFor, page.waitForURL), not networkidle or waitForTimeout" >&2
+  exit 2
+fi
+doctor_out="$("$(dirname "$0")/doctor" 2>&1)" || { printf '%s\n' "$doctor_out" >&2; echo "✗ run: bin/doctor failed" >&2; exit 1; }
 evidence="$RUNS_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$label"
 mkdir -p "$evidence"
 cp "$script" "$evidence/drive.mjs"   # the exact script is part of the proof

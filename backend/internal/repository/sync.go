@@ -1073,7 +1073,7 @@ func (r *SyncRepository) DeleteMacHostSyncStatesTx(ctx context.Context, tx pgx.T
 // DeleteSyncStatesBySourceForTest hard-deletes external_sync_state rows for
 // the given source. TEST ONLY: sync-service tests use it for per-source
 // teardown; the SQL lives in sqlc so tests don't inline raw queries
-// (core.md rule 2).
+// (raw_sql_static_test.go).
 func (r *SyncRepository) DeleteSyncStatesBySourceForTest(ctx context.Context, source string) error {
 	_, err := r.queries.DeleteSyncStatesBySourceForTest(ctx, source)
 	return err

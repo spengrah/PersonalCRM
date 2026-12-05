@@ -11,13 +11,22 @@ version: "2"
 
 run:
   timeout: 10m
+  # Same as .golangci.yml: lint the integration-tagged test files too.
+  build-tags:
+    - integration_testdb
 
 linters:
   default: none
   enable:
     - forbidigo
     - dupl
+    - paralleltest
   settings:
+    # A new test calls t.Parallel(): Go finishes every serial test before the
+    # parallel ones start, so each serial test lengthens the run. A test that
+    # must stay serial (the migration runner) says why in //nolint:paralleltest.
+    paralleltest:
+      ignore-missing-subtests: true
     dupl:
       threshold: 100
     forbidigo:

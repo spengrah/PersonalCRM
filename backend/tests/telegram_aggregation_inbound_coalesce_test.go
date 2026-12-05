@@ -25,8 +25,8 @@ import (
 // Stripe-based IDs (testStripe=1) keep chat IDs disjoint from the
 // other two new integration tests (explicit-reply-bridge=2, source-
 // filter=3) and from the existing aggregation tests (chat IDs 100-303).
-// Cleanup uses the new sqlc-backed HardDelete helpers per core.md rule
-// 2 (no raw SQL in Go).
+// Cleanup uses the new sqlc-backed HardDelete helpers per raw_sql_static_test.go
+// (no raw SQL in Go).
 func TestAggregation_IncrementalInboundCoalesce(t *testing.T) {
 	t.Parallel()
 	messageRepo, interactionRepo, _, _, engine, database := setupAggregationTest(t)

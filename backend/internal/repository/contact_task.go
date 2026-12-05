@@ -667,7 +667,7 @@ func (r *ContactTaskRepository) GetContactTaskByIdempotencyKeyTx(ctx context.Con
 // CountRiverJobsByContactTask returns the number of river_job rows of
 // the given kind whose args contain contact_task_id = id. Test-only
 // helper backing integration-test assertions; the SQL lives in sqlc so
-// Go tests don't inline raw queries (core.md rule 2).
+// Go tests don't inline raw queries (raw_sql_static_test.go).
 func (r *ContactTaskRepository) CountRiverJobsByContactTask(ctx context.Context, kind string, contactTaskID uuid.UUID) (int64, error) {
 	return r.queries.CountRiverJobsByContactTask(ctx, db.CountRiverJobsByContactTaskParams{
 		Kind:          kind,

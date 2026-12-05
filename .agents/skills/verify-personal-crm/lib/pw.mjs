@@ -12,8 +12,15 @@
 //
 // Problems: uncaught page errors, console errors other than resource-load
 // failures, /api/v1 responses with status >= 500, failed check() calls, a
-// thrown script, and any request to a localhost port that is not this
-// instance's (a frontend compiled against the wrong API URL).
+// thrown script, any request to a localhost port that is not this instance's
+// (a frontend compiled against the wrong API URL), any request to another host
+// (the browser resolves no host name but localhost, so such a request fails), and any
+// request that triggers an external sync or sets time acceleration.
+//
+// Native dialogs (confirm, alert, prompt) are accepted and logged to
+// steps.jsonl. A script that registers its own 'dialog' listener handles them
+// instead. The default timeout is 60 s, because next dev compiles each route on
+// its first visit.
 
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
@@ -35,11 +42,14 @@ const require = createRequire(path.join(env('VERIFY_FRONTEND_DIR'), 'package.jso
 const { chromium, devices } = require('playwright')
 
 export async function session({ device } = {}) {
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1'],
+  })
   const context = await browser.newContext({
     baseURL: BASE_URL,
     ...(device ? devices[device] : { viewport: { width: 1280, height: 900 } }),
   })
+  context.setDefaultTimeout(60_000)
   await context.tracing.start({ screenshots: true, snapshots: true })
   const page = await context.newPage()
 
@@ -60,9 +70,20 @@ export async function session({ device } = {}) {
   })
   page.on('request', req => {
     const u = new URL(req.url())
-    if (['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) && u.port && !OUR_PORTS.has(u.port)) {
-      problems.push({ kind: 'foreign-port', message: `${req.method()} ${req.url()}` })
+    const message = `${req.method()} ${req.url()}`
+    if (!u.protocol.startsWith('http')) return
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) {
+      problems.push({ kind: 'external-host', message })
+    } else if (u.port && !OUR_PORTS.has(u.port)) {
+      problems.push({ kind: 'foreign-port', message })
+    } else if (req.method() === 'POST' && /^\/api\/v1\/(sync\/[^/]+\/trigger|system\/time\/acceleration)$/.test(u.pathname)) {
+      problems.push({ kind: 'forbidden-route', message })
     }
+  })
+  page.on('dialog', async dialog => {
+    if (page.listenerCount('dialog') > 1) return
+    log('steps.jsonl', { time: new Date().toISOString(), dialog: dialog.type(), message: dialog.message(), accepted: true })
+    await dialog.accept()
   })
   page.on('response', async res => {
     const u = new URL(res.url())

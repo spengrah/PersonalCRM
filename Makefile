@@ -1,6 +1,6 @@
 # Personal CRM Makefile
 
-.PHONY: help setup dev dev-seed staging-reset tours qa-sanity build crm-admin mac-daemon test test-daemon-local clean docker-up docker-down docker-reset test-cadence-ultra test-cadence-fast model-prices-sync model-prices-apply qa-cost-assert prod staging accelerated testing start start-local stop restart reload status dev-stop dev-restart dev-api-stop dev-api-start dev-api-restart ci-build-backend ci-build-frontend ci-build ci-test test-e2e test-e2e-local e2e-db e2e-env e2e-pg-ensure e2e-ports-free deploy-mac promote setup-pi setup-mac-deploy dev-native postgres-native sqlc smoke-test test-deploy-scripts test-name-model worktree-env worktree-deps test-integration-fast test-integration-slow test-clean-clones worktree-test-pg-ensure test-pg-teardown test-pg-reap test-pg-smoke lint-ingest-registry spec-lint spec-coverage spec-drift api-types api-types-check api-docs api-docs-check contact-queries contact-queries-check sqlc-params-check
+.PHONY: help setup dev dev-seed staging-reset tours qa-sanity build crm-admin mac-daemon test test-daemon-local clean docker-up docker-down docker-reset test-cadence-ultra test-cadence-fast model-prices-sync model-prices-apply qa-cost-assert prod staging accelerated testing start start-local stop restart reload status dev-stop dev-restart dev-api-stop dev-api-start dev-api-restart ci-build-backend ci-build-frontend ci-build ci-test test-e2e test-e2e-local e2e-db e2e-env e2e-pg-ensure e2e-ports-free deploy-mac promote setup-pi setup-mac-deploy dev-native postgres-native sqlc smoke-test test-deploy-scripts test-name-model worktree-env worktree-deps test-integration-fast test-integration-slow test-clean-clones worktree-test-pg-ensure test-pg-teardown test-pg-reap test-pg-smoke lint-ingest-registry spec-lint spec-coverage spec-drift api-types api-types-check api-docs api-docs-check contact-queries contact-queries-check sqlc-params-check sqlc-check
 
 # Repo root (supports running make from subdirectories).
 REPO_ROOT := $(shell git rev-parse --show-toplevel)
@@ -568,7 +568,7 @@ lint-fix:
 	@cd backend && $(GOLANGCI_LINT) run --fix ./...
 
 # Lint the behavior SSOT corpus (spec/*.yaml) against the schema in
-# spec/README.md. Standalone target (NOT a `lint` prerequisite): the pre-push
+# backend/internal/spec. Standalone target (NOT a `lint` prerequisite): the pre-push
 # LINT lane runs it as its own entry, so chaining it into `lint` would
 # double-run it in that lane.
 spec-lint: ## Lint the behavior spec corpus (spec/*.yaml)
@@ -679,6 +679,16 @@ sqlc-params-check: ## Fail if generated sqlc code has unnamed params (Column1, d
 		exit 1; \
 	fi && \
 	echo "✅ No unnamed sqlc params"
+
+# sqlc diff regenerates in memory and compares with the committed files, so it
+# never touches the tree. It fails when a query or schema changed without
+# `make sqlc`, or when the generated code was hand-edited.
+sqlc-check: ## Fail if generated sqlc code drifted from the queries (non-mutating)
+	@cd backend && if ! go tool sqlc diff; then \
+		echo "❌ Generated sqlc code is stale — run 'make sqlc' and commit"; \
+		exit 1; \
+	fi && \
+	echo "✅ Generated sqlc code is in sync"
 
 api-build:
 	@echo "Building API server..."

@@ -7,7 +7,8 @@
 # `next dev` already running from this frontend/ (two dev servers would fight
 # over frontend/.next).
 #
-# Knobs: VERIFY_SLOT (port/DB slot), VERIFY_SEED_PROFILE (default: standard).
+# Knobs: VERIFY_SLOT (port/DB slot; set it when another checkout's instance
+# holds this one's ports), VERIFY_SEED_PROFILE (default: standard).
 set -euo pipefail
 source "$(dirname "$0")/_common.sh"
 
@@ -36,6 +37,7 @@ done
 [ -x "$REPO_ROOT/frontend/node_modules/.bin/next" ] || fail "frontend dependencies missing. Run: make worktree-deps (main checkout: cd frontend && bun install --frozen-lockfile)"
 
 mkdir -p "$INSTANCE_DIR" "$RUNS_DIR"
+echo "slot=$VERIFY_SLOT" > "$INSTANCE_DIR/meta"   # every later helper reads it
 echo "slot $VERIFY_SLOT: frontend :$VERIFY_FRONTEND_PORT, backend :$VERIFY_BACKEND_PORT, db $VERIFY_DB_NAME"
 
 # Backend environment: the E2E testing env file, never the real .env.
@@ -105,5 +107,5 @@ wait_for backend "$VERIFY_API_URL/health" 120 "$INSTANCE_DIR/backend.pid"
 # The first request compiles the route; 240s matches playwright.config.ts.
 wait_for frontend "$VERIFY_BASE_URL/dashboard" 240 "$INSTANCE_DIR/frontend.pid"
 
-printf 'commit=%s\nstarted=%s\nslot=%s\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$VERIFY_SLOT" > "$INSTANCE_DIR/meta"
+printf 'commit=%s\nstarted=%s\n' "$commit" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$INSTANCE_DIR/meta"
 echo "✓ ready: $VERIFY_BASE_URL (api $VERIFY_API_URL)"

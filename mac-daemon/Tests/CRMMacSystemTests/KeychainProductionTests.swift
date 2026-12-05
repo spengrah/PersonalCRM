@@ -17,7 +17,7 @@ final class KeychainProductionTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        try XCTSkipIf(ProcessInfo.processInfo.environment["CI"] == "true",
+        try XCTSkipIf(ProcessInfo.processInfo.environment["CI", default: ""].isEmpty == false,
                       "Keychain production tests skipped in CI")
     }
 

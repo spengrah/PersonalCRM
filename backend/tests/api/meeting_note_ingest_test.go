@@ -3103,7 +3103,7 @@ func TestResolveLink_TargetMissingReturns404(t *testing.T) {
 
 	// Hard-delete eventA via the test-only repository helper
 	// (calendar_event has no soft-delete column; raw SQL in Go is
-	// banned by core.md absolute rule 2).
+	// banned by raw_sql_static_test.go).
 	ctx := t.Context()
 	require.NoError(t, env.calendarRepo.TestHardDeleteByID(ctx, eventA))
 
@@ -3276,7 +3276,7 @@ func TestListNeedsAttention_TargetMissingProjection(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 
 	// Hard-delete eventA so its snapshot entry becomes a stale pointer.
-	// Uses the test-only repository helper per core.md absolute rule 2
+	// Uses the test-only repository helper per raw_sql_static_test.go
 	// ("no raw SQL in Go").
 	ctx := t.Context()
 	require.NoError(t, env.calendarRepo.TestHardDeleteByID(ctx, eventA))
@@ -3379,8 +3379,8 @@ func TestResolveLink_PhoneCallTargetMissingReturns404(t *testing.T) {
 	require.Equal(t, repository.LinkageStateConflictPending, row.LinkageState)
 
 	// Hard-delete the phone_call so the snapshot entry becomes a stale
-	// pointer. Uses the test-only repository helper per core.md absolute
-	// rule 2 ("no raw SQL in Go").
+	// pointer. Uses the test-only repository helper per raw_sql_static_test.go
+	// ("no raw SQL in Go").
 	ctx := t.Context()
 	pc, err := env.phoneCallRepo.GetCallByID(ctx, callID)
 	require.NoError(t, err)

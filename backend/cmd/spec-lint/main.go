@@ -1,6 +1,5 @@
 // spec-lint validates the behavior SSOT corpus (spec/*.yaml) against the
-// schema and check list defined in spec/README.md, using the parser/validator
-// in internal/spec. Operator/CI tool; not deployed with the production
+// schema and checks defined by the parser/validator in internal/spec. Operator/CI tool; not deployed with the production
 // service.
 //
 // Usage:
