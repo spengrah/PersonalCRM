@@ -1498,6 +1498,31 @@ func (q *Queries) SyntheticCountTelegramMessagesInPeerBand(ctx context.Context, 
 	return count, err
 }
 
+const SyntheticCountTelegramPeersInPeerBand = `-- name: SyntheticCountTelegramPeersInPeerBand :one
+SELECT COUNT(*) FROM telegram_peer
+WHERE user_id >= $1
+  AND user_id < $2
+`
+
+type SyntheticCountTelegramPeersInPeerBandParams struct {
+	BandStart int64 `json:"band_start"`
+	BandEnd   int64 `json:"band_end"`
+}
+
+// Harness setup collision detection: count telegram_peer rows whose user_id
+// falls in this namespace's reserved peer band [band_start, band_end). Telegram
+// ingest writes the peer's identity before the message, so a seed that stopped
+// between the two leaves an identity with no telegram_message row, which the
+// telegram_message band check misses. A non-zero count means the band is
+// occupied, so NewHarness re-salts rather than let a later seed read another
+// seed's identity.
+func (q *Queries) SyntheticCountTelegramPeersInPeerBand(ctx context.Context, arg SyntheticCountTelegramPeersInPeerBandParams) (int64, error) {
+	row := q.db.QueryRow(ctx, SyntheticCountTelegramPeersInPeerBand, arg.BandStart, arg.BandEnd)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const SyntheticCountUnfinalizedMessagingAggregateJobs = `-- name: SyntheticCountUnfinalizedMessagingAggregateJobs :one
 SELECT COUNT(*) FROM river_job
 WHERE finalized_at IS NULL
@@ -2295,6 +2320,27 @@ DELETE FROM telegram_peer WHERE user_id = ANY($1::bigint[])
 // only by user_id).
 func (q *Queries) SyntheticDeleteTelegramPeersByUserIds(ctx context.Context, userIds []int64) (int64, error) {
 	result, err := q.db.Exec(ctx, SyntheticDeleteTelegramPeersByUserIds, userIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const SyntheticDeleteTelegramPeersInPeerBand = `-- name: SyntheticDeleteTelegramPeersInPeerBand :execrows
+DELETE FROM telegram_peer WHERE user_id >= $1 AND user_id < $2
+`
+
+type SyntheticDeleteTelegramPeersInPeerBandParams struct {
+	BandStart int64 `json:"band_start"`
+	BandEnd   int64 `json:"band_end"`
+}
+
+// Namespace cleanup: delete the telegram_peer identities whose user_id falls in
+// this namespace's reserved peer band [band_start, band_end). telegram_peer has
+// no namespace column, and the band derives from the namespace alone, so
+// stateless cleanup reaches every identity the namespace's replays wrote.
+func (q *Queries) SyntheticDeleteTelegramPeersInPeerBand(ctx context.Context, arg SyntheticDeleteTelegramPeersInPeerBandParams) (int64, error) {
+	result, err := q.db.Exec(ctx, SyntheticDeleteTelegramPeersInPeerBand, arg.BandStart, arg.BandEnd)
 	if err != nil {
 		return 0, err
 	}

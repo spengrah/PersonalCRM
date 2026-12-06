@@ -2,52 +2,32 @@
 -- identity (migration 108). Sparse enrichment, startup batch matching and
 -- Telegram rematch read peer identity only through these queries.
 
--- name: NextTelegramPeerObservation :one
--- Takes the next receipt-order value. A source takes one when it receives
--- identity data, before it writes that data, so the order of receipt and not
--- the order of writing decides between two identities.
-SELECT nextval('telegram_peer_observation_seq')::bigint AS observed_seq;
-
 -- name: UpsertTelegramPeer :exec
--- The one writer of telegram_peer. The incoming identity replaces the stored
--- one when its rank is at least the stored rank, compared left to right:
--- authoritative over sparse; among authoritative identities the later
--- received; then a username, a phone, a first name and a last name (blank
--- counts as absent); then the later received. So an authoritative identity is
--- kept verbatim, empty fields included, and a sparse write never replaces it
--- (TGM-017). observed_seq is the receipt-order value the source took when it
--- received the identity; a write that gives none is ordered when written.
+-- The one writer of telegram_peer, offered only the identity a source itself
+-- carried. An authoritative identity (a full tg.User) is written verbatim,
+-- empty fields included, and the later write wins. A sparse identity (a
+-- reduced tg.User, or no tg.User) only fills fields that are blank in a stored
+-- identity that is not authoritative, inserts a row when none exists, and
+-- never replaces an authoritative identity (TGM-017). Two authoritative writes
+-- that land out of receipt order leave the earlier-received identity until
+-- the next full tg.User arrives; that stale identity is accepted.
 INSERT INTO telegram_peer (
-    user_id, username, first_name, last_name, phone, entity_resolved, observed_seq, updated_at
+    user_id, username, first_name, last_name, phone, entity_resolved, updated_at
 ) VALUES (
-    @user_id, @username, @first_name, @last_name, @phone, @entity_resolved,
-    COALESCE(sqlc.narg(observed_seq)::bigint, nextval('telegram_peer_observation_seq')), NOW()
+    @user_id, @username, @first_name, @last_name, @phone, @entity_resolved, NOW()
 )
 ON CONFLICT (user_id) DO UPDATE SET
-    username = EXCLUDED.username,
-    first_name = EXCLUDED.first_name,
-    last_name = EXCLUDED.last_name,
-    phone = EXCLUDED.phone,
+    username = CASE WHEN EXCLUDED.entity_resolved THEN EXCLUDED.username
+                    ELSE COALESCE(NULLIF(telegram_peer.username, ''), EXCLUDED.username) END,
+    first_name = CASE WHEN EXCLUDED.entity_resolved THEN EXCLUDED.first_name
+                      ELSE COALESCE(NULLIF(telegram_peer.first_name, ''), EXCLUDED.first_name) END,
+    last_name = CASE WHEN EXCLUDED.entity_resolved THEN EXCLUDED.last_name
+                     ELSE COALESCE(NULLIF(telegram_peer.last_name, ''), EXCLUDED.last_name) END,
+    phone = CASE WHEN EXCLUDED.entity_resolved THEN EXCLUDED.phone
+                 ELSE COALESCE(NULLIF(telegram_peer.phone, ''), EXCLUDED.phone) END,
     entity_resolved = EXCLUDED.entity_resolved,
-    observed_seq = EXCLUDED.observed_seq,
     updated_at = NOW()
-WHERE ROW(
-    EXCLUDED.entity_resolved,
-    CASE WHEN EXCLUDED.entity_resolved THEN EXCLUDED.observed_seq ELSE 0 END,
-    COALESCE(EXCLUDED.username, '') <> '',
-    COALESCE(EXCLUDED.phone, '') <> '',
-    COALESCE(EXCLUDED.first_name, '') <> '',
-    COALESCE(EXCLUDED.last_name, '') <> '',
-    EXCLUDED.observed_seq
-) >= ROW(
-    telegram_peer.entity_resolved,
-    CASE WHEN telegram_peer.entity_resolved THEN telegram_peer.observed_seq ELSE 0 END,
-    COALESCE(telegram_peer.username, '') <> '',
-    COALESCE(telegram_peer.phone, '') <> '',
-    COALESCE(telegram_peer.first_name, '') <> '',
-    COALESCE(telegram_peer.last_name, '') <> '',
-    telegram_peer.observed_seq
-);
+WHERE EXCLUDED.entity_resolved OR NOT telegram_peer.entity_resolved;
 
 -- name: GetTelegramPeer :one
 -- The peer's best-known identity, used by the live-message handler to fill a

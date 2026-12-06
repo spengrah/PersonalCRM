@@ -297,16 +297,17 @@ behaviors:
     then:
       - when the update carried no authoritative peer entity, missing peer fields are filled from the peer's best-known identity
       - when the update carried a full peer entity it is trusted verbatim, including empty fields that signal a user-removed value
+      - a message whose peer entity is reduced (min), which Telegram sends with fields left out, keeps the fields it carried, and only the fields it lacks are filled
       - key: reduced-entity-not-authoritative
-        text: a reduced (min) peer entity that a message carries, which Telegram sends with fields left out, is not authoritative and never replaces an authoritative identity
-      - key: reduced-entity-outranks-sparse
-        text: a message's reduced peer entity is ranked against the peer's stored identity before the message is filled from it, so its fields outrank a stored sparse identity that lacks them and the message is stored and matched with them
+        text: a reduced peer entity that a message carries is not authoritative and never replaces an authoritative identity
+      - key: reduced-entity-fills-sparse-username
+        text: when the peer's stored identity is not authoritative and has no username, a message whose reduced peer entity carries a username is stored and matched with it, and that username becomes the peer's best-known username
       - a reduced peer entity that the dialog list carries is not authoritative either
-      - a peer's best-known identity has one home, written by dialog discovery and by every stored message; an authoritative identity is kept verbatim and a sparse one never replaces it
-      - key: later-received-identity-wins
-        text: of two authoritative identities for a peer, the one the app received later wins, whatever the sent time of the message that carried it or the order in which the two are written, an edit of an old message included
-      - the order of receipt comes from a database sequence that each source reads when it receives the data, so changing time acceleration cannot reorder identities
-    provenance: [MessageHandler.resolvePeerIdentity, MessageHandler.enrichSparseEntity, ParseMessage PeerEntityResolved, userIdentity, TelegramMessageRepository.NextPeerObservation, TelegramMessageRepository.UpsertPeerIdentity, receiptOrdered, UpsertTelegramPeer, GetTelegramPeer]
+      - a peer's best-known identity has one home, written by dialog discovery and by every stored message; an authoritative identity is written verbatim, and a sparse identity only fills blank fields of a stored identity that is not authoritative
+      - only the fields a source itself carried are written to the peer's best-known identity; fields a message was filled with from it are never written back
+      - key: later-authoritative-identity-wins
+        text: of two authoritative identities for a peer, the one written later wins, whatever the sent time of the message that carried it, an edit of an old message included
+    provenance: [MessageHandler.enrichSparseEntity, ParseMessage PeerEntityResolved, ParsedMessage.ObservedPeer, userIdentity, TelegramMessageRepository.UpsertMessage, TelegramMessageRepository.UpsertPeerIdentity, UpsertTelegramPeer, GetTelegramPeer]
 
   - id: TGM-018
     title: Edits re-store the message text
@@ -498,11 +499,13 @@ behaviors:
     then:
       - dialogs are discovered as private chats and regular groups, skipping self, bots, and channels
       - key: dialog-list-records-peer-identity
-        text: every private dialog's peer identity from the dialog list is recorded, whether or not the dialog is inside the backfill window; the window still decides which dialogs are backfilled
+        text: every private dialog's peer identity from the dialog list is recorded, whether or not the dialog is inside the backfill window
+      - the backfill window still decides which dialogs are backfilled
       - key: dialog-identity-recorded-without-history
         text: the dialog list is read and its peer identities recorded on every connect, also when no history backfill runs
-      - key: dialog-discovery-independent-of-history-config
-        text: dialog discovery reads neither the chat configs nor the backfill-since date, so a failure to read either never stops it from recording peer identities
+      - key: dialog-discovery-survives-unreadable-backfill-since
+        text: an unreadable backfill-since date does not stop dialog discovery from recording peer identities
+      - dialog discovery runs before the chat configs are read, so a failure to read them does not stop it either
       - key: history-backfill-gated
         text: history backfill runs only when some chat config is not yet backfill-complete or no chat config exists
       - only effectively-tracked chats are backfilled; the rest are marked complete without fetching

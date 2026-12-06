@@ -9,8 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gotd/td/telegram/query"
-	"github.com/gotd/td/telegram/query/dialogs"
-	"github.com/gotd/td/telegram/query/messages"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"github.com/rs/zerolog/log"
@@ -223,15 +221,13 @@ func (b *Backfiller) BackfillChat(ctx context.Context, chatID int64) error {
 }
 
 // discoverDialogs reads the dialog list. It records the peer identity of every
-// private, non-self, non-bot dialog, ordered by the receipt of the page that
-// carried it, and returns the private and group dialogs. It needs neither the
-// backfill horizon nor any chat config, so identity discovery runs whatever
-// the history configuration; backfillDialogs applies the horizon. It writes
-// no chat config.
+// private, non-self, non-bot dialog, and returns the private and group
+// dialogs. It needs neither the backfill horizon nor any chat config, so
+// identity discovery runs whatever the history configuration; backfillDialogs
+// applies the horizon. It writes no chat config.
 func (b *Backfiller) discoverDialogs(ctx context.Context) ([]discoveredDialog, error) {
-	var pageSeq int64
-	pages := query.NewQuery(b.api).GetDialogs()
-	iter := dialogs.NewIterator(dialogs.QueryFunc(receiptOrdered(b.messageRepo, pages.Query, &pageSeq)), backfillBatchSize)
+	q := query.NewQuery(b.api)
+	iter := q.GetDialogs().BatchSize(backfillBatchSize).Iter()
 
 	var discovered []discoveredDialog
 
@@ -256,7 +252,7 @@ func (b *Backfiller) discoverDialogs(ctx context.Context) ([]discoveredDialog, e
 				// Record the peer's identity for every private dialog, in
 				// the backfill window or not, so later sparse messages from
 				// the peer can be identified and matched.
-				b.recordPeerIdentity(ctx, u, pageSeq)
+				b.recordPeerIdentity(ctx, u)
 			}
 
 			discovered = append(discovered, discoveredDialog{peer: peer, lastDate: lastDate, config: repository.UpsertTelegramChatConfigParams{
@@ -307,36 +303,11 @@ func (b *Backfiller) discoverDialogs(ctx context.Context) ([]discoveredDialog, e
 }
 
 // recordPeerIdentity offers the identity the dialog list carried for a peer
-// to the peer-identity table, ordered by observedSeq, the receipt order of the
-// page that carried it. A failure is logged and does not stop dialog
+// to the peer-identity table. A failure is logged and does not stop dialog
 // discovery.
-func (b *Backfiller) recordPeerIdentity(ctx context.Context, user *tg.User, observedSeq int64) {
-	identity := userIdentity(user)
-	identity.ObservedSeq = &observedSeq
-	if err := b.messageRepo.UpsertPeerIdentity(ctx, identity); err != nil {
+func (b *Backfiller) recordPeerIdentity(ctx context.Context, user *tg.User) {
+	if err := b.messageRepo.UpsertPeerIdentity(ctx, userIdentity(user)); err != nil {
 		log.Warn().Err(err).Int64("user_id", user.ID).Msg("telegram: failed to record dialog peer identity")
-	}
-}
-
-// receiptOrdered wraps a page query of a gotd iterator so that each page,
-// once received, takes a receipt-order value for the peer identities it
-// carries (TelegramMessageRepository.NextPeerObservation). *seq holds the
-// value of the page received last, which is the page the iterator's current
-// element comes from: an iterator requests the next page only once it has
-// returned every element of the current one.
-func receiptOrdered[Req, Resp any](repo *repository.TelegramMessageRepository, page func(context.Context, Req) (Resp, error), seq *int64) func(context.Context, Req) (Resp, error) {
-	return func(ctx context.Context, req Req) (Resp, error) {
-		resp, err := page(ctx, req)
-		if err != nil {
-			return resp, err
-		}
-		n, err := repo.NextPeerObservation(ctx)
-		if err != nil {
-			var zero Resp
-			return zero, fmt.Errorf("take peer observation order: %w", err)
-		}
-		*seq = n
-		return resp, nil
 	}
 }
 
@@ -347,14 +318,15 @@ func (b *Backfiller) backfillChatWithPeer(ctx context.Context, chat repository.T
 		Bool("has_cursor", chat.BackfillCursor != nil).
 		Msg("telegram: backfilling chat")
 
-	var pageSeq int64
-	pages := query.NewQuery(b.api).Messages().GetHistory(peer)
-	iter := messages.NewIterator(messages.QueryFunc(receiptOrdered(b.messageRepo, pages.Query, &pageSeq)), backfillBatchSize)
+	q := query.NewQuery(b.api)
+	historyBuilder := q.Messages().GetHistory(peer).BatchSize(backfillBatchSize)
 
 	if chat.BackfillCursor != nil {
-		iter = iter.OffsetID(int(*chat.BackfillCursor))
+		historyBuilder = historyBuilder.OffsetID(int(*chat.BackfillCursor))
 	}
 	// Fresh backfill: no offset — start from newest, stop at sinceUnix in the loop
+
+	iter := historyBuilder.Iter()
 	messageCount := 0
 	cursorCount := 0
 
@@ -379,8 +351,6 @@ func (b *Backfiller) backfillChatWithPeer(ctx context.Context, chat repository.T
 			continue
 		}
 
-		observedSeq := pageSeq
-		parsed.PeerObservedSeq = &observedSeq
 		if _, err := b.messageRepo.UpsertMessage(ctx, parsedToUpsertParams(parsed)); err != nil {
 			log.Warn().Err(err).
 				Int64("chat_id", chat.TelegramChatID).

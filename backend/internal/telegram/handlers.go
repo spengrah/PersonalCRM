@@ -94,9 +94,7 @@ func (h *MessageHandler) HandleNewMessage(ctx context.Context, e tg.Entities, up
 		}
 	}
 
-	if err := h.resolvePeerIdentity(ctx, parsed); err != nil {
-		return err
-	}
+	h.enrichSparseEntity(ctx, parsed)
 
 	if _, err := h.messageRepo.UpsertMessage(ctx, parsedToUpsertParams(parsed)); err != nil {
 		return fmt.Errorf("upsert message: %w", err)
@@ -154,9 +152,7 @@ func (h *MessageHandler) HandleEditMessage(ctx context.Context, e tg.Entities, u
 		}
 	}
 
-	if err := h.resolvePeerIdentity(ctx, parsed); err != nil {
-		return err
-	}
+	h.enrichSparseEntity(ctx, parsed)
 
 	if _, err := h.messageRepo.UpsertMessage(ctx, parsedToUpsertParams(parsed)); err != nil {
 		return fmt.Errorf("upsert edited message: %w", err)
@@ -263,43 +259,18 @@ func EffectiveTracked(status string, memberCount *int32, groupMaxMembers int) bo
 	}
 }
 
-// resolvePeerIdentity settles the peer fields a live update is stored and
-// matched with. It takes the update's receipt order, offers the identity the
-// update itself carried to the peer-identity table, and only then fills a
-// sparse message from the peer's best-known identity. Offering before filling
-// keeps what the update carried apart from what the table supplies, so the
-// table ranks the update's own fields: a reduced user's username outranks a
-// stored sparse identity without one, and a stored authoritative identity,
-// empty fields included, still outranks a reduced user. The message store
-// that follows offers the filled fields with the same receipt order; they are
-// the table's own best-known identity, so that offer changes nothing.
+// enrichSparseEntity fills the peer entity fields a message lacks from the
+// peer's best-known identity in the peer-identity table, which dialog
+// discovery and earlier messages fill, but ONLY when the parser reports that
+// no full tg.User was resolved from the update's entities
+// (PeerEntityResolved=false): the update carried no tg.User, or a reduced
+// one whose own fields are kept. If the update carried a full tg.User, we
+// trust its field values — including empty ones, which indicate user removal.
+// The filled fields are stored on the message and used to match it; the
+// message store offers the peer-identity table only ParsedMessage.ObservedPeer.
 //
 // Called after ParseMessage + shouldTrackChat gate, before UpsertMessage.
-func (h *MessageHandler) resolvePeerIdentity(ctx context.Context, parsed *ParsedMessage) error {
-	if parsed.PeerUserID == nil {
-		return nil
-	}
-	seq, err := h.messageRepo.NextPeerObservation(ctx)
-	if err != nil {
-		return fmt.Errorf("take peer observation order: %w", err)
-	}
-	parsed.PeerObservedSeq = &seq
-	if err := h.messageRepo.UpsertPeerIdentity(ctx, parsed.peerIdentity()); err != nil {
-		return fmt.Errorf("record peer identity: %w", err)
-	}
-	h.enrichSparseEntity(ctx, parsed)
-	return nil
-}
-
-// enrichSparseEntity fills peer entity fields on a ParsedMessage using the
-// peer's best-known identity from the peer-identity table, which dialog
-// discovery and earlier messages fill, but ONLY when the parser
-// reports that no full tg.User was resolved from the update's
-// entities (PeerEntityResolved=false). If the update carried a tg.User, we
-// trust its field values — including empty ones, which indicate user removal.
-//
-// Called by resolvePeerIdentity once the update's own identity is offered to
-// the peer-identity table. Errors log at debug and do not fail ingest.
+// Errors log at debug and do not fail ingest.
 func (h *MessageHandler) enrichSparseEntity(ctx context.Context, parsed *ParsedMessage) {
 	if parsed == nil || parsed.PeerUserID == nil {
 		return
@@ -315,14 +286,17 @@ func (h *MessageHandler) enrichSparseEntity(ctx context.Context, parsed *ParsedM
 	if entity == nil {
 		return // no cached data — proceed as-is
 	}
-	// The update carried no authoritative entity: either no tg.User or a
-	// reduced one. The stored identity has already ranked the update's own
-	// fields (resolvePeerIdentity), so it is the best-known identity, empty
-	// authoritative fields included. Straight assignment from it.
-	parsed.PeerUsername = entity.PeerUsername
-	parsed.PeerFirstName = entity.PeerFirstName
-	parsed.PeerLastName = entity.PeerLastName
-	parsed.PeerPhone = entity.PeerPhone
+	fillMissing(&parsed.PeerUsername, entity.PeerUsername)
+	fillMissing(&parsed.PeerFirstName, entity.PeerFirstName)
+	fillMissing(&parsed.PeerLastName, entity.PeerLastName)
+	fillMissing(&parsed.PeerPhone, entity.PeerPhone)
+}
+
+// fillMissing sets *field to known when the message carried no value.
+func fillMissing(field **string, known *string) {
+	if *field == nil {
+		*field = known
+	}
 }
 
 func parsedToUpsertParams(p *ParsedMessage) repository.UpsertTelegramMessageParams {
@@ -343,7 +317,7 @@ func parsedToUpsertParams(p *ParsedMessage) repository.UpsertTelegramMessagePara
 		PeerLastName:       p.PeerLastName,
 		PeerPhone:          p.PeerPhone,
 		PeerEntityResolved: p.PeerEntityResolved,
-		PeerObservedSeq:    p.PeerObservedSeq,
+		PeerObserved:       p.ObservedPeer,
 	}
 }
 

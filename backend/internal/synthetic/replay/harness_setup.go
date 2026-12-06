@@ -508,6 +508,14 @@ func BandsFree(ctx context.Context, support *repository.SyntheticSupportReposito
 	if err != nil {
 		return false, fmt.Errorf("bare-peer band collision check: %w", err)
 	}
+	// Telegram ingest writes a peer's identity to telegram_peer before the
+	// message itself, so a seed that stopped between the two leaves an identity
+	// the telegram_message check misses, and a later seed reusing the peer id
+	// would read its username.
+	peerIdentityOccupied, err := support.CountTelegramPeersInPeerBand(ctx, gen.PeerBandStart(), gen.PeerBandEnd())
+	if err != nil {
+		return false, fmt.Errorf("peer-identity band collision check: %w", err)
+	}
 	phonePrefix := gen.SyntheticPhonePrefix()
 	methodPhones, err := support.CountContactMethodsByValueNormalizedPrefix(ctx, phonePrefix)
 	if err != nil {
@@ -527,7 +535,7 @@ func BandsFree(ctx context.Context, support *repository.SyntheticSupportReposito
 	if err != nil {
 		return false, fmt.Errorf("phone-band collision check (external_contact phones): %w", err)
 	}
-	return peerOccupied == 0 && chatConfigOccupied == 0 && barePeerOccupied == 0 &&
+	return peerOccupied == 0 && chatConfigOccupied == 0 && barePeerOccupied == 0 && peerIdentityOccupied == 0 &&
 		methodPhones == 0 && identityPhones == 0 && candidatePhones == 0, nil
 }
 

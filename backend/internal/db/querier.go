@@ -2018,13 +2018,6 @@ type Querier interface {
 	MarkWhatsAppHistoryNotificationFailed(ctx context.Context, arg MarkWhatsAppHistoryNotificationFailedParams) (int64, error)
 	// Whether any row holds the guid, soft-deleted or not.
 	MessagesMessageGuidExists(ctx context.Context, guid string) (bool, error)
-	// Queries on telegram_peer, the one home of each Telegram peer's best-known
-	// identity (migration 108). Sparse enrichment, startup batch matching and
-	// Telegram rematch read peer identity only through these queries.
-	// Takes the next receipt-order value. A source takes one when it receives
-	// identity data, before it writes that data, so the order of receipt and not
-	// the order of writing decides between two identities.
-	NextTelegramPeerObservation(ctx context.Context) (int64, error)
 	// TEST-ONLY. Calls the live normalize_contact_method_value function so the
 	// C6 parity test can compare the Go mirror against the actual SQL that the
 	// unique index is enforced over. Raw SQL is banned in Go including tests
@@ -2580,6 +2573,14 @@ type Querier interface {
 	// (probabilistic collision), so NewHarness re-salts the namespace or fails loudly
 	// rather than risking a cross-namespace cleanup wipe.
 	SyntheticCountTelegramMessagesInPeerBand(ctx context.Context, arg SyntheticCountTelegramMessagesInPeerBandParams) (int64, error)
+	// Harness setup collision detection: count telegram_peer rows whose user_id
+	// falls in this namespace's reserved peer band [band_start, band_end). Telegram
+	// ingest writes the peer's identity before the message, so a seed that stopped
+	// between the two leaves an identity with no telegram_message row, which the
+	// telegram_message band check misses. A non-zero count means the band is
+	// occupied, so NewHarness re-salts rather than let a later seed read another
+	// seed's identity.
+	SyntheticCountTelegramPeersInPeerBand(ctx context.Context, arg SyntheticCountTelegramPeersInPeerBandParams) (int64, error)
 	// Settle Gate B (part 2): the messaging_aggregate_for_contact job keys on
 	// (contact_id, source) in its args, NOT event_id, so it is invisible to the
 	// event-scoped Gate B query above. Counts unfinalized aggregate jobs for this
@@ -2789,6 +2790,11 @@ type Querier interface {
 	// exact tracked peer user ids (telegram_peer has no namespace column — keyed
 	// only by user_id).
 	SyntheticDeleteTelegramPeersByUserIds(ctx context.Context, userIds []int64) (int64, error)
+	// Namespace cleanup: delete the telegram_peer identities whose user_id falls in
+	// this namespace's reserved peer band [band_start, band_end). telegram_peer has
+	// no namespace column, and the band derives from the namespace alone, so
+	// stateless cleanup reaches every identity the namespace's replays wrote.
+	SyntheticDeleteTelegramPeersInPeerBand(ctx context.Context, arg SyntheticDeleteTelegramPeersInPeerBandParams) (int64, error)
 	// Cleanup: the anarlog_title candidates the PRODUCT derives from a namespace's own
 	// meeting notes. Resolving an orphan session ("Log as impromptu") upserts one weak
 	// candidate per unmatched title token, keyed by (session_uuid, token) with the
@@ -3643,14 +3649,17 @@ type Querier interface {
 	UpsertTelegramChannelState(ctx context.Context, arg UpsertTelegramChannelStateParams) (*TelegramChannelState, error)
 	UpsertTelegramChatConfig(ctx context.Context, arg UpsertTelegramChatConfigParams) (*TelegramChatConfig, error)
 	UpsertTelegramMessage(ctx context.Context, arg UpsertTelegramMessageParams) (*TelegramMessage, error)
-	// The one writer of telegram_peer. The incoming identity replaces the stored
-	// one when its rank is at least the stored rank, compared left to right:
-	// authoritative over sparse; among authoritative identities the later
-	// received; then a username, a phone, a first name and a last name (blank
-	// counts as absent); then the later received. So an authoritative identity is
-	// kept verbatim, empty fields included, and a sparse write never replaces it
-	// (TGM-017). observed_seq is the receipt-order value the source took when it
-	// received the identity; a write that gives none is ordered when written.
+	// Queries on telegram_peer, the one home of each Telegram peer's best-known
+	// identity (migration 108). Sparse enrichment, startup batch matching and
+	// Telegram rematch read peer identity only through these queries.
+	// The one writer of telegram_peer, offered only the identity a source itself
+	// carried. An authoritative identity (a full tg.User) is written verbatim,
+	// empty fields included, and the later write wins. A sparse identity (a
+	// reduced tg.User, or no tg.User) only fills fields that are blank in a stored
+	// identity that is not authoritative, inserts a row when none exists, and
+	// never replaces an authoritative identity (TGM-017). Two authoritative writes
+	// that land out of receipt order leave the earlier-received identity until
+	// the next full tg.User arrives; that stale identity is accepted.
 	UpsertTelegramPeer(ctx context.Context, arg UpsertTelegramPeerParams) error
 	UpsertTelegramSession(ctx context.Context, arg UpsertTelegramSessionParams) (*TelegramSession, error)
 	// Used by gotd/td session.Storage — only updates encrypted session data,

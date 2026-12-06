@@ -185,6 +185,16 @@ func (r *SyntheticSupportRepository) DeleteTelegramPeersByUserIds(ctx context.Co
 	return r.queries.SyntheticDeleteTelegramPeersByUserIds(ctx, userIDs)
 }
 
+// DeleteTelegramPeersInPeerBand removes the telegram_peer identities in a
+// namespace's reserved peer band. Namespace cleanup has no ledger of the peer
+// ids a seed wrote, and the band is derivable from the namespace alone.
+func (r *SyntheticSupportRepository) DeleteTelegramPeersInPeerBand(ctx context.Context, bandStart, bandEnd int64) (int64, error) {
+	return r.queries.SyntheticDeleteTelegramPeersInPeerBand(ctx, db.SyntheticDeleteTelegramPeersInPeerBandParams{
+		BandStart: bandStart,
+		BandEnd:   bandEnd,
+	})
+}
+
 // DeleteTelegramExternalContactsByPeerIds removes telegram discovery candidate
 // external_contact rows keyed by the bare peer id (source='telegram'), which the
 // ns-prefix delete misses. peerIDs are the tracked int64 peers.
@@ -467,6 +477,17 @@ func (r *SyntheticSupportRepository) CountExternalContactPhonesInBand(ctx contex
 // peer band, and telegram_chat_config has no namespace column).
 func (r *SyntheticSupportRepository) CountTelegramChatConfigInChatIdBand(ctx context.Context, bandStart, bandEnd int64) (int64, error) {
 	return r.queries.SyntheticCountTelegramChatConfigInChatIdBand(ctx, db.SyntheticCountTelegramChatConfigInChatIdBandParams{
+		BandStart: bandStart,
+		BandEnd:   bandEnd,
+	})
+}
+
+// CountTelegramPeersInPeerBand counts telegram_peer identities in [bandStart,
+// bandEnd). Used by NewHarness for setup-time collision detection: ingest
+// writes a peer's identity before its message, so an interrupted seed can leave
+// an identity with no telegram_message row.
+func (r *SyntheticSupportRepository) CountTelegramPeersInPeerBand(ctx context.Context, bandStart, bandEnd int64) (int64, error) {
+	return r.queries.SyntheticCountTelegramPeersInPeerBand(ctx, db.SyntheticCountTelegramPeersInPeerBandParams{
 		BandStart: bandStart,
 		BandEnd:   bandEnd,
 	})

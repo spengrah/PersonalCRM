@@ -584,6 +584,25 @@ DELETE FROM telegram_chat_config WHERE telegram_chat_id = ANY(@chat_ids::bigint[
 -- only by user_id).
 DELETE FROM telegram_peer WHERE user_id = ANY(@user_ids::bigint[]);
 
+-- name: SyntheticDeleteTelegramPeersInPeerBand :execrows
+-- Namespace cleanup: delete the telegram_peer identities whose user_id falls in
+-- this namespace's reserved peer band [band_start, band_end). telegram_peer has
+-- no namespace column, and the band derives from the namespace alone, so
+-- stateless cleanup reaches every identity the namespace's replays wrote.
+DELETE FROM telegram_peer WHERE user_id >= @band_start AND user_id < @band_end;
+
+-- name: SyntheticCountTelegramPeersInPeerBand :one
+-- Harness setup collision detection: count telegram_peer rows whose user_id
+-- falls in this namespace's reserved peer band [band_start, band_end). Telegram
+-- ingest writes the peer's identity before the message, so a seed that stopped
+-- between the two leaves an identity with no telegram_message row, which the
+-- telegram_message band check misses. A non-zero count means the band is
+-- occupied, so NewHarness re-salts rather than let a later seed read another
+-- seed's identity.
+SELECT COUNT(*) FROM telegram_peer
+WHERE user_id >= @band_start
+  AND user_id < @band_end;
+
 -- name: SyntheticCountTelegramBarePeerRowsInBand :one
 -- Harness setup collision detection: count telegram external_contact +
 -- external_identity rows keyed by a BARE peer-id source_id that falls in this

@@ -63,10 +63,29 @@ type UpsertTelegramMessageParams struct {
 	PeerLastName       *string
 	PeerPhone          *string
 	PeerEntityResolved bool
-	// PeerObservedSeq is the receipt-order value the source took from
-	// NextPeerObservation when it received the message; nil orders the
-	// message's identity when it is written.
-	PeerObservedSeq *int64
+	// PeerObserved is the identity the source itself carried. UpsertMessage
+	// offers it to the peer-identity table, and stores the Peer* fields above
+	// on the message row; those may hold fields enrichment filled from the
+	// peer-identity table, which are never written back to it. A caller that
+	// stores only what the source carried may leave PeerObserved nil:
+	// UpsertMessage then offers the stored peer fields.
+	PeerObserved *PeerIdentity
+}
+
+// observedPeer is the identity UpsertMessage offers to the peer-identity
+// table, or nil for a message with no peer.
+func (p UpsertTelegramMessageParams) observedPeer() *PeerIdentity {
+	if p.PeerObserved != nil || p.PeerUserID == nil {
+		return p.PeerObserved
+	}
+	return &PeerIdentity{
+		UserID:    *p.PeerUserID,
+		Username:  p.PeerUsername,
+		FirstName: p.PeerFirstName,
+		LastName:  p.PeerLastName,
+		Phone:     p.PeerPhone,
+		Resolved:  p.PeerEntityResolved,
+	}
 }
 
 // TelegramMessageRepository handles telegram message persistence.
@@ -175,19 +194,12 @@ func convertDbTelegramMessage(m *db.TelegramMessage) TelegramMessage {
 }
 
 // UpsertMessage creates or updates a telegram message. A message with a peer
-// also offers the identity its peer fields hold to the peer-identity table, so
-// no ingest path can store a message without offering its identity there.
+// first offers the identity its source carried to the peer-identity table
+// (UpsertTelegramMessageParams.PeerObserved), so no ingest path can store a
+// message without offering that identity.
 func (r *TelegramMessageRepository) UpsertMessage(ctx context.Context, params UpsertTelegramMessageParams) (*TelegramMessage, error) {
-	if params.PeerUserID != nil {
-		if err := r.UpsertPeerIdentity(ctx, PeerIdentity{
-			UserID:      *params.PeerUserID,
-			Username:    params.PeerUsername,
-			FirstName:   params.PeerFirstName,
-			LastName:    params.PeerLastName,
-			Phone:       params.PeerPhone,
-			Resolved:    params.PeerEntityResolved,
-			ObservedSeq: params.PeerObservedSeq,
-		}); err != nil {
+	if observed := params.observedPeer(); observed != nil {
+		if err := r.UpsertPeerIdentity(ctx, *observed); err != nil {
 			return nil, fmt.Errorf("upsert peer identity: %w", err)
 		}
 	}
@@ -227,29 +239,12 @@ type PeerIdentity struct {
 	// Resolved is true when the source carried the peer's full tg.User, so
 	// its fields are authoritative, empty ones included.
 	Resolved bool
-	// ObservedSeq is the receipt-order value the source took from
-	// NextPeerObservation when it received the identity. nil orders the
-	// identity when it is written.
-	ObservedSeq *int64
 }
 
-// NextPeerObservation takes the next receipt-order value for peer identities.
-// Telegram sends a user's current state with every update and response, an
-// edit of an old message and a history page included, so the order in which
-// the app received two identities, never the sent time of the message that
-// carried them nor the time they were written, says which is newer. A source
-// takes a value when it receives the data and passes it with each identity
-// that data carries. The value comes from a database sequence, so no clock,
-// time acceleration included, can reorder identities.
-func (r *TelegramMessageRepository) NextPeerObservation(ctx context.Context) (int64, error) {
-	return r.queries.NextTelegramPeerObservation(ctx)
-}
-
-// UpsertPeerIdentity offers an identity to the peer-identity table, which
-// keeps it when it outranks the stored one (UpsertTelegramPeer states the
-// ranking): an authoritative identity is kept verbatim, a sparse one never
-// replaces an authoritative one, and of two authoritative identities the one
-// received later wins.
+// UpsertPeerIdentity offers an identity a source carried to the peer-identity
+// table (UpsertTelegramPeer states the rules): an authoritative identity is
+// written verbatim and the later write wins; a sparse one only fills blank
+// fields of a stored identity that is not authoritative.
 func (r *TelegramMessageRepository) UpsertPeerIdentity(ctx context.Context, identity PeerIdentity) error {
 	return r.queries.UpsertTelegramPeer(ctx, db.UpsertTelegramPeerParams{
 		UserID:         identity.UserID,
@@ -258,7 +253,6 @@ func (r *TelegramMessageRepository) UpsertPeerIdentity(ctx context.Context, iden
 		LastName:       identity.LastName,
 		Phone:          identity.Phone,
 		EntityResolved: identity.Resolved,
-		ObservedSeq:    identity.ObservedSeq,
 	})
 }
 

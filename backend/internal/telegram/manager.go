@@ -71,8 +71,6 @@ type TelegramManager struct {
 	backfillInProgress bool
 	backfillTotal      int
 	backfillCompleted  int
-	backfillRuns       uint64 // count of backfills started, which numbers each
-	backfillReporter   uint64 // the backfill that reported progress last
 
 	// Phase 4: identity matching + aggregation
 	peerMatcher       *PeerMatcher
@@ -508,7 +506,6 @@ func (m *TelegramManager) TriggerChatBackfill(ctx context.Context, telegramChatI
 	m.mu.Unlock()
 
 	if isRunning && client != nil && clientCtx != nil {
-		report, end := m.backfillProgress()
 		go func() {
 			backfiller := NewBackfiller(
 				tg.NewClient(client),
@@ -519,44 +516,23 @@ func (m *TelegramManager) TriggerChatBackfill(ctx context.Context, telegramChatI
 				m.selfUserID(clientCtx),
 				m.cfg.GroupMaxMembers,
 				m.cfg.BackfillSince,
-				report,
+				func(total, completed int) {
+					m.backfillMu.Lock()
+					m.backfillInProgress = completed < total
+					m.backfillTotal = total
+					m.backfillCompleted = completed
+					m.backfillMu.Unlock()
+				},
 			)
 			if err := backfiller.BackfillChat(clientCtx, telegramChatID); err != nil {
 				log.Warn().Err(err).Int64("chat_id", telegramChatID).Msg("telegram: retroactive backfill failed")
 			}
-			end()
+			m.backfillMu.Lock()
+			m.backfillInProgress = false
+			m.backfillMu.Unlock()
 		}()
 	}
 	return nil
-}
-
-// backfillProgress numbers a new backfill and returns its progress callback
-// and the function that ends it. Status shows the progress of the backfill
-// that reported last, and ending a backfill clears that progress only if this
-// backfill reported last, so a backfill never ends another one's progress. A
-// connect that skips history reports nothing and so ends nothing.
-func (m *TelegramManager) backfillProgress() (report func(total, completed int), end func()) {
-	m.backfillMu.Lock()
-	m.backfillRuns++
-	run := m.backfillRuns
-	m.backfillMu.Unlock()
-
-	report = func(total, completed int) {
-		m.backfillMu.Lock()
-		defer m.backfillMu.Unlock()
-		m.backfillReporter = run
-		m.backfillInProgress = completed < total
-		m.backfillTotal = total
-		m.backfillCompleted = completed
-	}
-	end = func() {
-		m.backfillMu.Lock()
-		defer m.backfillMu.Unlock()
-		if m.backfillReporter == run {
-			m.backfillInProgress = false
-		}
-	}
-	return report, end
 }
 
 func (m *TelegramManager) selfUserID(ctx context.Context) int64 {
@@ -570,7 +546,6 @@ func (m *TelegramManager) selfUserID(ctx context.Context) int64 {
 // syncOnConnect runs SyncOnConnect in a goroutine: dialog discovery and the
 // reconcile run on every connect, history backfill only when a chat needs it.
 func (m *TelegramManager) syncOnConnect(ctx context.Context, client *telegram.Client) {
-	report, end := m.backfillProgress()
 	go func() {
 		backfiller := NewBackfiller(
 			tg.NewClient(client),
@@ -581,11 +556,19 @@ func (m *TelegramManager) syncOnConnect(ctx context.Context, client *telegram.Cl
 			m.selfUserID(ctx),
 			m.cfg.GroupMaxMembers,
 			m.cfg.BackfillSince,
-			report,
+			func(total, completed int) {
+				m.backfillMu.Lock()
+				m.backfillInProgress = completed < total
+				m.backfillTotal = total
+				m.backfillCompleted = completed
+				m.backfillMu.Unlock()
+			},
 		)
 		SyncOnConnect(ctx, backfiller, m.peerMatcher, m.aggregationEngine)
 
-		end()
+		m.backfillMu.Lock()
+		m.backfillInProgress = false
+		m.backfillMu.Unlock()
 	}()
 }
 

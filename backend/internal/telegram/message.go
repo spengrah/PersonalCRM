@@ -32,23 +32,11 @@ type ParsedMessage struct {
 	// no authoritative entity data — handlers may then safely fall back to
 	// cached entity data without overriding a user-removed field.
 	PeerEntityResolved bool
-	// PeerObservedSeq is the receipt-order value the ingest path took when it
-	// received the message (TelegramMessageRepository.NextPeerObservation).
-	PeerObservedSeq *int64
-}
-
-// peerIdentity is the identity the message's peer fields hold, as offered to
-// the peer-identity table.
-func (p *ParsedMessage) peerIdentity() repository.PeerIdentity {
-	return repository.PeerIdentity{
-		UserID:      *p.PeerUserID,
-		Username:    p.PeerUsername,
-		FirstName:   p.PeerFirstName,
-		LastName:    p.PeerLastName,
-		Phone:       p.PeerPhone,
-		Resolved:    p.PeerEntityResolved,
-		ObservedSeq: p.PeerObservedSeq,
-	}
+	// ObservedPeer is the peer identity the message itself carried, set by
+	// ParseMessage when the message has a peer. Enrichment fills the Peer*
+	// fields above and never this one, so the message store offers the
+	// peer-identity table only what the message carried.
+	ObservedPeer *repository.PeerIdentity
 }
 
 // ParseMessage converts a tg.Message and handler entities into a ParsedMessage.
@@ -147,6 +135,16 @@ func ParseMessage(msg *tg.Message, entities tg.Entities, selfUserID int64) *Pars
 		return nil
 	}
 
+	if parsed.PeerUserID != nil {
+		parsed.ObservedPeer = &repository.PeerIdentity{
+			UserID:    *parsed.PeerUserID,
+			Username:  parsed.PeerUsername,
+			FirstName: parsed.PeerFirstName,
+			LastName:  parsed.PeerLastName,
+			Phone:     parsed.PeerPhone,
+			Resolved:  parsed.PeerEntityResolved,
+		}
+	}
 	return parsed
 }
 

@@ -951,7 +951,6 @@ type TelegramPeer struct {
 	LastName       *string   `json:"last_name"`
 	Phone          *string   `json:"phone"`
 	EntityResolved bool      `json:"entity_resolved"`
-	ObservedSeq    int64     `json:"observed_seq"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 

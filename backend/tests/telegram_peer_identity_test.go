@@ -10,7 +10,6 @@ import (
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/config"
-	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	tgpkg "personal-crm/backend/internal/telegram"
@@ -125,12 +124,12 @@ func backfillHorizon() time.Time {
 // sequence made.
 func (s *peerIdentityStack) connect(t *testing.T, outOfWindow []*tg.User, inWindow []*tg.User) int {
 	t.Helper()
-	return s.connectWith(t, s.messageRepo, backfillHorizon().Format("2006-01-02"), outOfWindow, inWindow)
+	return s.connectWith(t, backfillHorizon().Format("2006-01-02"), outOfWindow, inWindow)
 }
 
-// connectWith runs connect with the dialog discovery and backfill writing
-// through messageRepo and backfillSince as the configured backfill-since date.
-func (s *peerIdentityStack) connectWith(t *testing.T, messageRepo *repository.TelegramMessageRepository, backfillSince string, outOfWindow []*tg.User, inWindow []*tg.User) int {
+// connectWith runs connect with backfillSince as the configured backfill-since
+// date.
+func (s *peerIdentityStack) connectWith(t *testing.T, backfillSince string, outOfWindow []*tg.User, inWindow []*tg.User) int {
 	t.Helper()
 	horizon := backfillHorizon()
 	invoker := &dialogsInvoker{}
@@ -149,7 +148,7 @@ func (s *peerIdentityStack) connectWith(t *testing.T, messageRepo *repository.Te
 	for _, u := range inWindow {
 		add(u, accelerated.GetCurrentTime().AddDate(0, 0, -1))
 	}
-	backfiller := tgpkg.NewBackfiller(tg.NewClient(invoker), messageRepo, s.chatConfigRepo, s.syncRepo, nil,
+	backfiller := tgpkg.NewBackfiller(tg.NewClient(invoker), s.messageRepo, s.chatConfigRepo, s.syncRepo, nil,
 		peerIdentitySelfUserID, 10, backfillSince, nil)
 	tgpkg.SyncOnConnect(s.env.ctx, backfiller, s.peerMatcher, s.aggregationEngine)
 	return int(invoker.historyRequests.Load())
@@ -221,23 +220,6 @@ func (s *peerIdentityStack) groupMessage(t *testing.T, h *tgpkg.MessageHandler, 
 	m, err := s.messageRepo.GetMessage(s.env.ctx, groupChatID, int32(id))
 	require.NoError(t, err)
 	return m
-}
-
-// peerWriteHook passes every query to the test database and runs before once,
-// just before the first peer-identity write for userID.
-type peerWriteHook struct {
-	db.Querier
-	userID int64
-	before func()
-	fired  bool
-}
-
-func (q *peerWriteHook) UpsertTelegramPeer(ctx context.Context, arg db.UpsertTelegramPeerParams) error {
-	if arg.UserID == q.userID && !q.fired {
-		q.fired = true
-		q.before()
-	}
-	return q.Querier.UpsertTelegramPeer(ctx, arg)
 }
 
 // addTelegramMethod gives contactID the Telegram handle through the
@@ -342,7 +324,7 @@ func TestTelegram_StartupReconcileMatchesStoredSparsePeer(t *testing.T) {
 	})
 
 	t.Run("an unreadable backfill-since date does not stop dialog discovery", func(t *testing.T) {
-		// spec: TGM-031.dialog-discovery-independent-of-history-config
+		// spec: TGM-031.dialog-discovery-survives-unreadable-backfill-since
 		t.Parallel()
 		s := newPeerIdentityStack(t)
 		const peerUserID int64 = 7_300_000_104
@@ -354,7 +336,7 @@ func TestTelegram_StartupReconcileMatchesStoredSparsePeer(t *testing.T) {
 
 		// No chat config exists, so history would be backfilled, but the
 		// backfill-since date cannot be read.
-		s.connectWith(t, s.messageRepo, "not-a-date",
+		s.connectWith(t, "not-a-date",
 			[]*tg.User{{ID: peerUserID, AccessHash: 1, Username: handle, FirstName: "Peer"}}, nil)
 
 		s.assertAggregated(t, contact.ID, peerUserID, 221, 222)
@@ -393,15 +375,15 @@ func TestTelegram_StartupReconcileMatchesStoredSparsePeer(t *testing.T) {
 	})
 }
 
-// Of the identities the sources carry for a peer, the one the app received
-// later decides, and a reduced user is never authoritative: the peer's next
-// compact message is stored with the handle only while the handle is still the
-// peer's.
+// Of two full users for a peer, the one written later decides, and a reduced
+// user never replaces a full one but fills a sparse identity's missing handle:
+// the peer's next compact message is stored with the handle only while the
+// handle is still the peer's.
 func TestTelegram_PeerIdentity_LaterSourceDecides(t *testing.T) {
 	t.Parallel()
 
 	t.Run("an edit of a message sent before the connect removes the handle", func(t *testing.T) {
-		// spec: TGM-017.later-received-identity-wins
+		// spec: TGM-017.later-authoritative-identity-wins
 		t.Parallel()
 		s := newPeerIdentityStack(t)
 		h := s.newHandler()
@@ -417,41 +399,12 @@ func TestTelegram_PeerIdentity_LaterSourceDecides(t *testing.T) {
 		// The peer removed the handle, then edited a message sent before the
 		// connect. The edit carries the peer's full user, without the handle.
 		edited := makePrivateMessage(peerUserID, 10, backfillHorizon().AddDate(0, -2, 0), "edited")
-		edited.EditDate = int(accelerated.GetCurrentTime().Unix())
+		edited.SetEditDate(int(accelerated.GetCurrentTime().Unix()))
 		require.NoError(t, h.HandleEditMessage(s.env.ctx,
 			tg.Entities{Users: map[int64]*tg.User{peerUserID: {ID: peerUserID, AccessHash: 1, FirstName: "Peer"}}},
 			&tg.UpdateEditMessage{Message: edited}))
 
 		assert.Nil(t, s.compact(t, h, peerUserID, 11).PeerUsername, "the removed handle stays removed")
-	})
-
-	t.Run("a dialog page written after a newer full user does not restore the handle", func(t *testing.T) {
-		// spec: TGM-017.later-received-identity-wins
-		t.Parallel()
-		s := newPeerIdentityStack(t)
-		h := s.newHandler()
-		const otherUserID int64 = 7_300_000_310
-		const peerUserID int64 = 7_300_000_311
-		handle := "tgpeer_" + uuid.NewString()[:8]
-
-		// The dialog page carries the peer with the handle. While discovery
-		// writes the page's earlier dialog, an edit arrives whose full user
-		// shows that the peer removed the handle; discovery writes the peer
-		// after it.
-		hook := &peerWriteHook{Querier: s.env.database.Queries, userID: otherUserID, before: func() {
-			edited := makePrivateMessage(peerUserID, 30, accelerated.GetCurrentTime().Add(-time.Hour), "edited")
-			edited.EditDate = int(accelerated.GetCurrentTime().Unix())
-			require.NoError(t, h.HandleEditMessage(s.env.ctx,
-				tg.Entities{Users: map[int64]*tg.User{peerUserID: {ID: peerUserID, AccessHash: 1, FirstName: "Peer"}}},
-				&tg.UpdateEditMessage{Message: edited}))
-		}}
-		s.connectWith(t, repository.NewTelegramMessageRepository(hook), backfillHorizon().Format("2006-01-02"), []*tg.User{
-			{ID: otherUserID, AccessHash: 2, Username: "tgother_" + uuid.NewString()[:8], FirstName: "Other"},
-			{ID: peerUserID, AccessHash: 1, Username: handle, FirstName: "Peer"},
-		}, nil)
-		require.True(t, hook.fired, "the edit arrived while discovery wrote the dialog page")
-
-		assert.Nil(t, s.compact(t, h, peerUserID, 31).PeerUsername, "the handle removed after the page was received stays removed")
 	})
 
 	t.Run("a reduced user in a group message keeps the handle", func(t *testing.T) {
@@ -476,7 +429,7 @@ func TestTelegram_PeerIdentity_LaterSourceDecides(t *testing.T) {
 	})
 
 	t.Run("a reduced user's handle reaches a peer known only from compact messages", func(t *testing.T) {
-		// spec: TGM-017.reduced-entity-outranks-sparse
+		// spec: TGM-017.reduced-entity-fills-sparse-username
 		t.Parallel()
 		s := newPeerIdentityStack(t)
 		h := s.newHandler()
@@ -502,6 +455,10 @@ func TestTelegram_PeerIdentity_LaterSourceDecides(t *testing.T) {
 		earlier := s.matchedContact(t, peerUserID, 40)
 		if assert.NotNil(t, earlier, "the earlier compact message is attributed to the contact") {
 			assert.Equal(t, contact.ID, *earlier)
+		}
+		later := s.compact(t, h, peerUserID, 42).PeerUsername
+		if assert.NotNil(t, later, "the peer's next compact message carries the handle") {
+			assert.Equal(t, handle, *later)
 		}
 	})
 }
