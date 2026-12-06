@@ -70,7 +70,8 @@ func (b *peerRematchBase) rematchPeers(ctx context.Context, contactID uuid.UUID,
 }
 
 // UsernameRematchHandler implements service.RematchHandler for the "telegram"
-// identifier type, matching by peer_username (case-insensitive).
+// identifier type, matching by the peer-identity table's username
+// (case-insensitive).
 type UsernameRematchHandler struct{ peerRematchBase }
 
 // NewUsernameRematchHandler constructs a UsernameRematchHandler.
@@ -81,8 +82,9 @@ func NewUsernameRematchHandler(mr *repository.TelegramMessageRepository, pm *Pee
 // IdentifierType returns "telegram".
 func (h *UsernameRematchHandler) IdentifierType() string { return "telegram" }
 
-// Rematch links pre-existing telegram messages whose peer_username matches
-// the given handle to the supplied contact and runs aggregation.
+// Rematch links the unmatched telegram messages of every peer whose
+// best-known username in the peer-identity table matches the given handle,
+// compared case-insensitively, to the supplied contact and runs aggregation.
 func (h *UsernameRematchHandler) Rematch(ctx context.Context, contactID uuid.UUID, handleNormalized string) (int, error) {
 	if handleNormalized == "" {
 		return 0, nil
@@ -95,7 +97,8 @@ func (h *UsernameRematchHandler) Rematch(ctx context.Context, contactID uuid.UUI
 }
 
 // PhoneRematchHandler implements service.RematchHandler for the "phone"
-// identifier type, matching by peer_phone using digits-only comparison.
+// identifier type, matching by the peer-identity table's phone using
+// digits-only comparison.
 type PhoneRematchHandler struct{ peerRematchBase }
 
 // NewPhoneRematchHandler constructs a PhoneRematchHandler.
@@ -106,8 +109,9 @@ func NewPhoneRematchHandler(mr *repository.TelegramMessageRepository, pm *PeerMa
 // IdentifierType returns "phone".
 func (h *PhoneRematchHandler) IdentifierType() string { return "phone" }
 
-// Rematch links pre-existing telegram messages whose peer_phone matches the
-// digits-only form of the given phone to the supplied contact.
+// Rematch links the unmatched telegram messages of every peer whose
+// best-known phone in the peer-identity table matches the digits-only form of
+// the given phone to the supplied contact.
 func (h *PhoneRematchHandler) Rematch(ctx context.Context, contactID uuid.UUID, phoneNormalized string) (int, error) {
 	digits := phoneDigitsOnly.ReplaceAllString(phoneNormalized, "")
 	if digits == "" {

@@ -14,7 +14,7 @@ import (
 )
 
 // PeerEntityFetcher returns the best-known entity data for a Telegram peer
-// from the telegram_message cache. Satisfied by *repository.TelegramMessageRepository;
+// from the peer-identity table. Satisfied by *repository.TelegramMessageRepository;
 // exposed so tests can substitute a counting/recording wrapper.
 type PeerEntityFetcher interface {
 	GetPeerEntityByUserID(ctx context.Context, peerUserID int64) (*repository.PeerEntity, error)
@@ -111,22 +111,42 @@ func (h *MessageHandler) HandleNewMessage(ctx context.Context, e tg.Entities, up
 
 	// Phase 4: identity matching + aggregation (best-effort)
 	if h.peerMatcher != nil && parsed.PeerUserID != nil {
-		contactID, err := h.peerMatcher.MatchPeer(ctx, *parsed.PeerUserID, parsed.PeerUsername, parsed.PeerFirstName, parsed.PeerLastName, parsed.PeerPhone)
-		if err != nil {
-			log.Warn().Err(err).Int64("peer_user_id", *parsed.PeerUserID).Msg("telegram: peer matching failed")
-		} else if contactID != nil && h.aggregationEngine != nil {
-			// Use incremental aggregation for the current chat — this coalesces
-			// with existing interactions in the burst window and handles reply bridging.
-			if err := h.aggregationEngine.AggregateForContact(ctx, *contactID, parsed.TelegramChatID); err != nil {
-				log.Warn().Err(err).Str("contact_id", contactID.String()).Msg("telegram: aggregation failed")
-			}
-		} else if contactID == nil {
-			// Unmatched peer — update discovery candidates incrementally
-			h.peerMatcher.UpdateDiscoveryCandidatesForPeer(ctx, *parsed.PeerUserID, parsed.PeerUsername, parsed.PeerFirstName, parsed.PeerLastName)
-		}
+		h.matchStoredPeer(ctx, *parsed.PeerUserID, parsed.TelegramChatID)
 	}
 
 	return nil
+}
+
+// matchStoredPeer matches a stored message's peer by the peer's best-known
+// identity in the peer-identity table, read after the message write offered
+// the message's own identity to it, and then aggregates the matched contact's
+// chat or updates the unmatched peer's discovery candidate. The fields the
+// message carried decide only what the message row stores: a reduced entity's
+// stale username, or an empty identity read before dialog discovery recorded
+// the peer, never decides attribution.
+func (h *MessageHandler) matchStoredPeer(ctx context.Context, peerUserID, chatID int64) {
+	known, err := h.messageRepo.GetPeerEntityByUserID(ctx, peerUserID)
+	if err != nil {
+		log.Warn().Err(err).Int64("peer_user_id", peerUserID).Msg("telegram: peer identity lookup for matching failed")
+		return
+	}
+	if known == nil {
+		known = &repository.PeerEntity{PeerUserID: peerUserID}
+	}
+
+	contactID, err := h.peerMatcher.MatchPeer(ctx, peerUserID, known.PeerUsername, known.PeerFirstName, known.PeerLastName, known.PeerPhone)
+	if err != nil {
+		log.Warn().Err(err).Int64("peer_user_id", peerUserID).Msg("telegram: peer matching failed")
+	} else if contactID != nil && h.aggregationEngine != nil {
+		// Use incremental aggregation for the current chat — this coalesces
+		// with existing interactions in the burst window and handles reply bridging.
+		if err := h.aggregationEngine.AggregateForContact(ctx, *contactID, chatID); err != nil {
+			log.Warn().Err(err).Str("contact_id", contactID.String()).Msg("telegram: aggregation failed")
+		}
+	} else if contactID == nil {
+		// Unmatched peer — update discovery candidates incrementally
+		h.peerMatcher.UpdateDiscoveryCandidatesForPeer(ctx, peerUserID, known.PeerUsername, known.PeerFirstName, known.PeerLastName)
+	}
 }
 
 // HandleEditMessage processes OnEditMessage updates.
@@ -259,11 +279,16 @@ func EffectiveTracked(status string, memberCount *int32, groupMaxMembers int) bo
 	}
 }
 
-// enrichSparseEntity fills peer entity fields on a ParsedMessage using the
-// best-known historical data from telegram_message, but ONLY when the parser
-// reports that no authoritative tg.User was resolved from the update's
-// entities (PeerEntityResolved=false). If the update carried a tg.User, we
+// enrichSparseEntity fills the peer entity fields a message lacks from the
+// peer's best-known identity in the peer-identity table, which dialog
+// discovery and earlier messages fill, but ONLY when the parser reports that
+// no full tg.User was resolved from the update's entities
+// (PeerEntityResolved=false): the update carried no tg.User, or a reduced
+// one whose own fields are kept. If the update carried a full tg.User, we
 // trust its field values — including empty ones, which indicate user removal.
+// The filled fields are stored on the message; matching reads the
+// peer-identity table after the write (matchStoredPeer), and the message
+// store offers that table only ParsedMessage.ObservedPeer.
 //
 // Called after ParseMessage + shouldTrackChat gate, before UpsertMessage.
 // Errors log at debug and do not fail ingest.
@@ -282,13 +307,17 @@ func (h *MessageHandler) enrichSparseEntity(ctx context.Context, parsed *ParsedM
 	if entity == nil {
 		return // no cached data — proceed as-is
 	}
-	// Trigger fired iff the update had zero authoritative entity data, so
-	// every entity field on parsed is nil. Straight assignment from the
-	// fallback entity — no per-field nil-check needed.
-	parsed.PeerUsername = entity.PeerUsername
-	parsed.PeerFirstName = entity.PeerFirstName
-	parsed.PeerLastName = entity.PeerLastName
-	parsed.PeerPhone = entity.PeerPhone
+	fillMissing(&parsed.PeerUsername, entity.PeerUsername)
+	fillMissing(&parsed.PeerFirstName, entity.PeerFirstName)
+	fillMissing(&parsed.PeerLastName, entity.PeerLastName)
+	fillMissing(&parsed.PeerPhone, entity.PeerPhone)
+}
+
+// fillMissing sets *field to known when the message carried no value.
+func fillMissing(field **string, known *string) {
+	if *field == nil {
+		*field = known
+	}
 }
 
 func parsedToUpsertParams(p *ParsedMessage) repository.UpsertTelegramMessageParams {
@@ -309,6 +338,7 @@ func parsedToUpsertParams(p *ParsedMessage) repository.UpsertTelegramMessagePara
 		PeerLastName:       p.PeerLastName,
 		PeerPhone:          p.PeerPhone,
 		PeerEntityResolved: p.PeerEntityResolved,
+		PeerObserved:       p.ObservedPeer,
 	}
 }
 

@@ -704,17 +704,13 @@ type Querier interface {
 	// output includes matched_contact_ids so the linkage handler can
 	// compute walk-in supplementals.
 	FindCalendarEventsInWindow(ctx context.Context, arg FindCalendarEventsInWindowParams) ([]*CalendarEvent, error)
-	// peer_phone is stored raw from MTProto (typically digits only); contact_method
-	// value_normalized is E.164 with leading '+'. Compare on digits-only.
-	// Same DISTINCT ON ordering as the username variant — prefer rows with a
-	// non-blank peer_username so OnPeerLinked can create the identity even when
-	// the matched row is found by phone.
+	// Peers with unmatched messages whose best-known phone is the given phone.
+	// telegram_peer.phone is stored raw from MTProto (typically digits only);
+	// contact_method value_normalized is E.164 with a leading '+'. Compare on
+	// digits only.
 	FindDistinctUnmatchedPeerUserIDsByPhone(ctx context.Context, phone string) ([]*FindDistinctUnmatchedPeerUserIDsByPhoneRow, error)
-	// Returns distinct peer_user_ids whose unmatched messages carry the given
-	// normalized telegram handle. Mirrors ListDistinctUnmatchedPeers ordering:
-	// when a peer has multiple rows, prefer the one with a non-blank
-	// peer_username so OnPeerLinked can create the identity. Treats blank
-	// strings as absent (Telegram persists '' for outbound private chats).
+	// Peers with unmatched messages whose best-known username is the given
+	// handle, compared case-insensitively.
 	FindDistinctUnmatchedPeerUserIDsByUsername(ctx context.Context, username string) ([]*FindDistinctUnmatchedPeerUserIDsByUsernameRow, error)
 	// Find contact methods that exist in both source and target
 	// Used to identify duplicates that will be skipped during merge
@@ -1042,20 +1038,6 @@ type Querier interface {
 	// Locks the row so the consume path serializes against concurrent
 	// consume attempts for the same token.
 	GetPairingTokenByHashForUpdate(ctx context.Context, tokenHash string) (*MacHostPairingToken, error)
-	// Returns the best-known entity data for a given peer_user_id, used by the
-	// live-message handler to backfill sparse entity data from the gotd/td
-	// dispatcher before upserting the new message. Does NOT filter on
-	// matched_contact_id — needed for rematching previously-matched peers after
-	// a contact soft-delete.
-	//
-	// Ordering: prefer the MOST RECENT row marked peer_entity_resolved (i.e.,
-	// whose entity fields came from an authoritative tg.User in the update's
-	// entities). This way, an authoritative-empty event ("user removed their
-	// username") is respected on subsequent sparse updates rather than being
-	// undone by resurrecting an older non-blank handle. Falls back to the
-	// best-non-blank ordering for legacy rows where no resolved=true history
-	// exists yet.
-	GetPeerEntityByUserID(ctx context.Context, peerUserID *int64) (*GetPeerEntityByUserIDRow, error)
 	// Lookup by primary-key UUID. Used by the meeting_note resolve-link
 	// handler to verify a phone_call target exists before linking. Returns
 	// ErrNoRows on miss.
@@ -1095,6 +1077,9 @@ type Querier interface {
 	// venue. The container is consistent across all messages in one aggregated
 	// session, so reading the first id is sufficient.
 	GetTelegramMessageContainer(ctx context.Context, id uuid.UUID) (*GetTelegramMessageContainerRow, error)
+	// The peer's best-known identity, used by the live-message handler to fill a
+	// sparse update before it stores the message.
+	GetTelegramPeer(ctx context.Context, userID int64) (*GetTelegramPeerRow, error)
 	GetTelegramSession(ctx context.Context) (*TelegramSession, error)
 	GetTelegramUpdateState(ctx context.Context, userID int64) (*TelegramUpdateState, error)
 	// One thread holding content, as ListThreads names it.
@@ -1483,12 +1468,8 @@ type Querier interface {
 	// A Telegram chat's peer: its other side in a private chat, the sender of a
 	// received group message.
 	ListDisplayNamesForMasking(ctx context.Context) ([]*ListDisplayNamesForMaskingRow, error)
-	// Prefer rows with username/phone for identity matching, then rows with
-	// populated names so a single aggregation pass picks the most-populated row
-	// per peer (avoids depending on multi-pass COALESCE accumulation in Go).
-	// Treats blank strings as absent — Telegram sometimes persists '' instead of
-	// NULL for entity fields on outbound private chats, and those rows must not
-	// outrank a row with a real name.
+	// One row per peer with unmatched messages, carrying the peer's best-known
+	// identity. A peer with no telegram_peer row comes back with no identity.
 	ListDistinctUnmatchedPeers(ctx context.Context) ([]*ListDistinctUnmatchedPeersRow, error)
 	// The rollover job's candidates: the rows RolloverDueBoundedSuccessors would
 	// terminalize, read without a row lock so the job can take their correction
@@ -2592,6 +2573,14 @@ type Querier interface {
 	// (probabilistic collision), so NewHarness re-salts the namespace or fails loudly
 	// rather than risking a cross-namespace cleanup wipe.
 	SyntheticCountTelegramMessagesInPeerBand(ctx context.Context, arg SyntheticCountTelegramMessagesInPeerBandParams) (int64, error)
+	// Harness setup collision detection: count telegram_peer rows whose user_id
+	// falls in this namespace's reserved peer band [band_start, band_end). Telegram
+	// ingest writes the peer's identity before the message, so a seed that stopped
+	// between the two leaves an identity with no telegram_message row, which the
+	// telegram_message band check misses. A non-zero count means the band is
+	// occupied, so NewHarness re-salts rather than let a later seed read another
+	// seed's identity.
+	SyntheticCountTelegramPeersInPeerBand(ctx context.Context, arg SyntheticCountTelegramPeersInPeerBandParams) (int64, error)
 	// Settle Gate B (part 2): the messaging_aggregate_for_contact job keys on
 	// (contact_id, source) in its args, NOT event_id, so it is invisible to the
 	// event-scoped Gate B query above. Counts unfinalized aggregate jobs for this
@@ -2797,6 +2786,15 @@ type Querier interface {
 	// tracked peer ids before the contact delete (external_identity survives contact
 	// delete via ON DELETE SET NULL and would otherwise pollute future matching).
 	SyntheticDeleteTelegramExternalIdentitiesByPeerIds(ctx context.Context, peerIds []string) (int64, error)
+	// Cleanup: delete the telegram_peer identities a Telegram replay wrote, by the
+	// exact tracked peer user ids (telegram_peer has no namespace column — keyed
+	// only by user_id).
+	SyntheticDeleteTelegramPeersByUserIds(ctx context.Context, userIds []int64) (int64, error)
+	// Namespace cleanup: delete the telegram_peer identities whose user_id falls in
+	// this namespace's reserved peer band [band_start, band_end). telegram_peer has
+	// no namespace column, and the band derives from the namespace alone, so
+	// stateless cleanup reaches every identity the namespace's replays wrote.
+	SyntheticDeleteTelegramPeersInPeerBand(ctx context.Context, arg SyntheticDeleteTelegramPeersInPeerBandParams) (int64, error)
 	// Cleanup: the anarlog_title candidates the PRODUCT derives from a namespace's own
 	// meeting notes. Resolving an orphan session ("Log as impromptu") upserts one weak
 	// candidate per unmatched title token, keyed by (session_uuid, token) with the
@@ -3651,6 +3649,18 @@ type Querier interface {
 	UpsertTelegramChannelState(ctx context.Context, arg UpsertTelegramChannelStateParams) (*TelegramChannelState, error)
 	UpsertTelegramChatConfig(ctx context.Context, arg UpsertTelegramChatConfigParams) (*TelegramChatConfig, error)
 	UpsertTelegramMessage(ctx context.Context, arg UpsertTelegramMessageParams) (*TelegramMessage, error)
+	// Queries on telegram_peer, the one home of each Telegram peer's best-known
+	// identity (migration 108). Sparse enrichment, startup batch matching and
+	// Telegram rematch read peer identity only through these queries.
+	// The one writer of telegram_peer, offered only the identity a source itself
+	// carried. An authoritative identity (a full tg.User) is written verbatim,
+	// empty fields included, and the later write wins. A sparse identity (a
+	// reduced tg.User, or no tg.User) only fills fields that are blank in a stored
+	// identity that is not authoritative, inserts a row when none exists, and
+	// never replaces an authoritative identity (TGM-017). Two authoritative writes
+	// that land out of receipt order leave the earlier-received identity until
+	// the next full tg.User arrives; that stale identity is accepted.
+	UpsertTelegramPeer(ctx context.Context, arg UpsertTelegramPeerParams) error
 	UpsertTelegramSession(ctx context.Context, arg UpsertTelegramSessionParams) (*TelegramSession, error)
 	// Used by gotd/td session.Storage — only updates encrypted session data,
 	// does NOT touch auth_state (which is managed by AuthSessionManager).

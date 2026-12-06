@@ -174,6 +174,27 @@ func (r *SyntheticSupportRepository) DeleteTelegramChatConfigsByChatIds(ctx cont
 	return r.queries.SyntheticDeleteTelegramChatConfigsByChatIds(ctx, chatIDs)
 }
 
+// DeleteTelegramPeersByUserIds removes the telegram_peer identities of the
+// tracked peers. Every replayed Telegram message writes its peer's identity
+// there, and telegram_peer has no namespace column, so the rows are deleted by
+// exact peer id.
+func (r *SyntheticSupportRepository) DeleteTelegramPeersByUserIds(ctx context.Context, userIDs []int64) (int64, error) {
+	if len(userIDs) == 0 {
+		return 0, nil
+	}
+	return r.queries.SyntheticDeleteTelegramPeersByUserIds(ctx, userIDs)
+}
+
+// DeleteTelegramPeersInPeerBand removes the telegram_peer identities in a
+// namespace's reserved peer band. Namespace cleanup has no ledger of the peer
+// ids a seed wrote, and the band is derivable from the namespace alone.
+func (r *SyntheticSupportRepository) DeleteTelegramPeersInPeerBand(ctx context.Context, bandStart, bandEnd int64) (int64, error) {
+	return r.queries.SyntheticDeleteTelegramPeersInPeerBand(ctx, db.SyntheticDeleteTelegramPeersInPeerBandParams{
+		BandStart: bandStart,
+		BandEnd:   bandEnd,
+	})
+}
+
 // DeleteTelegramExternalContactsByPeerIds removes telegram discovery candidate
 // external_contact rows keyed by the bare peer id (source='telegram'), which the
 // ns-prefix delete misses. peerIDs are the tracked int64 peers.
@@ -456,6 +477,17 @@ func (r *SyntheticSupportRepository) CountExternalContactPhonesInBand(ctx contex
 // peer band, and telegram_chat_config has no namespace column).
 func (r *SyntheticSupportRepository) CountTelegramChatConfigInChatIdBand(ctx context.Context, bandStart, bandEnd int64) (int64, error) {
 	return r.queries.SyntheticCountTelegramChatConfigInChatIdBand(ctx, db.SyntheticCountTelegramChatConfigInChatIdBandParams{
+		BandStart: bandStart,
+		BandEnd:   bandEnd,
+	})
+}
+
+// CountTelegramPeersInPeerBand counts telegram_peer identities in [bandStart,
+// bandEnd). Used by NewHarness for setup-time collision detection: ingest
+// writes a peer's identity before its message, so an interrupted seed can leave
+// an identity with no telegram_message row.
+func (r *SyntheticSupportRepository) CountTelegramPeersInPeerBand(ctx context.Context, bandStart, bandEnd int64) (int64, error) {
+	return r.queries.SyntheticCountTelegramPeersInPeerBand(ctx, db.SyntheticCountTelegramPeersInPeerBandParams{
 		BandStart: bandStart,
 		BandEnd:   bandEnd,
 	})
@@ -838,6 +870,13 @@ func (r *SyntheticSupportRepository) InsertResetMarkers(ctx context.Context) err
 	// the production insert so the guard genuinely fails if the table drops out
 	// of the TRUNCATE list.
 	if err := r.RecordNamespaceEntity(ctx, "reset-marker", EntityKindContact, uuid.New()); err != nil {
+		return err
+	}
+	// telegram_peer is written only by Telegram ingest and dialog discovery,
+	// which the synthetic harness never runs, so it starts empty too — plant a
+	// peer identity through its one writer so the guard genuinely fails if the
+	// table drops out of the TRUNCATE list.
+	if err := NewTelegramMessageRepository(r.queries).UpsertPeerIdentity(ctx, PeerIdentity{UserID: 1, Resolved: true}); err != nil {
 		return err
 	}
 	// job_exec_sample is written only by the live Subscribe recorder, never by

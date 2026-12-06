@@ -83,26 +83,6 @@ WHERE matched_contact_id = @matched_contact_id
   AND deleted_at IS NULL
 ORDER BY telegram_chat_id, sent_at;
 
--- name: ListDistinctUnmatchedPeers :many
--- Prefer rows with username/phone for identity matching, then rows with
--- populated names so a single aggregation pass picks the most-populated row
--- per peer (avoids depending on multi-pass COALESCE accumulation in Go).
--- Treats blank strings as absent — Telegram sometimes persists '' instead of
--- NULL for entity fields on outbound private chats, and those rows must not
--- outrank a row with a real name.
-SELECT DISTINCT ON (peer_user_id)
-    peer_user_id, peer_username, peer_first_name, peer_last_name, peer_phone
-FROM telegram_message
-WHERE matched_contact_id IS NULL
-  AND peer_user_id IS NOT NULL
-  AND deleted_at IS NULL
-ORDER BY peer_user_id,
-    CASE WHEN peer_username   IS NOT NULL AND peer_username   <> '' THEN 0 ELSE 1 END,
-    CASE WHEN peer_phone      IS NOT NULL AND peer_phone      <> '' THEN 0 ELSE 1 END,
-    CASE WHEN peer_first_name IS NOT NULL AND peer_first_name <> '' THEN 0 ELSE 1 END,
-    CASE WHEN peer_last_name  IS NOT NULL AND peer_last_name  <> '' THEN 0 ELSE 1 END,
-    sent_at DESC;
-
 -- name: UpdateTelegramMessageContact :exec
 UPDATE telegram_message
 SET matched_contact_id = @matched_contact_id
@@ -223,68 +203,6 @@ SELECT COUNT(*) as total_count,
 FROM telegram_message
 WHERE peer_user_id = @peer_user_id
   AND deleted_at IS NULL;
-
--- name: FindDistinctUnmatchedPeerUserIDsByUsername :many
--- Returns distinct peer_user_ids whose unmatched messages carry the given
--- normalized telegram handle. Mirrors ListDistinctUnmatchedPeers ordering:
--- when a peer has multiple rows, prefer the one with a non-blank
--- peer_username so OnPeerLinked can create the identity. Treats blank
--- strings as absent (Telegram persists '' for outbound private chats).
-SELECT DISTINCT ON (peer_user_id) peer_user_id, peer_username
-FROM telegram_message
-WHERE LOWER(peer_username) = LOWER(@username::text)
-  AND matched_contact_id IS NULL
-  AND peer_user_id IS NOT NULL
-  AND deleted_at IS NULL
-ORDER BY peer_user_id,
-    CASE WHEN peer_username IS NOT NULL AND peer_username <> '' THEN 0 ELSE 1 END,
-    sent_at DESC;
-
--- name: FindDistinctUnmatchedPeerUserIDsByPhone :many
--- peer_phone is stored raw from MTProto (typically digits only); contact_method
--- value_normalized is E.164 with leading '+'. Compare on digits-only.
--- Same DISTINCT ON ordering as the username variant — prefer rows with a
--- non-blank peer_username so OnPeerLinked can create the identity even when
--- the matched row is found by phone.
-SELECT DISTINCT ON (peer_user_id) peer_user_id, peer_username
-FROM telegram_message
-WHERE regexp_replace(peer_phone, '[^0-9]', '', 'g') = regexp_replace(@phone::text, '[^0-9]', '', 'g')
-  AND matched_contact_id IS NULL
-  AND peer_user_id IS NOT NULL
-  AND deleted_at IS NULL
-ORDER BY peer_user_id,
-    CASE WHEN peer_username IS NOT NULL AND peer_username <> '' THEN 0 ELSE 1 END,
-    sent_at DESC;
-
--- name: GetPeerEntityByUserID :one
--- Returns the best-known entity data for a given peer_user_id, used by the
--- live-message handler to backfill sparse entity data from the gotd/td
--- dispatcher before upserting the new message. Does NOT filter on
--- matched_contact_id — needed for rematching previously-matched peers after
--- a contact soft-delete.
---
--- Ordering: prefer the MOST RECENT row marked peer_entity_resolved (i.e.,
--- whose entity fields came from an authoritative tg.User in the update's
--- entities). This way, an authoritative-empty event ("user removed their
--- username") is respected on subsequent sparse updates rather than being
--- undone by resurrecting an older non-blank handle. Falls back to the
--- best-non-blank ordering for legacy rows where no resolved=true history
--- exists yet.
-SELECT peer_user_id, peer_username, peer_first_name, peer_last_name, peer_phone
-FROM telegram_message
-WHERE peer_user_id = @peer_user_id
-  AND deleted_at IS NULL
-ORDER BY
-    -- Authoritative rows first; among them, the most recent wins.
-    peer_entity_resolved DESC,
-    CASE WHEN peer_entity_resolved THEN sent_at END DESC NULLS LAST,
-    -- Fallback for legacy data with no resolved=true history.
-    CASE WHEN peer_username   IS NOT NULL AND peer_username   <> '' THEN 0 ELSE 1 END,
-    CASE WHEN peer_phone      IS NOT NULL AND peer_phone      <> '' THEN 0 ELSE 1 END,
-    CASE WHEN peer_first_name IS NOT NULL AND peer_first_name <> '' THEN 0 ELSE 1 END,
-    CASE WHEN peer_last_name  IS NOT NULL AND peer_last_name  <> '' THEN 0 ELSE 1 END,
-    sent_at DESC
-LIMIT 1;
 
 -- name: CountUnmatchedMessagesByPeer :one
 -- Counts messages about to be linked for a given peer. Read BEFORE

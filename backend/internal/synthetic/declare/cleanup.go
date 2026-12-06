@@ -628,6 +628,14 @@ func runLadder(
 	step("external_contacts", func() (int64, error) {
 		return support.DeleteTelegramCandidatesInPeerBand(ctx, gen.PeerBandStart(), gen.PeerBandEnd())
 	})
+	// Every replayed Telegram message writes its peer's identity to
+	// telegram_peer, which has no namespace column. The peer band is the key
+	// stateless cleanup can rebuild, the same band replay.BandsFree checks, so
+	// a leftover identity would otherwise make a later run of this namespace
+	// re-salt.
+	step("telegram_peers", func() (int64, error) {
+		return support.DeleteTelegramPeersInPeerBand(ctx, gen.PeerBandStart(), gen.PeerBandEnd())
+	})
 	// The judgments of the namespace's threads reference its venue nodes, and a
 	// judgment's outcomes reference its contacts, whose delete would cascade the
 	// outcome rows away from the nodes and assertions this step finds them by.

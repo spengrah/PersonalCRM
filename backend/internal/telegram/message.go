@@ -3,6 +3,8 @@ package telegram
 import (
 	"time"
 
+	"personal-crm/backend/internal/repository"
+
 	"github.com/gotd/td/tg"
 )
 
@@ -24,12 +26,17 @@ type ParsedMessage struct {
 	PeerFirstName     *string
 	PeerLastName      *string
 	PeerPhone         *string
-	// PeerEntityResolved is true iff the peer's tg.User record was resolved
-	// from the update's entities.Users map (and passed the bot filter). When
-	// false, the parser saw no authoritative entity data — handlers may then
-	// safely fall back to cached entity data without overriding a user-removed
-	// field. Not persisted; transient signal from the parser to the handler.
+	// PeerEntityResolved is true iff the peer's full tg.User record was
+	// resolved from the update's entities.Users map (and passed the bot
+	// filter); userIdentity decides what is full. When false, the parser saw
+	// no authoritative entity data — handlers may then safely fall back to
+	// cached entity data without overriding a user-removed field.
 	PeerEntityResolved bool
+	// ObservedPeer is the peer identity the message itself carried, set by
+	// ParseMessage when the message has a peer. Enrichment fills the Peer*
+	// fields above and never this one, so the message store offers the
+	// peer-identity table only what the message carried.
+	ObservedPeer *repository.PeerIdentity
 }
 
 // ParseMessage converts a tg.Message and handler entities into a ParsedMessage.
@@ -93,7 +100,6 @@ func ParseMessage(msg *tg.Message, entities tg.Entities, selfUserID int64) *Pars
 				return nil // skip bot conversations
 			}
 			fillUserInfo(parsed, user)
-			parsed.PeerEntityResolved = true
 		}
 
 	case *tg.PeerChat:
@@ -119,7 +125,6 @@ func ParseMessage(msg *tg.Message, entities tg.Entities, selfUserID int64) *Pars
 							return nil
 						}
 						fillUserInfo(parsed, user)
-						parsed.PeerEntityResolved = true
 					}
 				}
 			}
@@ -130,26 +135,47 @@ func ParseMessage(msg *tg.Message, entities tg.Entities, selfUserID int64) *Pars
 		return nil
 	}
 
+	if parsed.PeerUserID != nil {
+		parsed.ObservedPeer = &repository.PeerIdentity{
+			UserID:    *parsed.PeerUserID,
+			Username:  parsed.PeerUsername,
+			FirstName: parsed.PeerFirstName,
+			LastName:  parsed.PeerLastName,
+			Phone:     parsed.PeerPhone,
+			Resolved:  parsed.PeerEntityResolved,
+		}
+	}
 	return parsed
 }
 
 func fillUserInfo(parsed *ParsedMessage, user *tg.User) {
-	if user.Username != "" {
-		username := user.Username
-		parsed.PeerUsername = &username
+	id := userIdentity(user)
+	parsed.PeerUsername, parsed.PeerFirstName, parsed.PeerLastName, parsed.PeerPhone = id.Username, id.FirstName, id.LastName, id.Phone
+	parsed.PeerEntityResolved = id.Resolved
+}
+
+// userIdentity converts a tg.User to the identity it carries, with each empty
+// field as nil. It is the one place that decides whether a tg.User is
+// authoritative, for message parsing and dialog discovery alike: a full user
+// is, and a reduced one (User.Min, sent for example with group messages) is
+// not, because Telegram leaves out fields of a reduced user, so its empty
+// fields say nothing about the user.
+func userIdentity(user *tg.User) repository.PeerIdentity {
+	return repository.PeerIdentity{
+		UserID:    user.ID,
+		Username:  nonEmpty(user.Username),
+		FirstName: nonEmpty(user.FirstName),
+		LastName:  nonEmpty(user.LastName),
+		Phone:     nonEmpty(user.Phone),
+		Resolved:  !user.Min,
 	}
-	if user.FirstName != "" {
-		firstName := user.FirstName
-		parsed.PeerFirstName = &firstName
+}
+
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
 	}
-	if user.LastName != "" {
-		lastName := user.LastName
-		parsed.PeerLastName = &lastName
-	}
-	if user.Phone != "" {
-		phone := user.Phone
-		parsed.PeerPhone = &phone
-	}
+	return &s
 }
 
 // classifyMedia returns the message_type based on the media attachment.

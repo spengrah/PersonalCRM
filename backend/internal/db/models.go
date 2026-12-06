@@ -944,6 +944,16 @@ type TelegramMessage struct {
 	ClaimedSessionRef  *string    `json:"claimed_session_ref"`
 }
 
+type TelegramPeer struct {
+	UserID         int64     `json:"user_id"`
+	Username       *string   `json:"username"`
+	FirstName      *string   `json:"first_name"`
+	LastName       *string   `json:"last_name"`
+	Phone          *string   `json:"phone"`
+	EntityResolved bool      `json:"entity_resolved"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
 type TelegramSession struct {
 	ID                   int32      `json:"id"`
 	SessionDataEncrypted []byte     `json:"session_data_encrypted"`

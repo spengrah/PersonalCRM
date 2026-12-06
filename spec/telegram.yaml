@@ -285,7 +285,11 @@ behaviors:
     then:
       - only the message upsert itself can fail ingest
       - peer matching, and either aggregation for a matched peer or a discovery-candidate update for an unmatched peer, run best-effort with failures logged, not fatal
-    provenance: [MessageHandler.HandleNewMessage]
+      - key: live-match-uses-best-known-identity
+        text: peer matching uses the peer's best-known identity as read after the message is stored, not the fields the message carried
+      - key: live-candidate-uses-best-known-identity
+        text: the discovery-candidate update for an unmatched peer uses the peer's best-known identity as read after the message is stored, not the fields the message carried
+    provenance: [MessageHandler.HandleNewMessage, MessageHandler.matchStoredPeer]
 
   - id: TGM-017
     title: Sparse peer entities are backfilled without overriding authoritative data
@@ -295,9 +299,19 @@ behaviors:
     given: an ingested message
     when: its peer entity fields are resolved
     then:
-      - when the update carried no authoritative peer entity, missing peer fields are filled from the best-known cached entity
-      - when the update carried entity data it is trusted verbatim, including empty fields that signal a user-removed value
-    provenance: [MessageHandler.enrichSparseEntity, ParseMessage PeerEntityResolved]
+      - when the update carried no authoritative peer entity, missing peer fields are filled from the peer's best-known identity
+      - when the update carried a full peer entity it is trusted verbatim, including empty fields that signal a user-removed value
+      - a message whose peer entity is reduced (min), which Telegram sends with fields left out, keeps the fields it carried, and only the fields it lacks are filled
+      - key: reduced-entity-not-authoritative
+        text: a reduced peer entity that a message carries is not authoritative and never replaces an authoritative identity
+      - key: reduced-entity-fills-sparse-username
+        text: when the peer's stored identity is not authoritative and has no username, a message whose reduced peer entity carries a username is stored and matched with it, and that username becomes the peer's best-known username
+      - a reduced peer entity that the dialog list carries is not authoritative either
+      - a peer's best-known identity has one home, written by dialog discovery and by every stored message; an authoritative identity is written verbatim, and a sparse identity only fills blank fields of a stored identity that is not authoritative
+      - only the fields a source itself carried are written to the peer's best-known identity; fields a message was filled with from it are never written back
+      - key: later-authoritative-identity-wins
+        text: of two authoritative identities for a peer, the one written later wins, whatever the sent time of the message that carried it, an edit of an old message included
+    provenance: [MessageHandler.enrichSparseEntity, ParseMessage PeerEntityResolved, ParsedMessage.ObservedPeer, userIdentity, TelegramMessageRepository.UpsertMessage, TelegramMessageRepository.UpsertPeerIdentity, UpsertTelegramPeer, GetTelegramPeer]
 
   - id: TGM-018
     title: Edits re-store the message text
@@ -456,9 +470,13 @@ behaviors:
     given: new Telegram-username or phone methods on a contact
     when: a rematch job runs for that contact
     then:
-      - stranded unmatched peers whose username matches case-insensitively, or whose phone matches by digits, are linked to the contact
-      - the newly-linked peers' messages are aggregated
-    provenance: [UsernameRematchHandler, PhoneRematchHandler, rematchPeers]
+      - key: stranded-peers-linked-by-username
+        text: stranded unmatched peers whose best-known username matches case-insensitively are linked to the contact, even when their stored messages carry no handle
+      - key: stranded-peers-linked-by-phone
+        text: stranded unmatched peers whose best-known phone matches by digits are linked to the contact, even when their stored messages carry no phone
+      - key: linked-peers-aggregated
+        text: the newly-linked peers' messages are aggregated
+    provenance: [UsernameRematchHandler, PhoneRematchHandler, rematchPeers, FindDistinctUnmatchedPeerUserIDsByUsername, FindDistinctUnmatchedPeerUserIDsByPhone]
     notes: The rematch dispatcher and fan-out across sources are imports-domain scope (IMP-020).
 
   - id: TGM-030
@@ -480,27 +498,44 @@ behaviors:
     type: business-logic
     status: current
     surface: none
-    given: a fresh or reconnecting authenticated connection needing history
-    when: backfill runs
+    given: an authenticated connection
+    when: the manager starts a client session
     then:
       - dialogs are discovered as private chats and regular groups, skipping self, bots, and channels
+      - every private dialog's peer identity from the dialog list is recorded, whether or not the dialog is inside the backfill window
+      - key: dialog-list-username-recorded
+        text: when the dialog list carries a private dialog's peer as a full user, that user's username becomes the peer's best-known username, whether or not the dialog is inside the backfill window
+      - key: backfill-window-decides-history
+        text: the backfill window still decides which dialogs are backfilled, so history is never requested for a dialog whose last message predates the horizon
+      - key: dialog-identity-recorded-without-history
+        text: the dialog list is read at the start of each client session the manager starts, also when no history backfill runs, and the usernames of the full users it carries become those peers' best-known usernames
+      - key: dialog-discovery-survives-unreadable-backfill-since
+        text: an unreadable backfill-since date does not stop dialog discovery from recording the dialog list's usernames
+      - dialog discovery runs before the chat configs are read, so a failure to read them does not stop it either
+      - key: history-backfill-gated
+        text: history backfill runs when some chat config is not yet backfill-complete, and does not run when every chat config is backfill-complete
+      - history backfill also runs when no chat config exists (the first connect, when backfill discovers the chats)
       - only effectively-tracked chats are backfilled; the rest are marked complete without fetching
       - history is fetched back to the configured backfill-since date
       - a cursor is persisted periodically so an interrupted backfill resumes, and flood-wait limits are respected
-    provenance: [Backfiller.Run, Backfiller.discoverDialogs, Backfiller.backfillChatWithPeer]
+    provenance: [SyncOnConnect, syncHistory, Backfiller.Run, Backfiller.needsHistory, Backfiller.backfillDialogs, Backfiller.discoverDialogs, Backfiller.recordPeerIdentity, Backfiller.backfillChatWithPeer]
 
   - id: TGM-032
-    title: Backfill completion reconciles matches, interactions, and candidates
+    title: Every client session reconciles matches, interactions, and candidates
     type: business-logic
     status: current
     surface: none
-    given: a completed backfill pass
-    when: the batch reconcile phase runs
+    given: a client session the manager starts, whose dialog discovery, and history backfill when it ran, has finished
+    when: the batch reconcile phase runs, whatever the backfill state
     then:
-      - all unmatched peers are re-run through identity matching
+      - all unmatched peers are re-run through identity matching with each peer's best-known identity
+      - key: stored-sparse-messages-matched
+        text: stored messages that carry no peer identifiers are matched to the contact that holds their peer's best-known username as a Telegram method, and aggregated
       - all unprocessed messages are aggregated into interactions
-      - discovery candidates are refreshed for peers over the threshold
-    provenance: [TelegramManager.maybeStartBackfill, PeerMatcher.MatchAllUnmatched, AggregationEngine.AggregateAll, PeerMatcher.UpdateDiscoveryCandidates]
+      - discovery candidates are refreshed for unmatched peers over the threshold
+      - key: unmatched-peer-becomes-candidate
+        text: an unmatched peer over the threshold that is not yet a discovery candidate becomes one, carrying its best-known username
+    provenance: [TelegramManager.syncOnConnect, SyncOnConnect, syncHistory, PeerMatcher.MatchAllUnmatched, AggregationEngine.AggregateAll, PeerMatcher.UpdateDiscoveryCandidates]
 
   # --- Settings surface (UI) ---
 
