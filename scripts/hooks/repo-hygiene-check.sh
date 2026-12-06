@@ -13,6 +13,10 @@
 #     states current behavior or the reason for it. Delivery ids ("PR 7", "DD 3",
 #     "arc §4", "pre-cutover", "Codex P1", "retired with") name a change that git
 #     already records, and they rot. Spec ids such as CON-001 never match.
+#   - No npm, Yarn or pnpm lockfile. The frontend installs with bun; another
+#     package manager's lockfile means someone ran it.
+#   - Every Playwright spec under frontend/tests/e2e carries an `@area:` tag, so
+#     a focused run (PLAYWRIGHT_GREP='@area:<surface>') selects it.
 #
 # Sourceable: when sourced (BASH_SOURCE != $0) it only defines functions, so the
 # logic can be unit-tested with injected input (see test/test-repo-hygiene-check.sh).
@@ -52,6 +56,21 @@ history_comment_offenders() {
     grep -vF -f <(printf '%s' "$generated") || true
 }
 
+# foreign_lockfile_offenders reads a newline-separated file list on stdin and
+# prints the lockfiles of package managers other than bun. Pure.
+foreign_lockfile_offenders() {
+  grep -E '(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$' || true
+}
+
+# e2e_area_offenders reads spec file paths on stdin and prints each one that
+# has no `@area:` tag.
+e2e_area_offenders() {
+  while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    grep -q '@area:' "$file" || echo "$file"
+  done
+}
+
 run_repo_hygiene() {
   local repo_root fail=0 offenders
   repo_root="$(git rev-parse --show-toplevel)"
@@ -77,6 +96,22 @@ run_repo_hygiene() {
   if [ -n "$offenders" ]; then
     echo "repo-hygiene: history-narrating comments — state the current behavior or the reason, not the PR or phase that changed it:" >&2
     echo "$offenders" | cut -c1-200 | sed 's/^/  - /' >&2
+    fail=1
+  fi
+
+  # Check: bun is the only package manager.
+  offenders="$(git -C "$repo_root" ls-files | foreign_lockfile_offenders)"
+  if [ -n "$offenders" ]; then
+    echo "repo-hygiene: lockfile of another package manager — the frontend uses bun (bun install, bunx); delete it:" >&2
+    echo "$offenders" | sed 's/^/  - /' >&2
+    fail=1
+  fi
+
+  # Check: every E2E spec has an @area: tag.
+  offenders="$(cd "$repo_root" && git ls-files -- 'frontend/tests/e2e/*.spec.ts' | e2e_area_offenders)"
+  if [ -n "$offenders" ]; then
+    echo "repo-hygiene: E2E spec without an @area:<surface> tag in its describe title:" >&2
+    echo "$offenders" | sed 's/^/  - /' >&2
     fail=1
   fi
 

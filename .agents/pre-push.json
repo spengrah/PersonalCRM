@@ -81,6 +81,13 @@
       "groups": [
         "backend"
       ]
+    },
+    {
+      "name": "sqlc drift",
+      "command": "make sqlc-check",
+      "groups": [
+        "backend"
+      ]
     }
   ]
 }

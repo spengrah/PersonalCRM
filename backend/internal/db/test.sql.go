@@ -22,7 +22,7 @@ WHERE kind = 'sync_provider_account'
 // Test-only count of ACTIVE sync_provider_account river_job rows whose args
 // JSON source = @source. "Active" means not yet finalized (available, pending,
 // running, retryable, scheduled); completed/discarded/cancelled are excluded.
-// Used by the load test's drain-to-zero convergence check (core.md rule 2).
+// Used by the load test's drain-to-zero convergence check (raw_sql_static_test.go).
 func (q *Queries) CountActiveRiverJobsBySourceArgForTest(ctx context.Context, source string) (int64, error) {
 	row := q.db.QueryRow(ctx, CountActiveRiverJobsBySourceArgForTest, source)
 	var count int64
@@ -175,7 +175,7 @@ WHERE kind = 'sync_provider_account'
 
 // Test-only count of sync_provider_account river_job rows whose args JSON
 // source = @source. Used by sync-service tests to assert enqueue/dedup
-// behavior without inlining raw SQL (core.md rule 2).
+// behavior without inlining raw SQL (raw_sql_static_test.go).
 func (q *Queries) CountRiverJobsBySourceArgForTest(ctx context.Context, source string) (int64, error) {
 	row := q.db.QueryRow(ctx, CountRiverJobsBySourceArgForTest, source)
 	var count int64
@@ -195,7 +195,7 @@ type CountSyncLogsByStatusForTestParams struct {
 
 // Test-only count of external_sync_log rows for a given source in a given
 // status. Backs the load test's quiescence assertion that no log row ends in
-// 'running' (core.md rule 2).
+// 'running' (raw_sql_static_test.go).
 func (q *Queries) CountSyncLogsByStatusForTest(ctx context.Context, arg CountSyncLogsByStatusForTestParams) (int64, error) {
 	row := q.db.QueryRow(ctx, CountSyncLogsByStatusForTest, arg.Source, arg.Status)
 	var count int64
@@ -215,7 +215,7 @@ type CountSyncStatesByStatusForTestParams struct {
 
 // Test-only count of external_sync_state rows for a given source in a given
 // status. Backs the load test's quiescence assertion that no state row ends
-// in 'syncing' (core.md rule 2).
+// in 'syncing' (raw_sql_static_test.go).
 func (q *Queries) CountSyncStatesByStatusForTest(ctx context.Context, arg CountSyncStatesByStatusForTestParams) (int64, error) {
 	row := q.db.QueryRow(ctx, CountSyncStatesByStatusForTest, arg.Source, arg.Status)
 	var count int64
@@ -446,7 +446,7 @@ DELETE FROM external_sync_state WHERE source = $1
 
 // Test teardown only — hard-deletes external_sync_state rows for a given
 // source. Used by sync-service tests to scope per-source cleanup without
-// inlining raw SQL into Go test code (core.md rule 2).
+// inlining raw SQL into Go test code (raw_sql_static_test.go).
 func (q *Queries) DeleteSyncStatesBySourceForTest(ctx context.Context, source string) (int64, error) {
 	result, err := q.db.Exec(ctx, DeleteSyncStatesBySourceForTest, source)
 	if err != nil {
@@ -717,7 +717,7 @@ type SeedMacHostParams struct {
 	ApiKeyHash      string `json:"api_key_hash"`
 }
 
-// Mac host test helpers — per .agents/rules/core.md rule 2 (no raw SQL in
+// Mac host test helpers — per raw_sql_static_test.go (no raw SQL in
 // Go test fixtures), test setup uses these instead of pool.Exec.
 // Inserts a host with caller-supplied hostname + bcrypted api_key_hash.
 // Used by integration tests that need to bypass the pairing flow.

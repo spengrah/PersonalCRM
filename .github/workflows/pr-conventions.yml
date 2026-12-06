@@ -1,0 +1,48 @@
+name: PR Conventions
+
+# Checks what a PR carries besides its code: a conventional title and signed
+# commits. A separate workflow from CI, because CI does not rerun when only the
+# title is edited.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+    branches: [ main, develop, 'arc/**' ]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  conventions:
+    name: PR Conventions
+    runs-on: ubuntu-latest
+    steps:
+      # Squash merge makes the title the commit subject on develop.
+      - name: Check the title is a conventional commit subject under 72 characters
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          re='^(feat|fix|docs|refactor|test|chore|perf|ci|build|revert)(\([a-z0-9/._-]+\))?!?: [^ ].*$'
+          if [[ ! "$TITLE" =~ $re ]]; then
+            echo "::error::PR title must be '<type>(<scope>): <subject>' with type one of feat, fix, docs, refactor, test, chore, perf, ci, build, revert. Got: $TITLE"
+            exit 1
+          fi
+          if (( ${#TITLE} >= 72 )); then
+            echo "::error::PR title is ${#TITLE} characters; keep it under 72. Got: $TITLE"
+            exit 1
+          fi
+          echo "OK: $TITLE"
+
+      - name: Check every commit is signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          unsigned=$(gh api --paginate "repos/$REPO/pulls/$PR/commits" \
+            --jq '.[] | select(.commit.verification.verified | not) | "\(.sha[0:12]) \(.commit.verification.reason)"')
+          if [[ -n "$unsigned" ]]; then
+            echo "::error::Unsigned or unverified commits; sign with git commit -S and force-push:"
+            echo "$unsigned"
+            exit 1
+          fi
+          echo "OK: every commit is signed"

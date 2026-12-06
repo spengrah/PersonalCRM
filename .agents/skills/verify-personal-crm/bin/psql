@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run psql against the verify database. Read side effects with it; do not write.
+# Run psql against the verify database, read-only: a write fails.
 # Usage: bin/psql -c "SELECT count(*) FROM contact WHERE deleted_at IS NULL"
 set -euo pipefail
 source "$(dirname "$0")/_common.sh"
-verify_psql "$VERIFY_DB_NAME" "$@"
+PGOPTIONS='-c default_transaction_read_only=on' verify_psql "$VERIFY_DB_NAME" "$@"

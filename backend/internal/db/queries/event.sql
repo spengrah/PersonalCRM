@@ -54,7 +54,7 @@ WHERE source = @source
 -- whose args JSON contains the given (contact_id, rematch_job_id)
 -- tuple. Used by rematch dedup integration tests to assert
 -- UniqueOpts{ByArgs} behavior without inlining raw SQL into Go test
--- code (core.md rule 2).
+-- code (raw_sql_static_test.go).
 SELECT COUNT(*) FROM river_job
 WHERE kind = 'rematch_dispatcher'
   AND (args->>'contact_id') = sqlc.arg('contact_id')::text
@@ -65,7 +65,7 @@ WHERE kind = 'rematch_dispatcher'
 -- enqueued for a contact (any rematch_job_id). Used by the address-book
 -- reconcile integration test to assert the matched-row auto-propagate
 -- published contact_methods.added (which enqueues a rematch dispatcher
--- job) without needing the jobID. Avoids raw SQL in Go (core.md rule 2).
+-- job) without needing the jobID. Avoids raw SQL in Go (raw_sql_static_test.go).
 SELECT COUNT(*) FROM river_job
 WHERE kind = 'rematch_dispatcher'
   AND (args->>'contact_id') = sqlc.arg('contact_id')::text;

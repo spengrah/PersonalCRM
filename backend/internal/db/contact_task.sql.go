@@ -154,7 +154,7 @@ type CountRiverJobsByContactTaskParams struct {
 // Test-only count of river_job rows with a given kind whose args JSON
 // contains contact_task_id = $2. Used by follow-up cutover integration
 // tests to assert a create/close/refresh job was enqueued without
-// inlining raw SQL into Go test code (core.md rule 2).
+// inlining raw SQL into Go test code (raw_sql_static_test.go).
 func (q *Queries) CountRiverJobsByContactTask(ctx context.Context, arg CountRiverJobsByContactTaskParams) (int64, error) {
 	row := q.db.QueryRow(ctx, CountRiverJobsByContactTask, arg.Kind, arg.ContactTaskID)
 	var count int64
@@ -177,7 +177,7 @@ type CountTodoistOpJobsByOpParams struct {
 // Test-only count of todoist_task_op river_job rows for a given
 // contact_task_id and op verb. Used by the follow-up cutover integration
 // tests to assert a create/close/update_deadline op was (or was not)
-// enqueued, without inlining raw SQL into Go test code (core.md rule 2).
+// enqueued, without inlining raw SQL into Go test code (raw_sql_static_test.go).
 func (q *Queries) CountTodoistOpJobsByOp(ctx context.Context, arg CountTodoistOpJobsByOpParams) (int64, error) {
 	row := q.db.QueryRow(ctx, CountTodoistOpJobsByOp, arg.ContactTaskID, arg.Op)
 	var count int64

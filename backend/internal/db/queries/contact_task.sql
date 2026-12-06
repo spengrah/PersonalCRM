@@ -347,7 +347,7 @@ WHERE contact_id = sqlc.arg('contact_id')
 -- Test-only count of river_job rows with a given kind whose args JSON
 -- contains contact_task_id = $2. Used by follow-up cutover integration
 -- tests to assert a create/close/refresh job was enqueued without
--- inlining raw SQL into Go test code (core.md rule 2).
+-- inlining raw SQL into Go test code (raw_sql_static_test.go).
 SELECT COUNT(*) FROM river_job
 WHERE kind = sqlc.arg('kind')::text
   AND (args->>'contact_task_id') = sqlc.arg('contact_task_id')::text;
@@ -356,7 +356,7 @@ WHERE kind = sqlc.arg('kind')::text
 -- Test-only count of todoist_task_op river_job rows for a given
 -- contact_task_id and op verb. Used by the follow-up cutover integration
 -- tests to assert a create/close/update_deadline op was (or was not)
--- enqueued, without inlining raw SQL into Go test code (core.md rule 2).
+-- enqueued, without inlining raw SQL into Go test code (raw_sql_static_test.go).
 SELECT COUNT(*) FROM river_job
 WHERE kind = 'todoist_task_op'
   AND (args->>'contact_task_id') = sqlc.arg('contact_task_id')::text

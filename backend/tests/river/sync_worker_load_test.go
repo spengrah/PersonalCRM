@@ -103,7 +103,7 @@ func TestSyncWorker_LoadNoDuplicateConcurrentSyncs(t *testing.T) {
 	syncRepo := repository.NewSyncRepositoryWithPool(database.Queries, database.Pool)
 
 	// Clean up rows from prior runs (hard-delete via test-only sqlc helpers,
-	// not raw SQL — core.md rule 2).
+	// not raw SQL — raw_sql_static_test.go).
 	cleanup := func(c context.Context) error {
 		if err := syncRepo.DeleteRiverJobsBySourceArgForTest(c, source); err != nil {
 			return err
@@ -198,8 +198,8 @@ drive:
 	// the whole point. Assertions 3/4 below are only meaningful at quiescence:
 	// zero active jobs means every worker's CompleteSyncLog call has returned,
 	// so any row still 'syncing'/'running' is a genuine lifecycle bug, not a
-	// timing artifact. Fixed attempt count + Sleep (no time.Now — core.md rule
-	// 1); ~20s budget is an order of magnitude over the healthy drain time.
+	// timing artifact. Fixed attempt count + Sleep (no time.Now — forbidigo in
+	// .golangci.yml); ~20s budget is an order of magnitude over the healthy drain time.
 	const drainAttempts = 200
 	const drainInterval = 100 * time.Millisecond
 	drained := false

@@ -17,7 +17,7 @@ final class ProductionPresenterTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        if ProcessInfo.processInfo.environment["CI"] == "true" {
+        if ProcessInfo.processInfo.environment["CI", default: ""].isEmpty == false {
             throw XCTSkip("skipping production-presenter test in CI (no notification-capable test host)")
         }
         // Best-effort cleanup of stale test artifacts before each

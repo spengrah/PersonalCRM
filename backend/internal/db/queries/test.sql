@@ -27,7 +27,7 @@ DELETE FROM telegram_message WHERE telegram_message_id = ANY(sqlc.arg(message_id
 -- name: DeleteExternalIdentitiesBySourceID :execrows
 DELETE FROM external_identity WHERE source_id = $1;
 
--- Mac host test helpers — per .agents/rules/core.md rule 2 (no raw SQL in
+-- Mac host test helpers — per raw_sql_static_test.go (no raw SQL in
 -- Go test fixtures), test setup uses these instead of pool.Exec.
 
 -- name: SeedMacHost :one
@@ -1311,7 +1311,7 @@ WHERE subject_node_id = $1
 -- name: DeleteSyncStatesBySourceForTest :execrows
 -- Test teardown only — hard-deletes external_sync_state rows for a given
 -- source. Used by sync-service tests to scope per-source cleanup without
--- inlining raw SQL into Go test code (core.md rule 2).
+-- inlining raw SQL into Go test code (raw_sql_static_test.go).
 DELETE FROM external_sync_state WHERE source = @source;
 
 -- name: DeleteSyncLogsBySourceForTest :execrows
@@ -1330,7 +1330,7 @@ WHERE kind = 'sync_provider_account'
 -- name: CountRiverJobsBySourceArgForTest :one
 -- Test-only count of sync_provider_account river_job rows whose args JSON
 -- source = @source. Used by sync-service tests to assert enqueue/dedup
--- behavior without inlining raw SQL (core.md rule 2).
+-- behavior without inlining raw SQL (raw_sql_static_test.go).
 SELECT COUNT(*) FROM river_job
 WHERE kind = 'sync_provider_account'
   AND (args->>'source') = sqlc.arg('source')::text;
@@ -1339,7 +1339,7 @@ WHERE kind = 'sync_provider_account'
 -- Test-only count of ACTIVE sync_provider_account river_job rows whose args
 -- JSON source = @source. "Active" means not yet finalized (available, pending,
 -- running, retryable, scheduled); completed/discarded/cancelled are excluded.
--- Used by the load test's drain-to-zero convergence check (core.md rule 2).
+-- Used by the load test's drain-to-zero convergence check (raw_sql_static_test.go).
 SELECT COUNT(*) FROM river_job
 WHERE kind = 'sync_provider_account'
   AND (args->>'source') = sqlc.arg('source')::text
@@ -1362,14 +1362,14 @@ ORDER BY state;
 -- name: CountSyncStatesByStatusForTest :one
 -- Test-only count of external_sync_state rows for a given source in a given
 -- status. Backs the load test's quiescence assertion that no state row ends
--- in 'syncing' (core.md rule 2).
+-- in 'syncing' (raw_sql_static_test.go).
 SELECT COUNT(*) FROM external_sync_state
 WHERE source = @source AND status = @status;
 
 -- name: CountSyncLogsByStatusForTest :one
 -- Test-only count of external_sync_log rows for a given source in a given
 -- status. Backs the load test's quiescence assertion that no log row ends in
--- 'running' (core.md rule 2).
+-- 'running' (raw_sql_static_test.go).
 SELECT COUNT(*) FROM external_sync_log
 WHERE source = @source AND status = @status;
 

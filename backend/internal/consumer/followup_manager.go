@@ -159,7 +159,7 @@ type DecisionObserver func(Decision)
 
 // FollowUpManager is the event-bus consumer for follow-up task
 // management. In cutover mode it is the sole writer of the
-// contact_task.kind='follow_up' lifecycle: three-guard skip logic,
+// contact_task.kind='follow_up' lifecycle: the skip guards,
 // two-step crash-safe create (pending_remote_create → managed once the
 // executor's item_add succeeds), refresh (metadata due_date update +
 // update_deadline op in the same tx), and complete (state transition +

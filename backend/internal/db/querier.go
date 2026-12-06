@@ -259,7 +259,7 @@ type Querier interface {
 	// Test-only count of ACTIVE sync_provider_account river_job rows whose args
 	// JSON source = @source. "Active" means not yet finalized (available, pending,
 	// running, retryable, scheduled); completed/discarded/cancelled are excluded.
-	// Used by the load test's drain-to-zero convergence check (core.md rule 2).
+	// Used by the load test's drain-to-zero convergence check (raw_sql_static_test.go).
 	CountActiveRiverJobsBySourceArgForTest(ctx context.Context, source string) (int64, error)
 	// Test-only per-state breakdown of ACTIVE sync_provider_account river_job rows
 	// whose args JSON source = @source, using the SAME active-state predicate as
@@ -351,18 +351,18 @@ type Querier interface {
 	// enqueued for a contact (any rematch_job_id). Used by the address-book
 	// reconcile integration test to assert the matched-row auto-propagate
 	// published contact_methods.added (which enqueues a rematch dispatcher
-	// job) without needing the jobID. Avoids raw SQL in Go (core.md rule 2).
+	// job) without needing the jobID. Avoids raw SQL in Go (raw_sql_static_test.go).
 	CountRematchDispatcherJobsByContact(ctx context.Context, contactID string) (int64, error)
 	// Test-only count of river_job rows for the rematch_dispatcher kind
 	// whose args JSON contains the given (contact_id, rematch_job_id)
 	// tuple. Used by rematch dedup integration tests to assert
 	// UniqueOpts{ByArgs} behavior without inlining raw SQL into Go test
-	// code (core.md rule 2).
+	// code (raw_sql_static_test.go).
 	CountRematchDispatcherJobsByContactAndJob(ctx context.Context, arg CountRematchDispatcherJobsByContactAndJobParams) (int64, error)
 	// Test-only count of river_job rows with a given kind whose args JSON
 	// contains contact_task_id = $2. Used by follow-up cutover integration
 	// tests to assert a create/close/refresh job was enqueued without
-	// inlining raw SQL into Go test code (core.md rule 2).
+	// inlining raw SQL into Go test code (raw_sql_static_test.go).
 	CountRiverJobsByContactTask(ctx context.Context, arg CountRiverJobsByContactTaskParams) (int64, error)
 	// Test assertion — count ALL River jobs of the given kind (including
 	// finalized). When the test runs against a River client with active
@@ -372,7 +372,7 @@ type Querier interface {
 	CountRiverJobsByKind(ctx context.Context, kind string) (int64, error)
 	// Test-only count of sync_provider_account river_job rows whose args JSON
 	// source = @source. Used by sync-service tests to assert enqueue/dedup
-	// behavior without inlining raw SQL (core.md rule 2).
+	// behavior without inlining raw SQL (raw_sql_static_test.go).
 	CountRiverJobsBySourceArgForTest(ctx context.Context, source string) (int64, error)
 	// Test-only: counts ALL breach rows (open or resolved) for an account_id. The
 	// production read path exposes open breaches only, so the retention test uses
@@ -382,11 +382,11 @@ type Querier interface {
 	CountSyncLogsByState(ctx context.Context, syncStateID uuid.UUID) (int64, error)
 	// Test-only count of external_sync_log rows for a given source in a given
 	// status. Backs the load test's quiescence assertion that no log row ends in
-	// 'running' (core.md rule 2).
+	// 'running' (raw_sql_static_test.go).
 	CountSyncLogsByStatusForTest(ctx context.Context, arg CountSyncLogsByStatusForTestParams) (int64, error)
 	// Test-only count of external_sync_state rows for a given source in a given
 	// status. Backs the load test's quiescence assertion that no state row ends
-	// in 'syncing' (core.md rule 2).
+	// in 'syncing' (raw_sql_static_test.go).
 	CountSyncStatesByStatusForTest(ctx context.Context, arg CountSyncStatesByStatusForTestParams) (int64, error)
 	CountTelegramMessagesByChat(ctx context.Context) ([]*CountTelegramMessagesByChatRow, error)
 	CountTelegramMessagesByPeer(ctx context.Context) ([]*CountTelegramMessagesByPeerRow, error)
@@ -395,7 +395,7 @@ type Querier interface {
 	// Test-only count of todoist_task_op river_job rows for a given
 	// contact_task_id and op verb. Used by the follow-up cutover integration
 	// tests to assert a create/close/update_deadline op was (or was not)
-	// enqueued, without inlining raw SQL into Go test code (core.md rule 2).
+	// enqueued, without inlining raw SQL into Go test code (raw_sql_static_test.go).
 	CountTodoistOpJobsByOp(ctx context.Context, arg CountTodoistOpJobsByOpParams) (int64, error)
 	// Per-source count; mirrors ListUnmatched's anarlog_title exclusion
 	// so list+count cardinality stays consistent regardless of caller-
@@ -617,7 +617,7 @@ type Querier interface {
 	DeleteSyncStatesByAccountID(ctx context.Context, accountID *string) error
 	// Test teardown only — hard-deletes external_sync_state rows for a given
 	// source. Used by sync-service tests to scope per-source cleanup without
-	// inlining raw SQL into Go test code (core.md rule 2).
+	// inlining raw SQL into Go test code (raw_sql_static_test.go).
 	DeleteSyncStatesBySourceForTest(ctx context.Context, source string) (int64, error)
 	DeleteTag(ctx context.Context, id uuid.UUID) error
 	DeleteTelegramChannelState(ctx context.Context, channelID int64) error
@@ -2210,7 +2210,7 @@ type Querier interface {
 	// Used by scheduler-exclusion tests to plant a push-strategy row whose
 	// next_sync_at is due, then assert ListDueAccounts skips it.
 	SeedExternalSyncState(ctx context.Context, arg SeedExternalSyncStateParams) (*ExternalSyncState, error)
-	// Mac host test helpers — per .agents/rules/core.md rule 2 (no raw SQL in
+	// Mac host test helpers — per raw_sql_static_test.go (no raw SQL in
 	// Go test fixtures), test setup uses these instead of pool.Exec.
 	// Inserts a host with caller-supplied hostname + bcrypted api_key_hash.
 	// Used by integration tests that need to bypass the pairing flow.

@@ -1,46 +1,42 @@
-# Personal CRM verification map
+# Feature notes
 
-This directory is the maintained source for how to drive Personal CRM's web UI to verify its behavior. Read this index before driving the app, then use the matching feature file as the recipe. `../SKILL.md` covers launch, doctor, the `lib/pw.mjs` session, evidence and cleanup.
+Each section names the seeded data that shows a feature, entry points the UI does not make obvious, and traps. Read locators, labels and routes in `frontend/src` and `backend/internal/api/handlers/*_routes.go`, and expected behavior in `spec/*.yaml`.
 
-Intended behavior lives in `spec/*.yaml` (see `spec/README.md`), keyed by behavior IDs such as `CON-055`. The feature files cite those IDs and never restate what they require: a restated outcome goes stale without warning when the spec changes. Judge every result against the cited behavior's `then` items and waivers.
+## Dashboard
 
-## Baseline preconditions
+- The `standard` world has overdue contacts, one of them awaiting a reply (`awaiting_reply: true` in `GET /api/v1/contacts/overdue`), so the caught-up state cannot be shown here.
+- A failed skip shows nothing in the UI; find it in `api.jsonl`.
+- Not reachable here: the `CAD-023` 1000-entry bound (the world seeds far fewer contacts), the `DSH-004` error state (needs a real backend failure), and `CAD-044` `cadence-task-follows` (needs Todoist).
 
-- `bin/launch` started this checkout's instance and `bin/doctor` exits 0.
-- The database holds the synthetic `standard` world: every seeded name starts with `synth-standard-`, including overdue contacts, contacts with birthdays, and unmatched import candidates.
-- No integration is connected (Google, Todoist, Telegram, WhatsApp, Mac hosts). `CRM_ENV=testing` cadences apply.
-- Never drive an instance this checkout's `bin/launch` did not start.
+## Contacts
 
-## Driving conventions
+- Pressing Enter in the search box does nothing, and every keystroke refetches. Wait for the expected row, not for one response.
 
-- Write a drive script that imports `lib/pw.mjs` and run it with `bin/run <label> <script>`.
-- Prefer ARIA roles and accessible names, labels, placeholders and `data-testid` over CSS selectors or DOM position. Quoted names below are exact.
-- Records you create carry a unique whole-word marker (`Verify <stamp> ...`) so they never collide with seeded data or earlier runs.
-- Navigate as a user would: nav links and buttons first, deep links only where the recipe says the URL is the entry point.
+## Birthdays
 
-## Proof and skip reporting
+- The world seeds birthdays today (one with a year-less birthday, stored as year 1900), tomorrow and on February 29. Find them with `bin/psql -c "SELECT full_name, birthday FROM contact WHERE deleted_at IS NULL AND (EXTRACT(YEAR FROM birthday) = 1900 OR to_char(birthday, 'MM-DD') = '02-29')"`.
+- The instance runs without time acceleration, so the page groups by the browser's local day. Near midnight the time zone moves contacts between groups; give a new birthday a date several days out.
 
-- Use one `s.step` per user action so the screenshots show the action and the resulting state.
-- Mutation proof includes a second, read-only view of the stored value: `bin/psql` or `s.apiGet`.
-- Record the behavior IDs, the feature file and the entry point with the evidence directory you report.
-- If an entry point is unreachable here (it needs a connected integration, a paired Mac, or real time passing), report the attempted path and the unmet precondition. Do not report it as verified through a different path.
+## Imports
 
-## Feature entry contract
+- The world seeds Google Contacts, Gmail, calendar and WhatsApp candidates, one method suggestion, one title-derived name group and two orphan meeting notes. List them with `bin/api GET '/api/v1/imports/suggestions?limit=20'` and `bin/api GET /api/v1/meeting-notes/needs-attention`. After resolving or dismissing the one method suggestion, relaunch to drive the other path.
+- A paired Mac's notification opens `/imports?tab=interactions&session=<anarlog_session_id>`. Without a Mac, open that address directly; it is the entry point under test. `?tab=needs-attention` also opens the Interactions tab.
+- The suggestions feed is paginated and re-sorted on every fetch. Find a candidate by its heading, not its position.
+- After an import, link or ignore, the resolver dialog moves to the next candidate instead of closing (`IMP-028`).
+- Result banners have no role and dismiss themselves after 5 seconds. Assert the text straight after the click, or rely on the database read.
+- Do not click `Open Anarlog`: it is a `hyprnote://` link.
 
-Each feature file starts with an H1 title and one paragraph naming the surface and the spec files that own its behavior, then exactly four H2 sections in this order.
+## Settings
 
-1. `Sub-features` lists the behavior IDs the file can drive, each with a few words to find it, and names the IDs that cannot be reached here.
-2. `How to get to it (user POV)` lists every user entry point.
-3. `Driving it with Playwright` starts with `Preconditions:`, then pairs each user action with exact locators, the request to find in `api.jsonl`, and the read (`bin/psql`, `s.apiGet`) that shows the side effect. It names the behavior ID to judge against instead of stating the expected value.
-4. `Gotchas` lists traps specific to driving this environment: locally missing integrations, dialogs, timing, caching, and spec waivers that change what counts as evidence here.
+- The world seeds one paired Mac. Uninstalling it revokes it until relaunch. Pairing a new Mac cannot complete without a Mac daemon; stop at the token.
+- `api.jsonl` records a multipart upload, such as backup validation, as `request: null`.
 
-When adding a recipe for a behavior with no spec ID, add the behavior to `spec/` first under its maintenance rule, then cite it.
+## Interactions
 
-## Features
-
-- [Dashboard](./dashboard.md) covers the overdue list, sorting, Log Interaction and Skip this cycle.
-- [Contacts](./contacts.md) covers the list (search, filter, sort), create, detail, edit, delete and merge.
-- [Interactions](./interactions.md) covers the all-interactions list, its filters, run review and row corrections.
-- [Birthdays](./birthdays.md) covers the read-only birthday sections.
-- [Imports](./imports.md) covers import candidates (import, link, ignore), method suggestions, name candidates and orphan meeting notes.
-- [Settings](./settings.md) covers the integration sections, backup download and validate, and paired Macs, with the controls that must not be driven locally.
+- The world seeds the `IXN-080` chats (a 30-message group chat of three contacts, a 3-message chat and a 2-message chat) and the `IXN-076` threads, but no judgment run. To review a thread, first record a run with `bin/api POST /api/v1/test/judgment-runs '<json>'`; `frontend/tests/e2e/thread-page/helpers.ts` and `backend/internal/api/handlers/judgment_seed.go` show the body.
+- The instance names no `DECISION_PRODUCTION_METHOD`, so every reply item reads `Not acting`, and the `live` and `suggested` states and their corrections (`IXN-086`) cannot be shown.
+- To prove `IXN-085`, hold a save's response with `page.route` and then continue it. Delaying a real response is allowed; replacing one is not.
+- A client-side move to another thread fires no `load` event: wait with `page.waitForURL(re, { waitUntil: 'commit' })`.
+- Times show in the browser's time zone, so a run `from` at UTC midnight can read as the previous day.
+- A rejected `POST /api/v1/test/judgment-runs` can leave an unfinished run. Relaunch for a clean run list.
+- Only rows of kind `interaction` offer `More actions`; `message_burst` rows do not.

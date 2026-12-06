@@ -94,7 +94,7 @@ func TestRematch_EventSourceIDDedup(t *testing.T) {
 	require.NoError(t, publish(), "second publish (dedup)")
 
 	// Exactly one event row for (source, source_id) — via sqlc-generated
-	// repository query (core.md forbids raw SQL in Go, incl. tests).
+	// repository query (raw_sql_static_test.go forbids raw SQL in Go, incl. tests).
 	env1, err := eventRepo.FindEventBySource(ctx, "manual", sourceID)
 	require.NoError(t, err)
 	require.NotNil(t, env1)
@@ -106,7 +106,7 @@ func TestRematch_EventSourceIDDedup(t *testing.T) {
 
 	// River job count via sqlc-generated repo helper
 	// (CountRematchDispatcherJobs). Raw SQL against river_job is
-	// forbidden by core.md rule 2 even though river_job is owned by
+	// forbidden by raw_sql_static_test.go even though river_job is owned by
 	// the river library — we wrap the JSON args filter in a sqlc query
 	// in queries/event.sql.
 	riverJobCount, err := eventRepo.CountRematchDispatcherJobs(ctx, contactID, jobID)

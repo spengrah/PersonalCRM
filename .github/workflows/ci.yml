@@ -124,6 +124,15 @@ jobs:
       - name: Check ingest-registry descriptor invariant
         run: ./scripts/check-ingest-registry.sh
 
+      # backend/migrations is under the backend filter, so this job runs for
+      # every PR that touches a migration. The full-history checkout above
+      # holds the base branch.
+      - name: Check merged migrations are unchanged
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: bash scripts/ci/migrations-immutable-check.sh "origin/$BASE_REF"
+
       - name: Cross-compile for ARM64
         working-directory: backend
         env:
@@ -195,11 +204,12 @@ jobs:
       - name: Run spec drift check
         run: make spec-drift
 
-  # Guards drift between Go source and the three committed generated artifacts:
+  # Guards drift between source and the four committed generated artifacts:
   #   - frontend types       (backend/tygo.yaml                     → frontend/src/types/generated/)
   #   - the Swagger spec     (Go annotations                        → backend/docs/)
   #   - contact-list queries (querygen/contact_list.sql.tmpl        → backend/internal/db/queries/contact_list.gen.sql)
-  # All three share one job on purpose: each check takes ~2s, so a separate job
+  #   - sqlc code            (backend/internal/db/queries/*.sql     → backend/internal/db/*.sql.go)
+  # All four share one job on purpose: each check takes ~2s, so a separate job
   # would spend ~45s of runner setup to save nothing. Gated on backend OR
   # frontend — a backend DTO or query change regenerates differently, and a
   # frontend hand-edit of a generated file diverges from the source. The docs
@@ -231,6 +241,8 @@ jobs:
         run: make contact-queries-check
       - name: Check generated sqlc code has no unnamed params
         run: make sqlc-params-check
+      - name: Check generated sqlc code is in sync
+        run: make sqlc-check
 
   # The unit lane runs beside the integration lane rather than before it: it
   # needs no database, and running it first put its whole runtime on the

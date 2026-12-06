@@ -1,7 +1,7 @@
 // Reference drive: create a contact through /contacts/new, then prove it from
 // the UI (detail page, list search) and the backend (API read).
 // Run: .agents/skills/verify-personal-crm/bin/run create-contact .agents/skills/verify-personal-crm/examples/create-contact.mjs
-// Then prove the DB side effect with bin/psql (see features/contacts.md).
+// Then prove the DB side effect with bin/psql.
 import { drive } from '../lib/pw.mjs'
 
 const stamp = Date.now().toString(36)

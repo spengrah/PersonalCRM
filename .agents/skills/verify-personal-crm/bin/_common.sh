@@ -10,8 +10,14 @@ REPO_ROOT="$(git -C "$SKILL_DIR" rev-parse --show-toplevel)"
 # Makefile).
 MAIN_ROOT="$(dirname "$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)")"
 
-# Slot 0-399 from the checkout path. Override with VERIFY_SLOT on a collision.
-VERIFY_SLOT="${VERIFY_SLOT:-$(( $(printf '%s' "$REPO_ROOT" | cksum | cut -d' ' -f1) % 400 ))}"
+VERIFY_ROOT="$REPO_ROOT/.agents/log/verify"   # gitignored via .agents/log/*
+INSTANCE_DIR="$VERIFY_ROOT/instance"       # pids, logs, binary: removed by cleanup
+RUNS_DIR="$VERIFY_ROOT/runs"               # evidence: never removed by cleanup
+
+# Slot 0-399: VERIFY_SLOT, else the slot bin/launch recorded, else a hash of the
+# checkout path. Set VERIFY_SLOT for bin/launch on a collision.
+recorded_slot="$(sed -n 's/^slot=//p' "$INSTANCE_DIR/meta" 2>/dev/null || true)"
+VERIFY_SLOT="${VERIFY_SLOT:-${recorded_slot:-$(( $(printf '%s' "$REPO_ROOT" | cksum | cut -d' ' -f1) % 400 ))}}"
 VERIFY_FRONTEND_PORT=$(( 3400 + VERIFY_SLOT ))
 VERIFY_BACKEND_PORT=$(( 8400 + VERIFY_SLOT ))
 # e2e-db-reset.sh only accepts personal_crm_test or personal_crm_test_<suffix>.
@@ -20,10 +26,6 @@ VERIFY_BASE_URL="http://127.0.0.1:${VERIFY_FRONTEND_PORT}"
 VERIFY_API_URL="http://127.0.0.1:${VERIFY_BACKEND_PORT}"
 # Same key the E2E stack uses (.env.example.testing). Never the real .env.
 VERIFY_API_KEY="dev-api-key-change-in-production"
-
-VERIFY_ROOT="$REPO_ROOT/.agents/log/verify"   # gitignored via .agents/log/*
-INSTANCE_DIR="$VERIFY_ROOT/instance"       # pids, logs, binary: removed by cleanup
-RUNS_DIR="$VERIFY_ROOT/runs"               # evidence: never removed by cleanup
 
 # A cluster from scripts/worktree-test-pg.sh lives as long as its owner
 # process. bin/launch starts a placeholder owner and records it here;
@@ -50,16 +52,17 @@ export GOCACHE="${GOCACHE:-$MAIN_ROOT/.gocache}"
 port_pids() { bash "$REPO_ROOT/scripts/port-pids.sh" "$1" 2>/dev/null || true; }
 
 # psql against the maintenance database or the verify database, in the mode
-# scripts/e2e-pg.sh resolves (mirrors scripts/e2e-db-reset.sh).
+# scripts/e2e-pg.sh resolves (mirrors scripts/e2e-db-reset.sh). Passes the
+# caller's PGOPTIONS through in every mode.
 verify_psql() {
   local db="$1"; shift
   local mode; mode="$(bash "$REPO_ROOT/scripts/e2e-pg.sh" mode)"
   if [ "$mode" = docker ]; then
-    docker exec -i crm-postgres psql -v ON_ERROR_STOP=1 -U crm_user -d "$db" "$@"
+    docker exec -i -e PGOPTIONS="${PGOPTIONS:-}" crm-postgres psql -v ON_ERROR_STOP=1 -U crm_user -d "$db" "$@"
   elif [ "$mode" = worktree ]; then
     "$(bash "$REPO_ROOT/scripts/worktree-test-pg.sh" psql-bin)" -v ON_ERROR_STOP=1 "$(bash "$REPO_ROOT/scripts/e2e-pg.sh" url "$db")" "$@"
   else
-    sudo -u postgres psql -v ON_ERROR_STOP=1 -d "$db" "$@"
+    sudo -u postgres env PGOPTIONS="${PGOPTIONS:-}" psql -v ON_ERROR_STOP=1 -d "$db" "$@"
   fi
 }
 
