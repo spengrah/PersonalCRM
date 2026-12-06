@@ -111,22 +111,42 @@ func (h *MessageHandler) HandleNewMessage(ctx context.Context, e tg.Entities, up
 
 	// Phase 4: identity matching + aggregation (best-effort)
 	if h.peerMatcher != nil && parsed.PeerUserID != nil {
-		contactID, err := h.peerMatcher.MatchPeer(ctx, *parsed.PeerUserID, parsed.PeerUsername, parsed.PeerFirstName, parsed.PeerLastName, parsed.PeerPhone)
-		if err != nil {
-			log.Warn().Err(err).Int64("peer_user_id", *parsed.PeerUserID).Msg("telegram: peer matching failed")
-		} else if contactID != nil && h.aggregationEngine != nil {
-			// Use incremental aggregation for the current chat — this coalesces
-			// with existing interactions in the burst window and handles reply bridging.
-			if err := h.aggregationEngine.AggregateForContact(ctx, *contactID, parsed.TelegramChatID); err != nil {
-				log.Warn().Err(err).Str("contact_id", contactID.String()).Msg("telegram: aggregation failed")
-			}
-		} else if contactID == nil {
-			// Unmatched peer — update discovery candidates incrementally
-			h.peerMatcher.UpdateDiscoveryCandidatesForPeer(ctx, *parsed.PeerUserID, parsed.PeerUsername, parsed.PeerFirstName, parsed.PeerLastName)
-		}
+		h.matchStoredPeer(ctx, *parsed.PeerUserID, parsed.TelegramChatID)
 	}
 
 	return nil
+}
+
+// matchStoredPeer matches a stored message's peer by the peer's best-known
+// identity in the peer-identity table, read after the message write offered
+// the message's own identity to it, and then aggregates the matched contact's
+// chat or updates the unmatched peer's discovery candidate. The fields the
+// message carried decide only what the message row stores: a reduced entity's
+// stale username, or an empty identity read before dialog discovery recorded
+// the peer, never decides attribution.
+func (h *MessageHandler) matchStoredPeer(ctx context.Context, peerUserID, chatID int64) {
+	known, err := h.messageRepo.GetPeerEntityByUserID(ctx, peerUserID)
+	if err != nil {
+		log.Warn().Err(err).Int64("peer_user_id", peerUserID).Msg("telegram: peer identity lookup for matching failed")
+		return
+	}
+	if known == nil {
+		known = &repository.PeerEntity{PeerUserID: peerUserID}
+	}
+
+	contactID, err := h.peerMatcher.MatchPeer(ctx, peerUserID, known.PeerUsername, known.PeerFirstName, known.PeerLastName, known.PeerPhone)
+	if err != nil {
+		log.Warn().Err(err).Int64("peer_user_id", peerUserID).Msg("telegram: peer matching failed")
+	} else if contactID != nil && h.aggregationEngine != nil {
+		// Use incremental aggregation for the current chat — this coalesces
+		// with existing interactions in the burst window and handles reply bridging.
+		if err := h.aggregationEngine.AggregateForContact(ctx, *contactID, chatID); err != nil {
+			log.Warn().Err(err).Str("contact_id", contactID.String()).Msg("telegram: aggregation failed")
+		}
+	} else if contactID == nil {
+		// Unmatched peer — update discovery candidates incrementally
+		h.peerMatcher.UpdateDiscoveryCandidatesForPeer(ctx, peerUserID, known.PeerUsername, known.PeerFirstName, known.PeerLastName)
+	}
 }
 
 // HandleEditMessage processes OnEditMessage updates.
@@ -266,8 +286,9 @@ func EffectiveTracked(status string, memberCount *int32, groupMaxMembers int) bo
 // (PeerEntityResolved=false): the update carried no tg.User, or a reduced
 // one whose own fields are kept. If the update carried a full tg.User, we
 // trust its field values — including empty ones, which indicate user removal.
-// The filled fields are stored on the message and used to match it; the
-// message store offers the peer-identity table only ParsedMessage.ObservedPeer.
+// The filled fields are stored on the message; matching reads the
+// peer-identity table after the write (matchStoredPeer), and the message
+// store offers that table only ParsedMessage.ObservedPeer.
 //
 // Called after ParseMessage + shouldTrackChat gate, before UpsertMessage.
 // Errors log at debug and do not fail ingest.

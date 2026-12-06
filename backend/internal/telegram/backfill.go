@@ -132,6 +132,10 @@ func (b *Backfiller) backfillDialogs(ctx context.Context, discovered []discovere
 	total := len(dialogs)
 	if b.onProgress != nil {
 		b.onProgress(total, 0)
+		// A backfill that reported its start reports its end on every return,
+		// a cancellation included, as BackfillChat does, so its progress
+		// reports are the only progress writes.
+		defer b.onProgress(total, total)
 	}
 
 	completed := 0

@@ -285,7 +285,9 @@ behaviors:
     then:
       - only the message upsert itself can fail ingest
       - peer matching, and either aggregation for a matched peer or a discovery-candidate update for an unmatched peer, run best-effort with failures logged, not fatal
-    provenance: [MessageHandler.HandleNewMessage]
+      - key: live-match-uses-best-known-identity
+        text: peer matching, and the discovery-candidate update for an unmatched peer, use the peer's best-known identity as read after the message is stored, not the fields the message carried
+    provenance: [MessageHandler.HandleNewMessage, MessageHandler.matchStoredPeer]
 
   - id: TGM-017
     title: Sparse peer entities are backfilled without overriding authoritative data
@@ -495,37 +497,42 @@ behaviors:
     status: current
     surface: none
     given: an authenticated connection
-    when: it connects
+    when: the manager starts a client session
     then:
       - dialogs are discovered as private chats and regular groups, skipping self, bots, and channels
-      - key: dialog-list-records-peer-identity
-        text: every private dialog's peer identity from the dialog list is recorded, whether or not the dialog is inside the backfill window
-      - the backfill window still decides which dialogs are backfilled
+      - every private dialog's peer identity from the dialog list is recorded, whether or not the dialog is inside the backfill window
+      - key: dialog-list-username-recorded
+        text: a private dialog's username from the dialog list becomes the peer's best-known username, whether or not the dialog is inside the backfill window
+      - key: backfill-window-decides-history
+        text: the backfill window still decides which dialogs are backfilled, so history is never requested for a dialog whose last message predates the horizon
       - key: dialog-identity-recorded-without-history
-        text: the dialog list is read and its peer identities recorded on every connect, also when no history backfill runs
+        text: the dialog list is read at the start of each client session the manager starts, also when no history backfill runs, and its usernames become the peers' best-known usernames
       - key: dialog-discovery-survives-unreadable-backfill-since
-        text: an unreadable backfill-since date does not stop dialog discovery from recording peer identities
+        text: an unreadable backfill-since date does not stop dialog discovery from recording the dialog list's usernames
       - dialog discovery runs before the chat configs are read, so a failure to read them does not stop it either
       - key: history-backfill-gated
-        text: history backfill runs only when some chat config is not yet backfill-complete or no chat config exists
+        text: history backfill runs when some chat config is not yet backfill-complete, and does not run when every chat config is backfill-complete
+      - history backfill also runs when no chat config exists (the first connect, when backfill discovers the chats)
       - only effectively-tracked chats are backfilled; the rest are marked complete without fetching
       - history is fetched back to the configured backfill-since date
       - a cursor is persisted periodically so an interrupted backfill resumes, and flood-wait limits are respected
     provenance: [SyncOnConnect, syncHistory, Backfiller.Run, Backfiller.needsHistory, Backfiller.backfillDialogs, Backfiller.discoverDialogs, Backfiller.recordPeerIdentity, Backfiller.backfillChatWithPeer]
 
   - id: TGM-032
-    title: Every connect reconciles matches, interactions, and candidates
+    title: Every client session reconciles matches, interactions, and candidates
     type: business-logic
     status: current
     surface: none
-    given: a connect whose dialog discovery, and history backfill when it ran, has finished
+    given: a client session the manager starts, whose dialog discovery, and history backfill when it ran, has finished
     when: the batch reconcile phase runs, whatever the backfill state
     then:
-      - key: unmatched-peers-rematched
-        text: all unmatched peers are re-run through identity matching with each peer's best-known identity, so stored messages that carry no peer identifiers are matched when that identity matches a contact
+      - all unmatched peers are re-run through identity matching with each peer's best-known identity
+      - key: stored-sparse-messages-matched
+        text: stored messages that carry no peer identifiers are matched to the contact that holds their peer's best-known username as a Telegram method, and aggregated
       - all unprocessed messages are aggregated into interactions
-      - key: discovery-candidates-refreshed
-        text: discovery candidates are refreshed for unmatched peers over the threshold, with each peer's best-known identity
+      - discovery candidates are refreshed for unmatched peers over the threshold
+      - key: unmatched-peer-becomes-candidate
+        text: an unmatched peer over the threshold that is not yet a discovery candidate becomes one, carrying its best-known username
     provenance: [TelegramManager.syncOnConnect, SyncOnConnect, syncHistory, PeerMatcher.MatchAllUnmatched, AggregationEngine.AggregateAll, PeerMatcher.UpdateDiscoveryCandidates]
 
   # --- Settings surface (UI) ---

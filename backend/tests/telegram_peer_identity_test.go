@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -78,16 +78,18 @@ func (s *peerIdentityStack) markAllChatsBackfilled(t *testing.T) {
 
 // dialogsInvoker fakes the Telegram API for the connect-time sequence: it
 // serves one page of private dialogs, one per user, each with its last
-// message, and counts history requests. A history request gets an empty page;
-// any other request fails.
+// message, and records the user of each history request. A history request
+// gets an empty page; any other request fails.
 type dialogsInvoker struct {
-	users           []*tg.User
-	lastMessages    []*tg.Message
-	historyRequests atomic.Int32
+	users        []*tg.User
+	lastMessages []*tg.Message
+
+	mu           sync.Mutex
+	historyPeers []int64
 }
 
 func (f *dialogsInvoker) Invoke(_ context.Context, input bin.Encoder, output bin.Decoder) error {
-	switch input.(type) {
+	switch req := input.(type) {
 	case *tg.MessagesGetDialogsRequest:
 		page := &tg.MessagesDialogs{Chats: []tg.ChatClass{}}
 		for i, u := range f.users {
@@ -98,7 +100,13 @@ func (f *dialogsInvoker) Invoke(_ context.Context, input bin.Encoder, output bin
 		output.(*tg.MessagesDialogsBox).Dialogs = page
 		return nil
 	case *tg.MessagesGetHistoryRequest:
-		f.historyRequests.Add(1)
+		f.mu.Lock()
+		if peer, ok := req.Peer.(*tg.InputPeerUser); ok {
+			f.historyPeers = append(f.historyPeers, peer.UserID)
+		} else {
+			f.historyPeers = append(f.historyPeers, 0)
+		}
+		f.mu.Unlock()
 		output.(*tg.MessagesMessagesBox).Messages = &tg.MessagesMessages{
 			Messages: []tg.MessageClass{},
 			Users:    []tg.UserClass{},
@@ -120,16 +128,16 @@ func backfillHorizon() time.Time {
 // connect runs the connect-time sequence the manager runs, with a dialog list
 // holding one private dialog with each user in outOfWindow, whose last message
 // predates the backfill horizon, and one with each user in inWindow, whose
-// last message is a day old. It returns the number of history requests the
+// last message is a day old. It returns the user of each history request the
 // sequence made.
-func (s *peerIdentityStack) connect(t *testing.T, outOfWindow []*tg.User, inWindow []*tg.User) int {
+func (s *peerIdentityStack) connect(t *testing.T, outOfWindow []*tg.User, inWindow []*tg.User) []int64 {
 	t.Helper()
 	return s.connectWith(t, backfillHorizon().Format("2006-01-02"), outOfWindow, inWindow)
 }
 
 // connectWith runs connect with backfillSince as the configured backfill-since
 // date.
-func (s *peerIdentityStack) connectWith(t *testing.T, backfillSince string, outOfWindow []*tg.User, inWindow []*tg.User) int {
+func (s *peerIdentityStack) connectWith(t *testing.T, backfillSince string, outOfWindow []*tg.User, inWindow []*tg.User) []int64 {
 	t.Helper()
 	horizon := backfillHorizon()
 	invoker := &dialogsInvoker{}
@@ -151,7 +159,9 @@ func (s *peerIdentityStack) connectWith(t *testing.T, backfillSince string, outO
 	backfiller := tgpkg.NewBackfiller(tg.NewClient(invoker), s.messageRepo, s.chatConfigRepo, s.syncRepo, nil,
 		peerIdentitySelfUserID, 10, backfillSince, nil)
 	tgpkg.SyncOnConnect(s.env.ctx, backfiller, s.peerMatcher, s.aggregationEngine)
-	return int(invoker.historyRequests.Load())
+	invoker.mu.Lock()
+	defer invoker.mu.Unlock()
+	return invoker.historyPeers
 }
 
 // storeSparseMessages stores messages from peerUserID that carry no peer
@@ -294,8 +304,8 @@ func TestTelegram_StartupReconcileMatchesStoredSparsePeer(t *testing.T) {
 	t.Parallel()
 
 	t.Run("contacts holding the dialog-list usernames get the messages", func(t *testing.T) {
-		// spec: TGM-031.dialog-list-records-peer-identity, TGM-031.dialog-identity-recorded-without-history
-		// spec: TGM-031.history-backfill-gated, TGM-032.unmatched-peers-rematched
+		// spec: TGM-031.dialog-list-username-recorded, TGM-031.dialog-identity-recorded-without-history
+		// spec: TGM-031.history-backfill-gated, TGM-032.stored-sparse-messages-matched
 		t.Parallel()
 		s := newPeerIdentityStack(t)
 		const oldPeerID int64 = 7_300_000_101
@@ -318,9 +328,34 @@ func TestTelegram_StartupReconcileMatchesStoredSparsePeer(t *testing.T) {
 			[]*tg.User{{ID: newPeerID, AccessHash: 2, Username: newHandle, FirstName: "New"}},
 		)
 
-		assert.Zero(t, history, "no history is fetched while every chat config is backfill-complete")
+		assert.Empty(t, history, "no history is fetched while every chat config is backfill-complete")
 		s.assertAggregated(t, oldContact.ID, oldPeerID, 201, 202, 203)
 		s.assertAggregated(t, newContact.ID, newPeerID, 211, 212)
+	})
+
+	t.Run("history backfill skips the out-of-window dialog", func(t *testing.T) {
+		// spec: TGM-031.history-backfill-gated, TGM-031.backfill-window-decides-history
+		t.Parallel()
+		s := newPeerIdentityStack(t)
+		const oldPeerID int64 = 7_300_000_105
+		const newPeerID int64 = 7_300_000_106
+
+		// The in-window chat's config is not yet backfill-complete, so the
+		// connect backfills history.
+		_, err := s.chatConfigRepo.UpsertConfig(s.env.ctx, repository.UpsertTelegramChatConfigParams{
+			TelegramChatID: newPeerID,
+			ChatType:       "private",
+			Status:         "auto",
+		})
+		require.NoError(t, err)
+
+		history := s.connect(t,
+			[]*tg.User{{ID: oldPeerID, AccessHash: 1, Username: "tgpeer_" + uuid.NewString()[:8], FirstName: "Peer"}},
+			[]*tg.User{{ID: newPeerID, AccessHash: 2, Username: "tgnew_" + uuid.NewString()[:8], FirstName: "New"}},
+		)
+
+		assert.Contains(t, history, newPeerID, "the in-window chat's history is fetched")
+		assert.NotContains(t, history, oldPeerID, "the out-of-window dialog's history is never requested")
 	})
 
 	t.Run("an unreadable backfill-since date does not stop dialog discovery", func(t *testing.T) {
@@ -343,7 +378,7 @@ func TestTelegram_StartupReconcileMatchesStoredSparsePeer(t *testing.T) {
 	})
 
 	t.Run("dialog-list username no contact holds leaves the messages unmatched", func(t *testing.T) {
-		// spec: TGM-032.discovery-candidates-refreshed
+		// spec: TGM-032.unmatched-peer-becomes-candidate
 		t.Parallel()
 		s := newPeerIdentityStack(t)
 		const peerUserID int64 = 7_300_000_102
@@ -407,7 +442,7 @@ func TestTelegram_PeerIdentity_LaterSourceDecides(t *testing.T) {
 		assert.Nil(t, s.compact(t, h, peerUserID, 11).PeerUsername, "the removed handle stays removed")
 	})
 
-	t.Run("a reduced user in a group message keeps the handle", func(t *testing.T) {
+	t.Run("a reduced user's conflicting fields never replace the full user's", func(t *testing.T) {
 		// spec: TGM-017.reduced-entity-not-authoritative
 		t.Parallel()
 		s := newPeerIdentityStack(t)
@@ -415,16 +450,20 @@ func TestTelegram_PeerIdentity_LaterSourceDecides(t *testing.T) {
 		const peerUserID int64 = 7_300_000_302
 		const groupChatID int64 = 7_300_009_302
 		handle := "tgpeer_" + uuid.NewString()[:8]
+		staleHandle := "tgstale_" + uuid.NewString()[:8]
 
 		s.connect(t, []*tg.User{{ID: peerUserID, AccessHash: 1, Username: handle, FirstName: "Peer"}}, nil)
 
-		// A group message whose sender comes as a reduced user, without the
-		// handle.
-		s.groupMessage(t, h, groupChatID, &tg.User{ID: peerUserID, Min: true, FirstName: "Peer"}, 20)
+		// A group message whose sender comes as a reduced user carrying
+		// another handle and another first name.
+		s.groupMessage(t, h, groupChatID, &tg.User{ID: peerUserID, Min: true, Username: staleHandle, FirstName: "Other"}, 20)
 
-		got := s.compact(t, h, peerUserID, 21).PeerUsername
-		if assert.NotNil(t, got, "the handle survives the reduced user") {
-			assert.Equal(t, handle, *got)
+		got := s.compact(t, h, peerUserID, 21)
+		if assert.NotNil(t, got.PeerUsername, "the full user's handle survives the reduced user") {
+			assert.Equal(t, handle, *got.PeerUsername)
+		}
+		if assert.NotNil(t, got.PeerFirstName, "the full user's first name survives the reduced user") {
+			assert.Equal(t, "Peer", *got.PeerFirstName)
 		}
 	})
 
@@ -461,6 +500,88 @@ func TestTelegram_PeerIdentity_LaterSourceDecides(t *testing.T) {
 			assert.Equal(t, handle, *later)
 		}
 	})
+}
+
+// A live message is matched, and an unmatched peer's discovery candidate
+// written, by the peer's best-known identity as read after the message is
+// stored, not by the fields the message carried.
+func TestTelegram_LiveMatchUsesBestKnownIdentity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a reduced user's removed handle attributes nothing", func(t *testing.T) {
+		// spec: TGM-016.live-match-uses-best-known-identity, TGM-017.reduced-entity-not-authoritative
+		t.Parallel()
+		s := newPeerIdentityStack(t)
+		h := s.newHandler()
+		const peerUserID int64 = 7_300_000_501
+		const groupChatID int64 = 7_300_009_501
+		staleHandle := "tgstale_" + uuid.NewString()[:8]
+
+		stale := s.env.newContact(t)
+		s.addTelegramMethod(t, stale.ID, staleHandle)
+		// The dialog list carries the peer's full user: the peer has removed
+		// the handle.
+		s.connect(t, []*tg.User{{ID: peerUserID, AccessHash: 1, FirstName: "Peer"}}, nil)
+		s.compact(t, h, peerUserID, 50)
+		s.compact(t, h, peerUserID, 51)
+
+		// A group message whose sender comes as a reduced user that still
+		// carries the removed handle. It is the peer's third message, so the
+		// unmatched peer becomes a discovery candidate.
+		group := s.groupMessage(t, h, groupChatID, &tg.User{ID: peerUserID, Min: true, Username: staleHandle, FirstName: "Peer"}, 52)
+
+		if assert.NotNil(t, group.PeerUsername, "the group message stores the handle it carried") {
+			assert.Equal(t, staleHandle, *group.PeerUsername)
+		}
+		assert.Nil(t, group.MatchedContactID, "the group message is attributed to no contact")
+		for _, id := range []int32{50, 51} {
+			assert.Nil(t, s.matchedContact(t, peerUserID, id), "compact message %d stays unmatched", id)
+		}
+		assert.Zero(t, s.telegramInteractions(t, stale.ID), "the contact holding the removed handle gets no Telegram interaction")
+
+		candidate, err := s.env.externalRepo.GetBySource(s.env.ctx, "telegram", strconv.FormatInt(peerUserID, 10), nil)
+		require.NoError(t, err)
+		if assert.NotNil(t, candidate, "the unmatched peer is a discovery candidate") {
+			assert.NotContains(t, candidate.Metadata, "username", "the candidate carries no removed handle")
+		}
+	})
+
+	t.Run("a compact message whose enrichment preceded dialog discovery is matched", func(t *testing.T) {
+		// spec: TGM-016.live-match-uses-best-known-identity
+		t.Parallel()
+		s := newPeerIdentityStack(t)
+		h := s.newHandler()
+		const peerUserID int64 = 7_300_000_502
+		handle := "tgpeer_" + uuid.NewString()[:8]
+
+		contact := s.env.newContact(t)
+		s.addTelegramMethod(t, contact.ID, handle)
+		s.markAllChatsBackfilled(t)
+		// The connect-time sequence runs after the handler has read the
+		// peer's empty identity and before it stores the message, so the
+		// reconcile finds no message to match.
+		h.SetPeerEntityFetcher(&connectBeforeReturning{s: s, t: t,
+			outOfWindow: []*tg.User{{ID: peerUserID, AccessHash: 1, Username: handle, FirstName: "Peer"}}})
+
+		stored := s.compact(t, h, peerUserID, 60)
+
+		assert.Nil(t, stored.PeerUsername, "the message stores the empty identity its enrichment read")
+		s.assertAggregated(t, contact.ID, peerUserID, 60)
+	})
+}
+
+// connectBeforeReturning is a peer-identity fetcher for a handler's
+// enrichment that runs the connect-time sequence with the given out-of-window
+// dialogs, then answers with the identity read before it: none.
+type connectBeforeReturning struct {
+	s           *peerIdentityStack
+	t           *testing.T
+	outOfWindow []*tg.User
+}
+
+func (f *connectBeforeReturning) GetPeerEntityByUserID(context.Context, int64) (*repository.PeerEntity, error) {
+	f.s.connect(f.t, f.outOfWindow, nil)
+	return nil, nil
 }
 
 // Adding a Telegram method links a peer whose stored messages carry no handle

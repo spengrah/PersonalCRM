@@ -527,9 +527,6 @@ func (m *TelegramManager) TriggerChatBackfill(ctx context.Context, telegramChatI
 			if err := backfiller.BackfillChat(clientCtx, telegramChatID); err != nil {
 				log.Warn().Err(err).Int64("chat_id", telegramChatID).Msg("telegram: retroactive backfill failed")
 			}
-			m.backfillMu.Lock()
-			m.backfillInProgress = false
-			m.backfillMu.Unlock()
 		}()
 	}
 	return nil
@@ -544,7 +541,10 @@ func (m *TelegramManager) selfUserID(ctx context.Context) int64 {
 }
 
 // syncOnConnect runs SyncOnConnect in a goroutine: dialog discovery and the
-// reconcile run on every connect, history backfill only when a chat needs it.
+// reconcile run at the start of each client session, history backfill only
+// when a chat needs it. Backfill progress is written only by the backfill's
+// progress reports, so a connect that fetches no history leaves another
+// backfill's progress alone.
 func (m *TelegramManager) syncOnConnect(ctx context.Context, client *telegram.Client) {
 	go func() {
 		backfiller := NewBackfiller(
@@ -565,10 +565,6 @@ func (m *TelegramManager) syncOnConnect(ctx context.Context, client *telegram.Cl
 			},
 		)
 		SyncOnConnect(ctx, backfiller, m.peerMatcher, m.aggregationEngine)
-
-		m.backfillMu.Lock()
-		m.backfillInProgress = false
-		m.backfillMu.Unlock()
 	}()
 }
 

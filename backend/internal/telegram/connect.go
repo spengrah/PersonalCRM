@@ -6,13 +6,13 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// SyncOnConnect is the sequence TelegramManager runs on every connect. It
-// reads the dialog list, which records the peer identity of every private
-// dialog (TGM-031) and depends on no history configuration; fetches history
-// only when a chat config still needs it or none exists (first connect); then
-// reconciles (TGM-032): identity matching for every unmatched peer,
-// aggregation of unprocessed messages, and a discovery-candidate refresh. The
-// reconcile runs whatever the backfill state, so messages stored before their
+// SyncOnConnect is the sequence TelegramManager runs at the start of each
+// client session it starts. It reads the dialog list, which records the peer
+// identity of every private dialog (TGM-031) and depends on no history
+// configuration; fetches history only when a chat config still needs it or
+// none exists (first connect); then reconciles (TGM-032): identity matching
+// for every unmatched peer, aggregation of unprocessed messages, and a
+// discovery-candidate refresh. The reconcile runs whatever the backfill state, so messages stored before their
 // peer's identity was known are matched once the dialog list supplies it.
 // Each failure is logged and the sequence goes on.
 func SyncOnConnect(ctx context.Context, backfiller *Backfiller, matcher *PeerMatcher, engine *AggregationEngine) {
