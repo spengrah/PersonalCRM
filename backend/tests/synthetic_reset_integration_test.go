@@ -70,6 +70,7 @@ var wipedTables = []string{
 	"telegram_channel_state",
 	"telegram_chat_config",
 	"telegram_message",
+	"telegram_peer",
 	"telegram_session",
 	"telegram_update_state",
 	"venue",

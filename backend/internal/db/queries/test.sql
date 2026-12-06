@@ -578,6 +578,12 @@ WHERE telegram_chat_id >= @band_start
 -- keyed only by telegram_chat_id).
 DELETE FROM telegram_chat_config WHERE telegram_chat_id = ANY(@chat_ids::bigint[]);
 
+-- name: SyntheticDeleteTelegramPeersByUserIds :execrows
+-- Cleanup: delete the telegram_peer identities a Telegram replay wrote, by the
+-- exact tracked peer user ids (telegram_peer has no namespace column — keyed
+-- only by user_id).
+DELETE FROM telegram_peer WHERE user_id = ANY(@user_ids::bigint[]);
+
 -- name: SyntheticCountTelegramBarePeerRowsInBand :one
 -- Harness setup collision detection: count telegram external_contact +
 -- external_identity rows keyed by a BARE peer-id source_id that falls in this
@@ -1061,6 +1067,7 @@ TRUNCATE TABLE
     telegram_channel_state,
     telegram_chat_config,
     telegram_message,
+    telegram_peer,
     telegram_session,
     telegram_update_state,
     venue,

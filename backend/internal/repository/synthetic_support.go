@@ -174,6 +174,17 @@ func (r *SyntheticSupportRepository) DeleteTelegramChatConfigsByChatIds(ctx cont
 	return r.queries.SyntheticDeleteTelegramChatConfigsByChatIds(ctx, chatIDs)
 }
 
+// DeleteTelegramPeersByUserIds removes the telegram_peer identities of the
+// tracked peers. Every replayed Telegram message writes its peer's identity
+// there, and telegram_peer has no namespace column, so the rows are deleted by
+// exact peer id.
+func (r *SyntheticSupportRepository) DeleteTelegramPeersByUserIds(ctx context.Context, userIDs []int64) (int64, error) {
+	if len(userIDs) == 0 {
+		return 0, nil
+	}
+	return r.queries.SyntheticDeleteTelegramPeersByUserIds(ctx, userIDs)
+}
+
 // DeleteTelegramExternalContactsByPeerIds removes telegram discovery candidate
 // external_contact rows keyed by the bare peer id (source='telegram'), which the
 // ns-prefix delete misses. peerIDs are the tracked int64 peers.
@@ -838,6 +849,13 @@ func (r *SyntheticSupportRepository) InsertResetMarkers(ctx context.Context) err
 	// the production insert so the guard genuinely fails if the table drops out
 	// of the TRUNCATE list.
 	if err := r.RecordNamespaceEntity(ctx, "reset-marker", EntityKindContact, uuid.New()); err != nil {
+		return err
+	}
+	// telegram_peer is written only by Telegram ingest and dialog discovery,
+	// which the synthetic harness never runs, so it starts empty too — plant a
+	// peer identity through its one writer so the guard genuinely fails if the
+	// table drops out of the TRUNCATE list.
+	if err := NewTelegramMessageRepository(r.queries).UpsertPeerIdentity(ctx, PeerIdentity{UserID: 1, Resolved: true}); err != nil {
 		return err
 	}
 	// job_exec_sample is written only by the live Subscribe recorder, never by

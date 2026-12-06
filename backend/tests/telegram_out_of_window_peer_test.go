@@ -57,6 +57,8 @@ func (f *oneDialogInvoker) Invoke(_ context.Context, input bin.Encoder, output b
 // message. The startup dialog list carried the peer's username. The contact
 // must end with every live message attributed to it and a Telegram
 // interaction.
+// spec: TGM-031.dialog-list-records-peer-identity
+// spec: TGM-029.stranded-peers-linked-by-username, TGM-029.linked-peers-aggregated
 func TestTelegram_OutOfWindowDialogPeer_LiveCompactMessagesReachContact(t *testing.T) {
 	t.Parallel()
 	env := setupRematchEnv(t)

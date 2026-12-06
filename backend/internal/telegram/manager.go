@@ -71,6 +71,8 @@ type TelegramManager struct {
 	backfillInProgress bool
 	backfillTotal      int
 	backfillCompleted  int
+	backfillRuns       uint64 // count of backfills started, which numbers each
+	backfillReporter   uint64 // the backfill that reported progress last
 
 	// Phase 4: identity matching + aggregation
 	peerMatcher       *PeerMatcher
@@ -262,8 +264,8 @@ func (m *TelegramManager) runWithReconnect(clientCtx context.Context, cancel con
 			log.Info().Msg("telegram: connection established")
 			delay = reconnectBaseDelay // reset on successful connect
 
-			// Trigger backfill if needed
-			m.maybeStartBackfill(runCtx, client, handler)
+			// Discover dialogs, backfill if needed, and reconcile
+			m.syncOnConnect(runCtx, client)
 
 			<-runCtx.Done()
 			return runCtx.Err()
@@ -506,6 +508,7 @@ func (m *TelegramManager) TriggerChatBackfill(ctx context.Context, telegramChatI
 	m.mu.Unlock()
 
 	if isRunning && client != nil && clientCtx != nil {
+		report, end := m.backfillProgress()
 		go func() {
 			backfiller := NewBackfiller(
 				tg.NewClient(client),
@@ -516,23 +519,44 @@ func (m *TelegramManager) TriggerChatBackfill(ctx context.Context, telegramChatI
 				m.selfUserID(clientCtx),
 				m.cfg.GroupMaxMembers,
 				m.cfg.BackfillSince,
-				func(total, completed int) {
-					m.backfillMu.Lock()
-					m.backfillInProgress = completed < total
-					m.backfillTotal = total
-					m.backfillCompleted = completed
-					m.backfillMu.Unlock()
-				},
+				report,
 			)
 			if err := backfiller.BackfillChat(clientCtx, telegramChatID); err != nil {
 				log.Warn().Err(err).Int64("chat_id", telegramChatID).Msg("telegram: retroactive backfill failed")
 			}
-			m.backfillMu.Lock()
-			m.backfillInProgress = false
-			m.backfillMu.Unlock()
+			end()
 		}()
 	}
 	return nil
+}
+
+// backfillProgress numbers a new backfill and returns its progress callback
+// and the function that ends it. Status shows the progress of the backfill
+// that reported last, and ending a backfill clears that progress only if this
+// backfill reported last, so a backfill never ends another one's progress. A
+// connect that skips history reports nothing and so ends nothing.
+func (m *TelegramManager) backfillProgress() (report func(total, completed int), end func()) {
+	m.backfillMu.Lock()
+	m.backfillRuns++
+	run := m.backfillRuns
+	m.backfillMu.Unlock()
+
+	report = func(total, completed int) {
+		m.backfillMu.Lock()
+		defer m.backfillMu.Unlock()
+		m.backfillReporter = run
+		m.backfillInProgress = completed < total
+		m.backfillTotal = total
+		m.backfillCompleted = completed
+	}
+	end = func() {
+		m.backfillMu.Lock()
+		defer m.backfillMu.Unlock()
+		if m.backfillReporter == run {
+			m.backfillInProgress = false
+		}
+	}
+	return report, end
 }
 
 func (m *TelegramManager) selfUserID(ctx context.Context) int64 {
@@ -543,26 +567,10 @@ func (m *TelegramManager) selfUserID(ctx context.Context) int64 {
 	return *sess.TelegramUserID
 }
 
-// maybeStartBackfill checks if backfill is needed and starts it in a goroutine.
-func (m *TelegramManager) maybeStartBackfill(ctx context.Context, client *telegram.Client, handler *MessageHandler) {
-	chats, err := m.chatConfigRepo.ListForBackfill(ctx)
-	if err != nil {
-		log.Warn().Err(err).Msg("telegram: failed to check backfill state")
-		return
-	}
-
-	// If no chats exist at all, this is first connect — backfill will discover them
-	allConfigs, err := m.chatConfigRepo.ListConfigs(ctx)
-	if err != nil {
-		log.Warn().Err(err).Msg("telegram: failed to list configs for backfill check")
-		return
-	}
-	needsBackfill := len(chats) > 0 || len(allConfigs) == 0
-
-	if !needsBackfill {
-		return
-	}
-
+// syncOnConnect runs SyncOnConnect in a goroutine: dialog discovery and the
+// reconcile run on every connect, history backfill only when a chat needs it.
+func (m *TelegramManager) syncOnConnect(ctx context.Context, client *telegram.Client) {
+	report, end := m.backfillProgress()
 	go func() {
 		backfiller := NewBackfiller(
 			tg.NewClient(client),
@@ -573,32 +581,11 @@ func (m *TelegramManager) maybeStartBackfill(ctx context.Context, client *telegr
 			m.selfUserID(ctx),
 			m.cfg.GroupMaxMembers,
 			m.cfg.BackfillSince,
-			func(total, completed int) {
-				m.backfillMu.Lock()
-				m.backfillInProgress = completed < total
-				m.backfillTotal = total
-				m.backfillCompleted = completed
-				m.backfillMu.Unlock()
-			},
+			report,
 		)
-		if err := backfiller.Run(ctx); err != nil {
-			log.Warn().Err(err).Msg("telegram: backfill failed")
-		}
+		SyncOnConnect(ctx, backfiller, m.peerMatcher, m.aggregationEngine)
 
-		// Phase 4: batch identity matching + aggregation after backfill
-		if err := m.peerMatcher.MatchAllUnmatched(ctx); err != nil {
-			log.Warn().Err(err).Msg("telegram: batch identity matching failed")
-		}
-		if err := m.aggregationEngine.AggregateAll(ctx); err != nil {
-			log.Warn().Err(err).Msg("telegram: batch aggregation failed")
-		}
-		if err := m.peerMatcher.UpdateDiscoveryCandidates(ctx); err != nil {
-			log.Warn().Err(err).Msg("telegram: discovery candidate update failed")
-		}
-
-		m.backfillMu.Lock()
-		m.backfillInProgress = false
-		m.backfillMu.Unlock()
+		end()
 	}()
 }
 

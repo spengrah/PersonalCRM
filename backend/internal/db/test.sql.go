@@ -613,6 +613,7 @@ TRUNCATE TABLE
     telegram_channel_state,
     telegram_chat_config,
     telegram_message,
+    telegram_peer,
     telegram_session,
     telegram_update_state,
     venue,
@@ -2279,6 +2280,21 @@ WHERE source = 'telegram' AND source_id = ANY($1::text[])
 // delete via ON DELETE SET NULL and would otherwise pollute future matching).
 func (q *Queries) SyntheticDeleteTelegramExternalIdentitiesByPeerIds(ctx context.Context, peerIds []string) (int64, error) {
 	result, err := q.db.Exec(ctx, SyntheticDeleteTelegramExternalIdentitiesByPeerIds, peerIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const SyntheticDeleteTelegramPeersByUserIds = `-- name: SyntheticDeleteTelegramPeersByUserIds :execrows
+DELETE FROM telegram_peer WHERE user_id = ANY($1::bigint[])
+`
+
+// Cleanup: delete the telegram_peer identities a Telegram replay wrote, by the
+// exact tracked peer user ids (telegram_peer has no namespace column — keyed
+// only by user_id).
+func (q *Queries) SyntheticDeleteTelegramPeersByUserIds(ctx context.Context, userIds []int64) (int64, error) {
+	result, err := q.db.Exec(ctx, SyntheticDeleteTelegramPeersByUserIds, userIds)
 	if err != nil {
 		return 0, err
 	}

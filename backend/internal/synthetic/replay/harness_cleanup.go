@@ -174,6 +174,13 @@ func (h *Harness) cleanup(ctx context.Context) error {
 		}
 		return nil
 	})
+	// telegram_peer (by this ns's peer ids). Every replayed message writes
+	// its peer's identity there; telegram_peer has no namespace column, so the
+	// identities are deleted by the exact peer ids the ledger tracked.
+	step("telegram_peer", func() error {
+		_, err := h.support.DeleteTelegramPeersByUserIds(ctx, c.telegramPeerIDs)
+		return err
+	})
 	// telegram_chat_config (by tracked group chat id). It has no namespace column
 	// (keyed only by telegram_chat_id), so a group replay's config rows are
 	// deleted by the exact chat ids the ledger tracked. No FK to contact, so it

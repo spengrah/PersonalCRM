@@ -63,6 +63,10 @@ type UpsertTelegramMessageParams struct {
 	PeerLastName       *string
 	PeerPhone          *string
 	PeerEntityResolved bool
+	// PeerObservedSeq is the receipt-order value the source took from
+	// NextPeerObservation when it received the message; nil orders the
+	// message's identity when it is written.
+	PeerObservedSeq *int64
 }
 
 // TelegramMessageRepository handles telegram message persistence.
@@ -170,8 +174,23 @@ func convertDbTelegramMessage(m *db.TelegramMessage) TelegramMessage {
 	return msg
 }
 
-// UpsertMessage creates or updates a telegram message.
+// UpsertMessage creates or updates a telegram message. A message with a peer
+// also offers the identity its peer fields hold to the peer-identity table, so
+// no ingest path can store a message without offering its identity there.
 func (r *TelegramMessageRepository) UpsertMessage(ctx context.Context, params UpsertTelegramMessageParams) (*TelegramMessage, error) {
+	if params.PeerUserID != nil {
+		if err := r.UpsertPeerIdentity(ctx, PeerIdentity{
+			UserID:      *params.PeerUserID,
+			Username:    params.PeerUsername,
+			FirstName:   params.PeerFirstName,
+			LastName:    params.PeerLastName,
+			Phone:       params.PeerPhone,
+			Resolved:    params.PeerEntityResolved,
+			ObservedSeq: params.PeerObservedSeq,
+		}); err != nil {
+			return nil, fmt.Errorf("upsert peer identity: %w", err)
+		}
+	}
 	dbMsg, err := r.queries.UpsertTelegramMessage(ctx, db.UpsertTelegramMessageParams{
 		TelegramMessageID:  params.TelegramMessageID,
 		TelegramChatID:     params.TelegramChatID,
@@ -195,6 +214,52 @@ func (r *TelegramMessageRepository) UpsertMessage(ctx context.Context, params Up
 	}
 	msg := convertDbTelegramMessage(dbMsg)
 	return &msg, nil
+}
+
+// PeerIdentity is a Telegram peer's identity as one source carried it: a
+// message, or the dialog list.
+type PeerIdentity struct {
+	UserID    int64
+	Username  *string
+	FirstName *string
+	LastName  *string
+	Phone     *string
+	// Resolved is true when the source carried the peer's full tg.User, so
+	// its fields are authoritative, empty ones included.
+	Resolved bool
+	// ObservedSeq is the receipt-order value the source took from
+	// NextPeerObservation when it received the identity. nil orders the
+	// identity when it is written.
+	ObservedSeq *int64
+}
+
+// NextPeerObservation takes the next receipt-order value for peer identities.
+// Telegram sends a user's current state with every update and response, an
+// edit of an old message and a history page included, so the order in which
+// the app received two identities, never the sent time of the message that
+// carried them nor the time they were written, says which is newer. A source
+// takes a value when it receives the data and passes it with each identity
+// that data carries. The value comes from a database sequence, so no clock,
+// time acceleration included, can reorder identities.
+func (r *TelegramMessageRepository) NextPeerObservation(ctx context.Context) (int64, error) {
+	return r.queries.NextTelegramPeerObservation(ctx)
+}
+
+// UpsertPeerIdentity offers an identity to the peer-identity table, which
+// keeps it when it outranks the stored one (UpsertTelegramPeer states the
+// ranking): an authoritative identity is kept verbatim, a sparse one never
+// replaces an authoritative one, and of two authoritative identities the one
+// received later wins.
+func (r *TelegramMessageRepository) UpsertPeerIdentity(ctx context.Context, identity PeerIdentity) error {
+	return r.queries.UpsertTelegramPeer(ctx, db.UpsertTelegramPeerParams{
+		UserID:         identity.UserID,
+		Username:       identity.Username,
+		FirstName:      identity.FirstName,
+		LastName:       identity.LastName,
+		Phone:          identity.Phone,
+		EntityResolved: identity.Resolved,
+		ObservedSeq:    identity.ObservedSeq,
+	})
 }
 
 // GetMessage retrieves a message by chat ID and message ID.
@@ -252,11 +317,11 @@ func (r *TelegramMessageRepository) CountByChat(ctx context.Context) (map[int64]
 	return counts, nil
 }
 
-// PeerEntity captures the entity fields associated with a Telegram peer,
-// extracted from the best historical telegram_message row for that peer.
-// Used by the live-message handler to backfill sparse entity data that the
-// gotd/td dispatcher omits from incoming updates. Blank strings from storage
-// are promoted to nil here to match the matcher's nilIfEmpty convention.
+// PeerEntity captures a Telegram peer's best-known identity from the
+// peer-identity table. Used by the live-message handler to backfill sparse
+// entity data that the gotd/td dispatcher omits from incoming updates. Blank
+// strings from storage are promoted to nil here to match the matcher's
+// nilIfEmpty convention.
 type PeerEntity struct {
 	PeerUserID    int64
 	PeerUsername  *string
@@ -265,7 +330,8 @@ type PeerEntity struct {
 	PeerPhone     *string
 }
 
-// UnmatchedPeer holds distinct peer info for identity matching.
+// UnmatchedPeer holds a peer with unmatched messages and its best-known
+// identity, for identity matching.
 type UnmatchedPeer struct {
 	PeerUserID    int64
 	PeerUsername  *string
@@ -312,7 +378,8 @@ func (r *TelegramMessageRepository) ListUnprocessedByContact(ctx context.Context
 	return msgs, nil
 }
 
-// ListDistinctUnmatchedPeers returns distinct peer info for unmatched messages.
+// ListDistinctUnmatchedPeers returns each peer with unmatched messages and its
+// best-known identity from the peer-identity table.
 func (r *TelegramMessageRepository) ListDistinctUnmatchedPeers(ctx context.Context) ([]UnmatchedPeer, error) {
 	rows, err := r.queries.ListDistinctUnmatchedPeers(ctx)
 	if err != nil {
@@ -483,9 +550,10 @@ func (r *TelegramMessageRepository) CountMessagesByPeer(ctx context.Context) ([]
 	return counts, nil
 }
 
-// FindDistinctUnmatchedPeerUserIDsByUsername returns one row per peer_user_id
-// whose unmatched messages carry the given Telegram handle (case-insensitive).
-// Used by the rematch service when a "telegram" contact_method is added.
+// FindDistinctUnmatchedPeerUserIDsByUsername returns each peer with unmatched
+// messages whose best-known username is the given Telegram handle
+// (case-insensitive). Used by the rematch service when a "telegram"
+// contact_method is added.
 func (r *TelegramMessageRepository) FindDistinctUnmatchedPeerUserIDsByUsername(ctx context.Context, username string) ([]UnmatchedPeer, error) {
 	rows, err := r.queries.FindDistinctUnmatchedPeerUserIDsByUsername(ctx, username)
 	if err != nil {
@@ -494,15 +562,15 @@ func (r *TelegramMessageRepository) FindDistinctUnmatchedPeerUserIDsByUsername(c
 	peers := make([]UnmatchedPeer, 0, len(rows))
 	for _, row := range rows {
 		peers = append(peers, UnmatchedPeer{
-			PeerUserID:   deref(row.PeerUserID),
+			PeerUserID:   row.PeerUserID,
 			PeerUsername: row.PeerUsername,
 		})
 	}
 	return peers, nil
 }
 
-// FindDistinctUnmatchedPeerUserIDsByPhone returns one row per peer_user_id
-// whose unmatched messages carry the given phone (compared digits-only).
+// FindDistinctUnmatchedPeerUserIDsByPhone returns each peer with unmatched
+// messages whose best-known phone is the given phone (compared digits-only).
 func (r *TelegramMessageRepository) FindDistinctUnmatchedPeerUserIDsByPhone(ctx context.Context, phone string) ([]UnmatchedPeer, error) {
 	rows, err := r.queries.FindDistinctUnmatchedPeerUserIDsByPhone(ctx, phone)
 	if err != nil {
@@ -511,7 +579,7 @@ func (r *TelegramMessageRepository) FindDistinctUnmatchedPeerUserIDsByPhone(ctx 
 	peers := make([]UnmatchedPeer, 0, len(rows))
 	for _, row := range rows {
 		peers = append(peers, UnmatchedPeer{
-			PeerUserID:   deref(row.PeerUserID),
+			PeerUserID:   row.PeerUserID,
 			PeerUsername: row.PeerUsername,
 		})
 	}
@@ -525,13 +593,12 @@ func (r *TelegramMessageRepository) CountUnmatchedMessagesByPeer(ctx context.Con
 	return r.queries.CountUnmatchedMessagesByPeer(ctx, &peerUserID)
 }
 
-// GetPeerEntityByUserID returns the best-known entity data for a Telegram
-// peer, selected by preferring rows with non-blank username/phone/name over
-// rows with blank fields. Returns (nil, nil) when no non-deleted messages
-// exist for the peer — the caller should treat this as "no cached data".
-// Blank ("") fields are promoted to nil to match the matcher's convention.
+// GetPeerEntityByUserID returns a Telegram peer's best-known identity from the
+// peer-identity table. Returns (nil, nil) when the table holds no identity for
+// the peer: the caller should treat this as "no cached data". Blank ("")
+// fields are promoted to nil to match the matcher's convention.
 func (r *TelegramMessageRepository) GetPeerEntityByUserID(ctx context.Context, peerUserID int64) (*PeerEntity, error) {
-	row, err := r.queries.GetPeerEntityByUserID(ctx, &peerUserID)
+	row, err := r.queries.GetTelegramPeer(ctx, peerUserID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -539,20 +606,20 @@ func (r *TelegramMessageRepository) GetPeerEntityByUserID(ctx context.Context, p
 		return nil, err
 	}
 	entity := &PeerEntity{PeerUserID: peerUserID}
-	if row.PeerUsername != nil && *row.PeerUsername != "" {
-		v := *row.PeerUsername
+	if row.Username != nil && *row.Username != "" {
+		v := *row.Username
 		entity.PeerUsername = &v
 	}
-	if row.PeerFirstName != nil && *row.PeerFirstName != "" {
-		v := *row.PeerFirstName
+	if row.FirstName != nil && *row.FirstName != "" {
+		v := *row.FirstName
 		entity.PeerFirstName = &v
 	}
-	if row.PeerLastName != nil && *row.PeerLastName != "" {
-		v := *row.PeerLastName
+	if row.LastName != nil && *row.LastName != "" {
+		v := *row.LastName
 		entity.PeerLastName = &v
 	}
-	if row.PeerPhone != nil && *row.PeerPhone != "" {
-		v := *row.PeerPhone
+	if row.Phone != nil && *row.Phone != "" {
+		v := *row.Phone
 		entity.PeerPhone = &v
 	}
 	return entity, nil

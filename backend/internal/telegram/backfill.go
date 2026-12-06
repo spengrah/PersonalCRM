@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gotd/td/telegram/query"
+	"github.com/gotd/td/telegram/query/dialogs"
+	"github.com/gotd/td/telegram/query/messages"
 	"github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 	"github.com/rs/zerolog/log"
@@ -58,6 +60,16 @@ func NewBackfiller(
 	}
 }
 
+// discoveredDialog is a private or group dialog from the dialog list: its
+// peer, with the access hash history requests need, the date of its last
+// message (nil when the list carried none), and the chat config it gets when
+// it is backfilled.
+type discoveredDialog struct {
+	peer     tg.InputPeerClass
+	lastDate *int
+	config   repository.UpsertTelegramChatConfigParams
+}
+
 // dialogInfo holds a discovered dialog's peer and config for backfill.
 type dialogInfo struct {
 	peer   tg.InputPeerClass
@@ -66,18 +78,57 @@ type dialogInfo struct {
 
 // Run executes the full backfill: discover dialogs and fetch history per chat.
 func (b *Backfiller) Run(ctx context.Context) error {
-	sinceTime, err := time.Parse("2006-01-02", b.backfillSince)
-	if err != nil {
-		return fmt.Errorf("parse backfill_since %q: %w", b.backfillSince, err)
-	}
-	sinceUnix := int(sinceTime.Unix())
-
-	log.Info().Str("since", b.backfillSince).Msg("telegram: starting backfill")
-
-	// Discover dialogs and collect peers (with access hashes) for backfill
-	dialogs, err := b.discoverDialogs(ctx, sinceUnix)
+	discovered, err := b.discoverDialogs(ctx)
 	if err != nil {
 		return fmt.Errorf("discover dialogs: %w", err)
+	}
+	return b.backfillDialogs(ctx, discovered)
+}
+
+// needsHistory reports whether history backfill should run: some chat config
+// is not yet backfill-complete, or no chat config exists (first connect, when
+// backfill discovers the chats).
+func (b *Backfiller) needsHistory(ctx context.Context) (bool, error) {
+	pending, err := b.chatConfigRepo.ListForBackfill(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list chats needing backfill: %w", err)
+	}
+	all, err := b.chatConfigRepo.ListConfigs(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list chat configs: %w", err)
+	}
+	return len(pending) > 0 || len(all) == 0, nil
+}
+
+func (b *Backfiller) sinceUnix() (int, error) {
+	sinceTime, err := time.Parse("2006-01-02", b.backfillSince)
+	if err != nil {
+		return 0, fmt.Errorf("parse backfill_since %q: %w", b.backfillSince, err)
+	}
+	return int(sinceTime.Unix()), nil
+}
+
+// backfillDialogs takes the discovered dialogs with activity since the
+// backfill horizon, upserts each one's chat config, and fetches history for
+// the chats that are tracked and not yet backfill-complete.
+func (b *Backfiller) backfillDialogs(ctx context.Context, discovered []discoveredDialog) error {
+	sinceUnix, err := b.sinceUnix()
+	if err != nil {
+		return err
+	}
+	log.Info().Str("since", b.backfillSince).Msg("telegram: starting backfill")
+
+	dialogs := make([]dialogInfo, 0, len(discovered))
+	for _, d := range discovered {
+		if d.lastDate != nil && *d.lastDate < sinceUnix {
+			continue // no activity since the horizon
+		}
+		cfg, err := b.chatConfigRepo.UpsertConfig(ctx, d.config)
+		if err != nil {
+			log.Warn().Err(err).Int64("chat_id", d.config.TelegramChatID).Str("chat_type", d.config.ChatType).Msg("telegram: failed to upsert chat config")
+			continue
+		}
+		dialogs = append(dialogs, dialogInfo{peer: d.peer, config: *cfg})
 	}
 
 	total := len(dialogs)
@@ -171,18 +222,26 @@ func (b *Backfiller) BackfillChat(ctx context.Context, chatID int64) error {
 	return err
 }
 
-func (b *Backfiller) discoverDialogs(ctx context.Context, sinceUnix int) ([]dialogInfo, error) {
-	q := query.NewQuery(b.api)
-	iter := q.GetDialogs().BatchSize(backfillBatchSize).Iter()
+// discoverDialogs reads the dialog list. It records the peer identity of every
+// private, non-self, non-bot dialog, ordered by the receipt of the page that
+// carried it, and returns the private and group dialogs. It needs neither the
+// backfill horizon nor any chat config, so identity discovery runs whatever
+// the history configuration; backfillDialogs applies the horizon. It writes
+// no chat config.
+func (b *Backfiller) discoverDialogs(ctx context.Context) ([]discoveredDialog, error) {
+	var pageSeq int64
+	pages := query.NewQuery(b.api).GetDialogs()
+	iter := dialogs.NewIterator(dialogs.QueryFunc(receiptOrdered(b.messageRepo, pages.Query, &pageSeq)), backfillBatchSize)
 
-	var dialogs []dialogInfo
+	var discovered []discoveredDialog
 
 	for iter.Next(ctx) {
 		elem := iter.Value()
 
-		// Skip dialogs with no recent activity
-		if elem.Last != nil && elem.Last.GetDate() < sinceUnix {
-			continue
+		var lastDate *int
+		if elem.Last != nil {
+			d := elem.Last.GetDate()
+			lastDate = &d
 		}
 
 		switch peer := elem.Peer.(type) {
@@ -190,22 +249,21 @@ func (b *Backfiller) discoverDialogs(ctx context.Context, sinceUnix int) ([]dial
 			if peer.UserID == b.selfUserID {
 				continue
 			}
-			if users := elem.Entities.Users(); users != nil {
-				if u, ok := users[peer.UserID]; ok && u.Bot {
+			if u, ok := elem.Entities.Users()[peer.UserID]; ok {
+				if u.Bot {
 					continue
 				}
+				// Record the peer's identity for every private dialog, in
+				// the backfill window or not, so later sparse messages from
+				// the peer can be identified and matched.
+				b.recordPeerIdentity(ctx, u, pageSeq)
 			}
 
-			cfg, err := b.chatConfigRepo.UpsertConfig(ctx, repository.UpsertTelegramChatConfigParams{
+			discovered = append(discovered, discoveredDialog{peer: peer, lastDate: lastDate, config: repository.UpsertTelegramChatConfigParams{
 				TelegramChatID: peer.UserID,
 				ChatType:       "private",
 				Status:         "auto",
-			})
-			if err != nil {
-				log.Warn().Err(err).Int64("user_id", peer.UserID).Msg("telegram: failed to upsert private chat config")
-				continue
-			}
-			dialogs = append(dialogs, dialogInfo{peer: peer, config: *cfg})
+			}})
 
 		case *tg.InputPeerChat:
 			var memberCount *int32
@@ -219,18 +277,13 @@ func (b *Backfiller) discoverDialogs(ctx context.Context, sinceUnix int) ([]dial
 				}
 			}
 
-			cfg, err := b.chatConfigRepo.UpsertConfig(ctx, repository.UpsertTelegramChatConfigParams{
+			discovered = append(discovered, discoveredDialog{peer: peer, lastDate: lastDate, config: repository.UpsertTelegramChatConfigParams{
 				TelegramChatID: peer.ChatID,
 				ChatTitle:      title,
 				ChatType:       "group",
 				MemberCount:    memberCount,
 				Status:         "auto",
-			})
-			if err != nil {
-				log.Warn().Err(err).Int64("chat_id", peer.ChatID).Msg("telegram: failed to upsert group chat config")
-				continue
-			}
-			dialogs = append(dialogs, dialogInfo{peer: peer, config: *cfg})
+			}})
 
 		case *tg.InputPeerChannel:
 			continue
@@ -240,17 +293,51 @@ func (b *Backfiller) discoverDialogs(ctx context.Context, sinceUnix int) ([]dial
 	if err := iter.Err(); err != nil {
 		if ok, waitErr := tgerr.FloodWait(ctx, err); ok {
 			if waitErr != nil {
-				return dialogs, fmt.Errorf("flood wait during dialog discovery: %w", waitErr)
+				return discovered, fmt.Errorf("flood wait during dialog discovery: %w", waitErr)
 			}
 			// Wait succeeded — return partial dialogs
-			log.Warn().Int("dialogs", len(dialogs)).Msg("telegram: flood wait during dialog discovery, returning partial results")
-			return dialogs, nil
+			log.Warn().Int("dialogs", len(discovered)).Msg("telegram: flood wait during dialog discovery, returning partial results")
+			return discovered, nil
 		}
-		return dialogs, fmt.Errorf("iterate dialogs: %w", err)
+		return discovered, fmt.Errorf("iterate dialogs: %w", err)
 	}
 
-	log.Info().Int("dialogs", len(dialogs)).Msg("telegram: dialog discovery complete")
-	return dialogs, nil
+	log.Info().Int("dialogs", len(discovered)).Msg("telegram: dialog discovery complete")
+	return discovered, nil
+}
+
+// recordPeerIdentity offers the identity the dialog list carried for a peer
+// to the peer-identity table, ordered by observedSeq, the receipt order of the
+// page that carried it. A failure is logged and does not stop dialog
+// discovery.
+func (b *Backfiller) recordPeerIdentity(ctx context.Context, user *tg.User, observedSeq int64) {
+	identity := userIdentity(user)
+	identity.ObservedSeq = &observedSeq
+	if err := b.messageRepo.UpsertPeerIdentity(ctx, identity); err != nil {
+		log.Warn().Err(err).Int64("user_id", user.ID).Msg("telegram: failed to record dialog peer identity")
+	}
+}
+
+// receiptOrdered wraps a page query of a gotd iterator so that each page,
+// once received, takes a receipt-order value for the peer identities it
+// carries (TelegramMessageRepository.NextPeerObservation). *seq holds the
+// value of the page received last, which is the page the iterator's current
+// element comes from: an iterator requests the next page only once it has
+// returned every element of the current one.
+func receiptOrdered[Req, Resp any](repo *repository.TelegramMessageRepository, page func(context.Context, Req) (Resp, error), seq *int64) func(context.Context, Req) (Resp, error) {
+	return func(ctx context.Context, req Req) (Resp, error) {
+		resp, err := page(ctx, req)
+		if err != nil {
+			return resp, err
+		}
+		n, err := repo.NextPeerObservation(ctx)
+		if err != nil {
+			var zero Resp
+			return zero, fmt.Errorf("take peer observation order: %w", err)
+		}
+		*seq = n
+		return resp, nil
+	}
 }
 
 func (b *Backfiller) backfillChatWithPeer(ctx context.Context, chat repository.TelegramChatConfig, peer tg.InputPeerClass, sinceUnix int) error {
@@ -260,15 +347,14 @@ func (b *Backfiller) backfillChatWithPeer(ctx context.Context, chat repository.T
 		Bool("has_cursor", chat.BackfillCursor != nil).
 		Msg("telegram: backfilling chat")
 
-	q := query.NewQuery(b.api)
-	historyBuilder := q.Messages().GetHistory(peer).BatchSize(backfillBatchSize)
+	var pageSeq int64
+	pages := query.NewQuery(b.api).Messages().GetHistory(peer)
+	iter := messages.NewIterator(messages.QueryFunc(receiptOrdered(b.messageRepo, pages.Query, &pageSeq)), backfillBatchSize)
 
 	if chat.BackfillCursor != nil {
-		historyBuilder = historyBuilder.OffsetID(int(*chat.BackfillCursor))
+		iter = iter.OffsetID(int(*chat.BackfillCursor))
 	}
 	// Fresh backfill: no offset — start from newest, stop at sinceUnix in the loop
-
-	iter := historyBuilder.Iter()
 	messageCount := 0
 	cursorCount := 0
 
@@ -293,6 +379,8 @@ func (b *Backfiller) backfillChatWithPeer(ctx context.Context, chat repository.T
 			continue
 		}
 
+		observedSeq := pageSeq
+		parsed.PeerObservedSeq = &observedSeq
 		if _, err := b.messageRepo.UpsertMessage(ctx, parsedToUpsertParams(parsed)); err != nil {
 			log.Warn().Err(err).
 				Int64("chat_id", chat.TelegramChatID).

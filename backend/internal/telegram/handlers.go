@@ -14,7 +14,7 @@ import (
 )
 
 // PeerEntityFetcher returns the best-known entity data for a Telegram peer
-// from the telegram_message cache. Satisfied by *repository.TelegramMessageRepository;
+// from the peer-identity table. Satisfied by *repository.TelegramMessageRepository;
 // exposed so tests can substitute a counting/recording wrapper.
 type PeerEntityFetcher interface {
 	GetPeerEntityByUserID(ctx context.Context, peerUserID int64) (*repository.PeerEntity, error)
@@ -94,7 +94,9 @@ func (h *MessageHandler) HandleNewMessage(ctx context.Context, e tg.Entities, up
 		}
 	}
 
-	h.enrichSparseEntity(ctx, parsed)
+	if err := h.resolvePeerIdentity(ctx, parsed); err != nil {
+		return err
+	}
 
 	if _, err := h.messageRepo.UpsertMessage(ctx, parsedToUpsertParams(parsed)); err != nil {
 		return fmt.Errorf("upsert message: %w", err)
@@ -152,7 +154,9 @@ func (h *MessageHandler) HandleEditMessage(ctx context.Context, e tg.Entities, u
 		}
 	}
 
-	h.enrichSparseEntity(ctx, parsed)
+	if err := h.resolvePeerIdentity(ctx, parsed); err != nil {
+		return err
+	}
 
 	if _, err := h.messageRepo.UpsertMessage(ctx, parsedToUpsertParams(parsed)); err != nil {
 		return fmt.Errorf("upsert edited message: %w", err)
@@ -259,14 +263,43 @@ func EffectiveTracked(status string, memberCount *int32, groupMaxMembers int) bo
 	}
 }
 
+// resolvePeerIdentity settles the peer fields a live update is stored and
+// matched with. It takes the update's receipt order, offers the identity the
+// update itself carried to the peer-identity table, and only then fills a
+// sparse message from the peer's best-known identity. Offering before filling
+// keeps what the update carried apart from what the table supplies, so the
+// table ranks the update's own fields: a reduced user's username outranks a
+// stored sparse identity without one, and a stored authoritative identity,
+// empty fields included, still outranks a reduced user. The message store
+// that follows offers the filled fields with the same receipt order; they are
+// the table's own best-known identity, so that offer changes nothing.
+//
+// Called after ParseMessage + shouldTrackChat gate, before UpsertMessage.
+func (h *MessageHandler) resolvePeerIdentity(ctx context.Context, parsed *ParsedMessage) error {
+	if parsed.PeerUserID == nil {
+		return nil
+	}
+	seq, err := h.messageRepo.NextPeerObservation(ctx)
+	if err != nil {
+		return fmt.Errorf("take peer observation order: %w", err)
+	}
+	parsed.PeerObservedSeq = &seq
+	if err := h.messageRepo.UpsertPeerIdentity(ctx, parsed.peerIdentity()); err != nil {
+		return fmt.Errorf("record peer identity: %w", err)
+	}
+	h.enrichSparseEntity(ctx, parsed)
+	return nil
+}
+
 // enrichSparseEntity fills peer entity fields on a ParsedMessage using the
-// best-known historical data from telegram_message, but ONLY when the parser
-// reports that no authoritative tg.User was resolved from the update's
+// peer's best-known identity from the peer-identity table, which dialog
+// discovery and earlier messages fill, but ONLY when the parser
+// reports that no full tg.User was resolved from the update's
 // entities (PeerEntityResolved=false). If the update carried a tg.User, we
 // trust its field values — including empty ones, which indicate user removal.
 //
-// Called after ParseMessage + shouldTrackChat gate, before UpsertMessage.
-// Errors log at debug and do not fail ingest.
+// Called by resolvePeerIdentity once the update's own identity is offered to
+// the peer-identity table. Errors log at debug and do not fail ingest.
 func (h *MessageHandler) enrichSparseEntity(ctx context.Context, parsed *ParsedMessage) {
 	if parsed == nil || parsed.PeerUserID == nil {
 		return
@@ -282,9 +315,10 @@ func (h *MessageHandler) enrichSparseEntity(ctx context.Context, parsed *ParsedM
 	if entity == nil {
 		return // no cached data — proceed as-is
 	}
-	// Trigger fired iff the update had zero authoritative entity data, so
-	// every entity field on parsed is nil. Straight assignment from the
-	// fallback entity — no per-field nil-check needed.
+	// The update carried no authoritative entity: either no tg.User or a
+	// reduced one. The stored identity has already ranked the update's own
+	// fields (resolvePeerIdentity), so it is the best-known identity, empty
+	// authoritative fields included. Straight assignment from it.
 	parsed.PeerUsername = entity.PeerUsername
 	parsed.PeerFirstName = entity.PeerFirstName
 	parsed.PeerLastName = entity.PeerLastName
@@ -309,6 +343,7 @@ func parsedToUpsertParams(p *ParsedMessage) repository.UpsertTelegramMessagePara
 		PeerLastName:       p.PeerLastName,
 		PeerPhone:          p.PeerPhone,
 		PeerEntityResolved: p.PeerEntityResolved,
+		PeerObservedSeq:    p.PeerObservedSeq,
 	}
 }
 
