@@ -509,7 +509,7 @@ func TestTelegram_LiveMatchUsesBestKnownIdentity(t *testing.T) {
 	t.Parallel()
 
 	t.Run("a reduced user's removed handle attributes nothing", func(t *testing.T) {
-		// spec: TGM-016.live-match-uses-best-known-identity, TGM-017.reduced-entity-not-authoritative
+		// spec: TGM-016.live-match-uses-best-known-identity, TGM-016.live-candidate-uses-best-known-identity, TGM-017.reduced-entity-not-authoritative
 		t.Parallel()
 		s := newPeerIdentityStack(t)
 		h := s.newHandler()
@@ -571,17 +571,19 @@ func TestTelegram_LiveMatchUsesBestKnownIdentity(t *testing.T) {
 }
 
 // connectBeforeReturning is a peer-identity fetcher for a handler's
-// enrichment that runs the connect-time sequence with the given out-of-window
-// dialogs, then answers with the identity read before it: none.
+// enrichment that reads the peer's identity from PostgreSQL, runs the
+// connect-time sequence with the given out-of-window dialogs, then answers
+// with the identity it read before the sequence.
 type connectBeforeReturning struct {
 	s           *peerIdentityStack
 	t           *testing.T
 	outOfWindow []*tg.User
 }
 
-func (f *connectBeforeReturning) GetPeerEntityByUserID(context.Context, int64) (*repository.PeerEntity, error) {
+func (f *connectBeforeReturning) GetPeerEntityByUserID(ctx context.Context, peerUserID int64) (*repository.PeerEntity, error) {
+	before, err := f.s.messageRepo.GetPeerEntityByUserID(ctx, peerUserID)
 	f.s.connect(f.t, f.outOfWindow, nil)
-	return nil, nil
+	return before, err
 }
 
 // Adding a Telegram method links a peer whose stored messages carry no handle

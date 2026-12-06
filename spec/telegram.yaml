@@ -286,7 +286,9 @@ behaviors:
       - only the message upsert itself can fail ingest
       - peer matching, and either aggregation for a matched peer or a discovery-candidate update for an unmatched peer, run best-effort with failures logged, not fatal
       - key: live-match-uses-best-known-identity
-        text: peer matching, and the discovery-candidate update for an unmatched peer, use the peer's best-known identity as read after the message is stored, not the fields the message carried
+        text: peer matching uses the peer's best-known identity as read after the message is stored, not the fields the message carried
+      - key: live-candidate-uses-best-known-identity
+        text: the discovery-candidate update for an unmatched peer uses the peer's best-known identity as read after the message is stored, not the fields the message carried
     provenance: [MessageHandler.HandleNewMessage, MessageHandler.matchStoredPeer]
 
   - id: TGM-017
@@ -502,11 +504,11 @@ behaviors:
       - dialogs are discovered as private chats and regular groups, skipping self, bots, and channels
       - every private dialog's peer identity from the dialog list is recorded, whether or not the dialog is inside the backfill window
       - key: dialog-list-username-recorded
-        text: a private dialog's username from the dialog list becomes the peer's best-known username, whether or not the dialog is inside the backfill window
+        text: when the dialog list carries a private dialog's peer as a full user, that user's username becomes the peer's best-known username, whether or not the dialog is inside the backfill window
       - key: backfill-window-decides-history
         text: the backfill window still decides which dialogs are backfilled, so history is never requested for a dialog whose last message predates the horizon
       - key: dialog-identity-recorded-without-history
-        text: the dialog list is read at the start of each client session the manager starts, also when no history backfill runs, and its usernames become the peers' best-known usernames
+        text: the dialog list is read at the start of each client session the manager starts, also when no history backfill runs, and the usernames of the full users it carries become those peers' best-known usernames
       - key: dialog-discovery-survives-unreadable-backfill-since
         text: an unreadable backfill-since date does not stop dialog discovery from recording the dialog list's usernames
       - dialog discovery runs before the chat configs are read, so a failure to read them does not stop it either

@@ -130,11 +130,12 @@ func (b *Backfiller) backfillDialogs(ctx context.Context, discovered []discovere
 	}
 
 	total := len(dialogs)
-	if b.onProgress != nil {
+	// A backfill with no dialogs to walk has no progress to report, so it
+	// leaves another backfill's progress alone. One with dialogs reports its
+	// end on every return, a cancellation included, as BackfillChat does, so
+	// its progress reports are the only progress writes.
+	if b.onProgress != nil && total > 0 {
 		b.onProgress(total, 0)
-		// A backfill that reported its start reports its end on every return,
-		// a cancellation included, as BackfillChat does, so its progress
-		// reports are the only progress writes.
 		defer b.onProgress(total, total)
 	}
 
