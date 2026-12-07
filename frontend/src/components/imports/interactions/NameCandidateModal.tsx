@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, UserPlus, Link2, Ban, MessageCircle } from '
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { ContactSelector } from '@/components/ui/contact-selector'
-import { useContacts } from '@/hooks/use-contacts'
+import { useAllContacts } from '@/hooks/use-contacts'
 import { useResolveNameCandidate } from '@/hooks/use-interactions-queue'
 import type { NameCandidateGroup } from '@/types/import'
 import { getErrorMessage } from '@/lib/utils'
@@ -58,8 +58,8 @@ export function NameCandidateModal({
   const [contactId, setContactId] = useState<string | undefined>()
 
   const resolveMutation = useResolveNameCandidate()
-  const { data: contactsData } = useContacts({ limit: 500 })
-  const contacts = useMemo(() => contactsData?.contacts ?? [], [contactsData])
+  const { data: allContacts } = useAllContacts()
+  const contacts = useMemo(() => allContacts ?? [], [allContacts])
 
   const group = queue[index]
 

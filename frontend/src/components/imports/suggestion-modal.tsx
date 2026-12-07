@@ -8,7 +8,7 @@ import { Select } from '@/components/ui/select'
 import { ContactSelector } from '@/components/ui/contact-selector'
 import { MethodSelector } from './method-selector'
 import { ConflictResolver } from './conflict-resolver'
-import { useContacts, useContact } from '@/hooks/use-contacts'
+import { useAllContacts, useContact } from '@/hooks/use-contacts'
 import {
   useImportAsContact,
   useLinkCandidate,
@@ -350,7 +350,7 @@ function ContactCandidateResolver({
   }
 
   // Fetch contacts for link mode selector
-  const { data: contactsData } = useContacts({ limit: 500 })
+  const { data: allContacts } = useAllContacts()
 
   // Fetch the selected CRM contact's full details (including methods)
   const { data: selectedContact } = useContact(selectedContactId || '')
@@ -990,7 +990,7 @@ function ContactCandidateResolver({
           <div className="px-6 py-4 border-b bg-gray-50">
             <label className="block text-sm font-medium text-gray-700 mb-2">Link to</label>
             <ContactSelector
-              contacts={contactsData?.contacts || []}
+              contacts={allContacts ?? []}
               value={selectedContactId}
               onChange={setSelectedContactId}
               placeholder="Search for a contact..."

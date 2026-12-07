@@ -58,6 +58,18 @@ export const contactsApi = {
     }
   },
 
+  // Every live contact, sorted by name, fetched page by page at the largest
+  // page size the API accepts (ListContactsQuery.Limit in
+  // backend/internal/api/handlers/contact.go).
+  getAllContacts: async (): Promise<Contact[]> => {
+    const contacts: Contact[] = []
+    for (let page = 1; ; page++) {
+      const batch = await contactsApi.getContacts({ page, limit: 1000, sort: 'name', order: 'asc' })
+      contacts.push(...batch.contacts)
+      if (batch.contacts.length === 0 || contacts.length >= batch.total) return contacts
+    }
+  },
+
   // Get single contact
   getContact: async (id: string): Promise<Contact> => {
     return apiClient.get<Contact>(`/api/v1/contacts/${id}`)

@@ -23,6 +23,15 @@ export function useContacts(params: ContactListParams = {}) {
   })
 }
 
+// Every live contact, for a picker that searches the whole set in the browser.
+export function useAllContacts() {
+  return useQuery({
+    queryKey: contactKeys.everyContact(),
+    queryFn: () => contactsApi.getAllContacts(),
+    staleTime: staleTime(1000 * 60 * 2), // 2 minutes
+  })
+}
+
 // Get single contact
 export function useContact(id: string) {
   return useQuery({

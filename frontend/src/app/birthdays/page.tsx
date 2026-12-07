@@ -3,7 +3,7 @@
 import { Calendar, Cake, Gift, Users } from 'lucide-react'
 import Link from 'next/link'
 import { Navigation } from '@/components/layout/navigation'
-import { useContacts } from '@/hooks/use-contacts'
+import { useAllContacts } from '@/hooks/use-contacts'
 import { useAcceleratedTime } from '@/hooks/use-accelerated-time'
 import { isPlaceholderBirthday, parseDateOnly } from '@/lib/utils'
 import type { Contact } from '@/types/contact'
@@ -175,15 +175,13 @@ function BirthdayCard({ birthdayInfo }: { birthdayInfo: BirthdayInfo }) {
 
 export default function BirthdaysPage() {
   const { currentTime } = useAcceleratedTime()
-  const { data: contactsData, isLoading, error } = useContacts({ limit: 1000 })
+  const { data: allContacts, isLoading, error } = useAllContacts()
 
   // Note: currentTime from useAcceleratedTime automatically updates and handles focus/blur
   // No need for manual time management anymore
 
   // Process birthday data with accelerated time
-  const birthdayInfos = contactsData
-    ? processBirthdayContacts(contactsData.contacts, currentTime)
-    : []
+  const birthdayInfos = allContacts ? processBirthdayContacts(allContacts, currentTime) : []
 
   const todaysBirthdays = birthdayInfos.filter(info => info.daysUntil === 0)
   const upcomingBirthdays = birthdayInfos.filter(info => info.daysUntil > 0 && !info.isPastThisYear)

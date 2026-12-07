@@ -132,8 +132,8 @@ test.describe('Imports name candidates (anarlog_title) @area:imports', () => {
     // Toggle to link mode and pick the declared contact. TYPE THE WORLD'S NAME
     // PREFIX FIRST: ContactSelector renders `contacts.slice(0, 10)` after a
     // substring filter that an empty term matches everything with
-    // (contact-selector.tsx:53-67), and its list is an unscoped
-    // useContacts({ limit: 500 }) (NameCandidateModal.tsx:60) — so on the shared
+    // (contact-selector.tsx:53-67), and its list is every contact
+    // (useAllContacts in NameCandidateModal.tsx) — so on the shared
     // parallel database the ten rendered options are whatever ten names sort
     // first across every worker, and this world's target need not be among them.
     // Filtering to `synth-<namespace>-` leaves only this world's contacts, the
