@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('@/hooks/use-contacts', () => ({
-  useContacts: vi.fn(),
+  useAllContacts: vi.fn(),
   useContact: vi.fn(),
 }))
 
@@ -20,7 +20,7 @@ vi.mock('@/hooks/use-suggestions', () => ({
 }))
 
 import { SuggestionModal } from '../suggestion-modal'
-import { useContacts, useContact } from '@/hooks/use-contacts'
+import { useAllContacts, useContact } from '@/hooks/use-contacts'
 import {
   useImportAsContact,
   useLinkCandidate,
@@ -86,9 +86,9 @@ beforeEach(() => {
   // The mount effect chains .finally() on the refetch promise.
   refetchMock = vi.fn().mockResolvedValue(undefined)
   importAsync = vi.fn().mockResolvedValue({})
-  vi.mocked(useContacts).mockReturnValue({
-    data: { contacts: [] },
-  } as unknown as ReturnType<typeof useContacts>)
+  vi.mocked(useAllContacts).mockReturnValue({
+    data: [],
+  } as unknown as ReturnType<typeof useAllContacts>)
   vi.mocked(useContact).mockReturnValue({
     data: undefined,
   } as unknown as ReturnType<typeof useContact>)

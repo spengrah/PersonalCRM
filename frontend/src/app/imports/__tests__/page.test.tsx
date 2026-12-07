@@ -19,7 +19,7 @@ vi.mock('@/hooks/use-suggestions', () => ({
 }))
 
 vi.mock('@/hooks/use-contacts', () => ({
-  useContacts: vi.fn(),
+  useAllContacts: vi.fn(),
   useContact: vi.fn(),
 }))
 
@@ -72,7 +72,7 @@ import {
   useResolveMethodSuggestions,
   useDismissMethodSuggestions,
 } from '@/hooks/use-suggestions'
-import { useContacts, useContact } from '@/hooks/use-contacts'
+import { useAllContacts, useContact } from '@/hooks/use-contacts'
 import { useGoogleAccounts } from '@/hooks/use-google-accounts'
 import {
   useInteractionsQueue,
@@ -231,21 +231,16 @@ describe('ImportsPage - Suggested Matches', () => {
       })
     )
 
-    vi.mocked(useContacts).mockReturnValue(
+    vi.mocked(useAllContacts).mockReturnValue(
       stub({
-        data: {
-          contacts: [
-            {
-              id: 'contact-1',
-              full_name: 'John Smith',
-              created_at: '2024-01-01',
-              updated_at: '2024-01-01',
-            },
-          ],
-          total: 1,
-          page: 1,
-          limit: 500,
-        },
+        data: [
+          {
+            id: 'contact-1',
+            full_name: 'John Smith',
+            created_at: '2024-01-01',
+            updated_at: '2024-01-01',
+          },
+        ],
       })
     )
 
@@ -568,16 +563,7 @@ describe('ImportsPage - Source Filter', () => {
       })
     )
 
-    vi.mocked(useContacts).mockReturnValue(
-      stub({
-        data: {
-          contacts: [],
-          total: 0,
-          page: 1,
-          limit: 500,
-        },
-      })
-    )
+    vi.mocked(useAllContacts).mockReturnValue(stub({ data: [] }))
 
     vi.mocked(useContact).mockReturnValue(
       stub({
@@ -743,11 +729,7 @@ describe('ImportsPage - Telegram @username', () => {
       })
     )
     vi.mocked(useGoogleAccounts).mockReturnValue(stub({ data: [] }))
-    vi.mocked(useContacts).mockReturnValue(
-      stub({
-        data: { contacts: [], total: 0, page: 1, limit: 500 },
-      })
-    )
+    vi.mocked(useAllContacts).mockReturnValue(stub({ data: [] }))
     vi.mocked(useContact).mockReturnValue(stub({ data: null }))
   })
 
@@ -856,11 +838,7 @@ describe('ImportsPage - Sub-tabs and name candidates', () => {
     vi.mocked(useIgnoreCandidate).mockReturnValue(stub({ mutateAsync: vi.fn(), isPending: false }))
     vi.mocked(useTriggerSync).mockReturnValue(stub({ mutateAsync: vi.fn(), isPending: false }))
     vi.mocked(useGoogleAccounts).mockReturnValue(stub({ data: [] }))
-    vi.mocked(useContacts).mockReturnValue(
-      stub({
-        data: { contacts: [], total: 0, page: 1, limit: 500 },
-      })
-    )
+    vi.mocked(useAllContacts).mockReturnValue(stub({ data: [] }))
     vi.mocked(useContact).mockReturnValue(stub({ data: undefined }))
     setListData([], { total: 0, page: 1, limit: 20, pages: 0 })
   })

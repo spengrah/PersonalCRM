@@ -5,7 +5,7 @@ import { X, Check, GitMerge, Archive, Shield } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button } from '@/components/ui/button'
 import { ContactSelector } from '@/components/ui/contact-selector'
-import { useContacts } from '@/hooks/use-contacts'
+import { useAllContacts } from '@/hooks/use-contacts'
 import { useMergePreview, useMergeContacts, type MergeFieldSelections } from '@/hooks/use-merge'
 import type { Contact } from '@/types/contact'
 import { formatCadence as formatCadenceBase, getErrorMessage } from '@/lib/utils'
@@ -38,10 +38,10 @@ export function MergeContactModal({
   const nameInputRef = useRef<HTMLInputElement>(null)
 
   // Fetch contacts for source selector (exclude target contact)
-  const { data: contactsData } = useContacts({ limit: 500 })
+  const { data: allContacts } = useAllContacts()
   const availableContacts = useMemo(() => {
-    return (contactsData?.contacts || []).filter(c => c.id !== targetContact.id)
-  }, [contactsData?.contacts, targetContact.id])
+    return (allContacts ?? []).filter(c => c.id !== targetContact.id)
+  }, [allContacts, targetContact.id])
 
   // Fetch merge preview when source is selected
   const {

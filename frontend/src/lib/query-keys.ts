@@ -17,6 +17,7 @@ export const contactKeys = {
   all: ['contacts'] as const,
   lists: () => [...contactKeys.all, 'list'] as const,
   list: (params: ContactListParams) => [...contactKeys.lists(), params] as const,
+  everyContact: () => [...contactKeys.lists(), 'every'] as const,
   details: () => [...contactKeys.all, 'detail'] as const,
   detail: (id: string) => [...contactKeys.details(), id] as const,
   overdue: () => [...contactKeys.all, 'overdue'] as const,

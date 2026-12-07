@@ -7,12 +7,12 @@ vi.mock('@/hooks/use-interactions-queue', () => ({
 }))
 
 vi.mock('@/hooks/use-contacts', () => ({
-  useContacts: vi.fn(),
+  useAllContacts: vi.fn(),
 }))
 
 import { NameCandidateModal } from '../NameCandidateModal'
 import { useResolveNameCandidate } from '@/hooks/use-interactions-queue'
-import { useContacts } from '@/hooks/use-contacts'
+import { useAllContacts } from '@/hooks/use-contacts'
 import type { NameCandidateGroup } from '@/types/import'
 
 /** A partial hook result standing in for the full return type; the component under test reads only the fields set here. */
@@ -46,11 +46,9 @@ beforeEach(() => {
       isPending: false,
     })
   )
-  vi.mocked(useContacts).mockReturnValue(
+  vi.mocked(useAllContacts).mockReturnValue(
     stub({
-      data: {
-        contacts: [{ id: 'contact-1', full_name: 'Existing Person', methods: [] }],
-      },
+      data: [{ id: 'contact-1', full_name: 'Existing Person', methods: [] }],
     })
   )
 })

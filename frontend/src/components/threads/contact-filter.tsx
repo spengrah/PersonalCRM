@@ -1,7 +1,7 @@
 'use client'
 
 import { ContactSelector } from '@/components/ui/contact-selector'
-import { useContact, useContacts } from '@/hooks/use-contacts'
+import { useAllContacts } from '@/hooks/use-contacts'
 
 interface ContactFilterProps {
   contactId: string | undefined
@@ -10,15 +10,7 @@ interface ContactFilterProps {
 
 /** The contact filter both tabs share: a searchable choice among all contacts. */
 export function ContactFilter({ contactId, onChange }: ContactFilterProps) {
-  const contacts = useContacts({ limit: 1000, sort: 'name', order: 'asc' })
-  // A contact filter set from a link may name a contact beyond the loaded
-  // options; it stays selectable under its own name.
-  const selected = useContact(contactId ?? '')
-  const options = contacts.data?.contacts ?? []
-  const missing =
-    contactId && selected.data && !options.some(contact => contact.id === contactId)
-      ? [selected.data]
-      : []
+  const { data: allContacts } = useAllContacts()
 
   return (
     <div className="flex min-w-[16rem] flex-col gap-1 text-sm">
@@ -27,7 +19,7 @@ export function ContactFilter({ contactId, onChange }: ContactFilterProps) {
       </span>
       <div role="group" aria-labelledby="contact-filter-label">
         <ContactSelector
-          contacts={[...missing, ...options]}
+          contacts={allContacts ?? []}
           value={contactId}
           onChange={onChange}
           noContactLabel="All contacts"

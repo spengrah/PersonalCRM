@@ -47,12 +47,13 @@ test('contacts tour — current ux behaviors', async ({ page, tour }) => {
   test.setTimeout(480_000)
 
   // --- Reserve distinct contacts up front, by API query, not list position ---
-  // limit MUST cover the merge selector's candidate universe (useContacts({ limit: 500 })
-  // in merge-contact-modal.tsx). uniqueName below is only sound when computed over the
+  // limit MUST cover the merge selector's candidate universe, which is every contact
+  // (useAllContacts in merge-contact-modal.tsx); the seeded tour world is far below the
+  // API's largest page of 1000. uniqueName below is only sound when computed over the
   // SAME set the selector shows: a smaller window lets a duplicate full_name that lives
   // outside it pass the guard, then surface twice in the selector — breaking CON-043's
   // exact-text option click with a strict-mode violation.
-  const listResp = await tour.apiCtx.get('/api/v1/contacts?limit=500&sort=cadence&order=desc')
+  const listResp = await tour.apiCtx.get('/api/v1/contacts?limit=1000&sort=cadence&order=desc')
   const contacts = ((await listResp.json())?.data ?? []) as TourContact[]
   if (contacts.length < 5) {
     throw new Error(`tour: seeded world too small (${contacts.length} contacts) for the tour`)
@@ -72,7 +73,7 @@ test('contacts tour — current ux behaviors', async ({ page, tour }) => {
   const inWindow = (c: TourContact, label: string): TourContact => {
     const row = byId.get(c.id)
     if (!row) {
-      throw new Error(`tour: pinned fixture for ${label} is outside the limit=500 selector window`)
+      throw new Error(`tour: pinned fixture for ${label} is outside the limit=1000 selector window`)
     }
     if (!uniqueName(row)) {
       throw new Error(`tour: pinned fixture for ${label} does not carry a unique name`)
@@ -515,7 +516,7 @@ test('contacts tour — current ux behaviors', async ({ page, tour }) => {
   await page.getByRole('button', { name: 'Merge' }).waitFor({ state: 'visible' })
   await page.getByRole('button', { name: 'Merge' }).click()
   await page.getByRole('heading', { name: 'Merge Contacts' }).waitFor({ state: 'visible' })
-  await tour.waitForApi(page, 'GET', CONTACTS_LIST_PATH) // selector's limit=500 load
+  await tour.waitForApi(page, 'GET', CONTACTS_LIST_PATH) // the selector's every-contact load
   await tour.capture(page, {
     behaviors: ['CON-043'],
     note: 'merge modal open, no source: submit disabled',
