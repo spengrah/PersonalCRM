@@ -72,7 +72,6 @@ var rawSQLBaseline = map[string]int{
 	"tests/rematch_integration_test.go:TestRematch_TelegramUsernameMatch":                                            3,
 	"tests/river_integration_test.go:TestRunMigrations_River_Integration":                                            1,
 	"tests/river/sync_worker_leased_retry_test.go:TestSyncWorker_AbandonedLogOnStartupRecovery":                      6,
-	"tests/river/sync_worker_leased_retry_test.go:TestSyncWorker_ContextCancelledRetry":                              9,
 	"tests/river/sync_worker_leased_retry_test.go:TestSyncWorker_RescueOnCrash":                                      8,
 	"tests/river/sync_worker_leased_retry_test.go:waitForSyncLogStatus":                                              1,
 	"tests/scheduler/river_periodic_scheduler_tick_test.go:TestPeriodicTick_EndToEndEnqueueWithAtomicClaim":          5,

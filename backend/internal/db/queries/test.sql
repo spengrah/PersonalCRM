@@ -1805,3 +1805,23 @@ WHERE r.id = ANY(@run_ids::uuid[])
   AND NOT EXISTS (SELECT 1 FROM judgment_appearance a WHERE a.run_id = r.id)
   AND NOT EXISTS (SELECT 1 FROM judgment_incomplete i WHERE i.run_id = r.id)
   AND NOT EXISTS (SELECT 1 FROM judgment_unjudged u WHERE u.run_id = r.id);
+
+-- name: ListSyncProviderAccountJobsBySourceForTest :many
+-- Test assertion — every sync_provider_account river_job row whose args JSON
+-- source = @source, oldest first, with the fields a sync-recovery test reports.
+SELECT id, state, attempt, scheduled_at FROM river_job
+WHERE kind = 'sync_provider_account'
+  AND (args->>'source') = sqlc.arg('source')::text
+ORDER BY id;
+
+-- name: SetRiverJobPriorAttemptsForTest :exec
+-- Test setup — gives a river_job row a history of failed attempts and makes
+-- it runnable: the caller supplies the attempt count, the last attempt's time
+-- and the attempt errors, and the time the job becomes available.
+UPDATE river_job
+SET attempt = sqlc.arg('attempt'),
+    attempted_at = sqlc.arg('attempted_at'),
+    errors = sqlc.arg('errors')::jsonb[],
+    state = 'available',
+    scheduled_at = sqlc.arg('scheduled_at')
+WHERE id = sqlc.arg('id');

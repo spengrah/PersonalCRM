@@ -71,20 +71,17 @@ func (j authRecoveryJob) String() string {
 
 func authRecoveryJobs(t *testing.T, ctx context.Context, database *db.Database, source string) []authRecoveryJob {
 	t.Helper()
-	rows, err := database.Pool.Query(ctx, `
-		SELECT id, state::text, attempt, scheduled_at
-		FROM river_job
-		WHERE kind = 'sync_provider_account' AND args->>'source' = $1
-		ORDER BY id`, source)
+	rows, err := database.Queries.ListSyncProviderAccountJobsBySourceForTest(ctx, source)
 	require.NoError(t, err)
-	defer rows.Close()
-	var jobs []authRecoveryJob
-	for rows.Next() {
-		var j authRecoveryJob
-		require.NoError(t, rows.Scan(&j.ID, &j.State, &j.Attempt, &j.ScheduledAt))
-		jobs = append(jobs, j)
+	jobs := make([]authRecoveryJob, 0, len(rows))
+	for _, r := range rows {
+		jobs = append(jobs, authRecoveryJob{
+			ID:          r.ID,
+			State:       string(r.State),
+			Attempt:     int(r.Attempt),
+			ScheduledAt: r.ScheduledAt,
+		})
 	}
-	require.NoError(t, rows.Err())
 	return jobs
 }
 
@@ -101,6 +98,7 @@ func authRecoveryJobs(t *testing.T, ctx context.Context, database *db.Database, 
 // (SyncService.TriggerSync) ask for a sync. The correct end state is that a
 // sync of the row runs and succeeds within seconds, leaving the row idle.
 func TestSync_AccountRecoversAfterRepeatedAuthFailures(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database, cfg := newIsolatedRiverTestDB(t, ctx)
 
@@ -156,18 +154,21 @@ func TestSync_AccountRecoversAfterRepeatedAuthFailures(t *testing.T) {
 	attemptErrors := make([][]byte, 0, 14)
 	for i := 1; i <= 14; i++ {
 		b, err := json.Marshal(map[string]any{
-			"at":      time.Now().UTC().Add(-time.Duration(15-i) * time.Hour),
+			"at":      accelerated.GetCurrentTime().UTC().Add(-time.Duration(15-i) * time.Hour),
 			"attempt": i,
 			"error":   `list events: refresh token: oauth2: "invalid_grant" "Token has been expired or revoked."`,
 		})
 		require.NoError(t, err)
 		attemptErrors = append(attemptErrors, b)
 	}
-	_, err = database.Pool.Exec(ctx, `
-		UPDATE river_job
-		SET attempt = 14, attempted_at = now() - interval '14 hours',
-		    errors = $2::jsonb[], state = 'available', scheduled_at = now()
-		WHERE id = $1`, jobID, attemptErrors)
+	lastAttemptAt := accelerated.GetCurrentTime().UTC().Add(-14 * time.Hour)
+	err = database.Queries.SetRiverJobPriorAttemptsForTest(ctx, db.SetRiverJobPriorAttemptsForTestParams{
+		ID:          jobID,
+		Attempt:     14,
+		AttemptedAt: &lastAttemptAt,
+		Errors:      attemptErrors,
+		ScheduledAt: accelerated.GetCurrentTime().UTC(),
+	})
 	require.NoError(t, err)
 
 	require.NoError(t, client.Start(ctx))
@@ -211,12 +212,17 @@ func TestSync_AccountRecoversAfterRepeatedAuthFailures(t *testing.T) {
 }
 
 func pollUntil(cond func() bool, within time.Duration) bool {
-	deadline := time.Now().Add(within)
-	for time.Now().Before(deadline) {
+	timeout := time.After(within)
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
 		if cond() {
 			return true
 		}
-		time.Sleep(200 * time.Millisecond)
+		select {
+		case <-timeout:
+			return cond()
+		case <-ticker.C:
+		}
 	}
-	return cond()
 }

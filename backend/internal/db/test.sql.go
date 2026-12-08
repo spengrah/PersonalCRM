@@ -562,6 +562,47 @@ func (q *Queries) InsertRiverJobForTest(ctx context.Context, args []byte) error 
 	return err
 }
 
+const ListSyncProviderAccountJobsBySourceForTest = `-- name: ListSyncProviderAccountJobsBySourceForTest :many
+SELECT id, state, attempt, scheduled_at FROM river_job
+WHERE kind = 'sync_provider_account'
+  AND (args->>'source') = $1::text
+ORDER BY id
+`
+
+type ListSyncProviderAccountJobsBySourceForTestRow struct {
+	ID          int64         `json:"id"`
+	State       RiverJobState `json:"state"`
+	Attempt     int16         `json:"attempt"`
+	ScheduledAt time.Time     `json:"scheduled_at"`
+}
+
+// Test assertion — every sync_provider_account river_job row whose args JSON
+// source = @source, oldest first, with the fields a sync-recovery test reports.
+func (q *Queries) ListSyncProviderAccountJobsBySourceForTest(ctx context.Context, source string) ([]*ListSyncProviderAccountJobsBySourceForTestRow, error) {
+	rows, err := q.db.Query(ctx, ListSyncProviderAccountJobsBySourceForTest, source)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListSyncProviderAccountJobsBySourceForTestRow{}
+	for rows.Next() {
+		var i ListSyncProviderAccountJobsBySourceForTestRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.Attempt,
+			&i.ScheduledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ResetSyntheticData = `-- name: ResetSyntheticData :exec
 
 TRUNCATE TABLE
@@ -808,6 +849,38 @@ func (q *Queries) SeedRevokedMacHost(ctx context.Context, arg SeedRevokedMacHost
 		&i.ApiKeyRotatedAt,
 	)
 	return &i, err
+}
+
+const SetRiverJobPriorAttemptsForTest = `-- name: SetRiverJobPriorAttemptsForTest :exec
+UPDATE river_job
+SET attempt = $1,
+    attempted_at = $2,
+    errors = $3::jsonb[],
+    state = 'available',
+    scheduled_at = $4
+WHERE id = $5
+`
+
+type SetRiverJobPriorAttemptsForTestParams struct {
+	Attempt     int16      `json:"attempt"`
+	AttemptedAt *time.Time `json:"attempted_at"`
+	Errors      [][]byte   `json:"errors"`
+	ScheduledAt time.Time  `json:"scheduled_at"`
+	ID          int64      `json:"id"`
+}
+
+// Test setup — gives a river_job row a history of failed attempts and makes
+// it runnable: the caller supplies the attempt count, the last attempt's time
+// and the attempt errors, and the time the job becomes available.
+func (q *Queries) SetRiverJobPriorAttemptsForTest(ctx context.Context, arg SetRiverJobPriorAttemptsForTestParams) error {
+	_, err := q.db.Exec(ctx, SetRiverJobPriorAttemptsForTest,
+		arg.Attempt,
+		arg.AttemptedAt,
+		arg.Errors,
+		arg.ScheduledAt,
+		arg.ID,
+	)
+	return err
 }
 
 const SweepRiverJobsInCloneForTest = `-- name: SweepRiverJobsInCloneForTest :execrows

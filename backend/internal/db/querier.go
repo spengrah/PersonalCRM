@@ -1741,6 +1741,9 @@ type Querier interface {
 	// is added.
 	ListStrandedMessagesMessages(ctx context.Context) ([]*MessagesMessage, error)
 	ListSyncLogsByState(ctx context.Context, arg ListSyncLogsByStateParams) ([]*ExternalSyncLog, error)
+	// Test assertion — every sync_provider_account river_job row whose args JSON
+	// source = @source, oldest first, with the fields a sync-recovery test reports.
+	ListSyncProviderAccountJobsBySourceForTest(ctx context.Context, source string) ([]*ListSyncProviderAccountJobsBySourceForTestRow, error)
 	ListSyncStates(ctx context.Context) ([]*ExternalSyncState, error)
 	ListTags(ctx context.Context) ([]*Tag, error)
 	ListTelegramChannelStates(ctx context.Context) ([]*TelegramChannelState, error)
@@ -2299,6 +2302,10 @@ type Querier interface {
 	SetObligationBasis(ctx context.Context, arg SetObligationBasisParams) error
 	// Names the task that continues a closed obligation task's obligation.
 	SetObligationContinuedBy(ctx context.Context, arg SetObligationContinuedByParams) error
+	// Test setup — gives a river_job row a history of failed attempts and makes
+	// it runnable: the caller supplies the attempt count, the last attempt's time
+	// and the attempt errors, and the time the job becomes available.
+	SetRiverJobPriorAttemptsForTest(ctx context.Context, arg SetRiverJobPriorAttemptsForTestParams) error
 	// Test-only: backdates a log row's started_at so retention tests can plant rows
 	// older than the cutoff without driving the real write path (which always
 	// stamps the current app-clock time). Production code must never call this.
