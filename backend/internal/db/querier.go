@@ -1741,6 +1741,9 @@ type Querier interface {
 	// is added.
 	ListStrandedMessagesMessages(ctx context.Context) ([]*MessagesMessage, error)
 	ListSyncLogsByState(ctx context.Context, arg ListSyncLogsByStateParams) ([]*ExternalSyncLog, error)
+	// Test assertion — every sync_provider_account river_job row whose args JSON
+	// source = @source, oldest first, with the fields a sync-recovery test reports.
+	ListSyncProviderAccountJobsBySourceForTest(ctx context.Context, source string) ([]*ListSyncProviderAccountJobsBySourceForTestRow, error)
 	ListSyncStates(ctx context.Context) ([]*ExternalSyncState, error)
 	ListTags(ctx context.Context) ([]*Tag, error)
 	ListTelegramChannelStates(ctx context.Context) ([]*TelegramChannelState, error)
@@ -2299,6 +2302,10 @@ type Querier interface {
 	SetObligationBasis(ctx context.Context, arg SetObligationBasisParams) error
 	// Names the task that continues a closed obligation task's obligation.
 	SetObligationContinuedBy(ctx context.Context, arg SetObligationContinuedByParams) error
+	// Test setup — gives a river_job row a history of failed attempts and makes
+	// it runnable: the caller supplies the attempt count, the last attempt's time
+	// and the attempt errors, and the time the job becomes available.
+	SetRiverJobPriorAttemptsForTest(ctx context.Context, arg SetRiverJobPriorAttemptsForTestParams) error
 	// Test-only: backdates a log row's started_at so retention tests can plant rows
 	// older than the cutoff without driving the real write path (which always
 	// stamps the current app-clock time). Production code must never call this.
@@ -3470,6 +3477,14 @@ type Querier interface {
 	UpdateOAuthCredentialTokens(ctx context.Context, arg UpdateOAuthCredentialTokensParams) (*OauthCredential, error)
 	UpdateSyncStateCursor(ctx context.Context, arg UpdateSyncStateCursorParams) error
 	UpdateSyncStateEnabled(ctx context.Context, arg UpdateSyncStateEnabledParams) (*ExternalSyncState, error)
+	// Records a failed sync and the time to retry it in one statement. The retry
+	// waits 1 minute after a first failure, 5 minutes after a second, 30 minutes
+	// after a third and 1 hour after every later one. SET reads error_count from
+	// the row version it updates, so the backoff step and the new count come
+	// from one version even when another write reset the count during the sync.
+	// next_sync_at is the one retry schedule for a failed sync, which the
+	// scheduler tick reads.
+	UpdateSyncStateFailure(ctx context.Context, arg UpdateSyncStateFailureParams) (*ExternalSyncState, error)
 	UpdateSyncStateMetadata(ctx context.Context, arg UpdateSyncStateMetadataParams) (*ExternalSyncState, error)
 	UpdateSyncStateNextSync(ctx context.Context, arg UpdateSyncStateNextSyncParams) error
 	UpdateSyncStateStatus(ctx context.Context, arg UpdateSyncStateStatusParams) (*ExternalSyncState, error)

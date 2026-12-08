@@ -38,15 +38,19 @@ func TestSyncProviderAccountWorker_Work_CallsRunAccountSync(t *testing.T) {
 	assert.Equal(t, "u@example.com", *svc.calledAccountID)
 }
 
-func TestSyncProviderAccountWorker_Work_PropagatesError(t *testing.T) {
-	svc := &fakeSyncServiceForAccount{returnErr: errors.New("provider failed")}
+// spec: ING-052.no-job-retry
+func TestSyncProviderAccountWorker_Work_FailureCancelsJob(t *testing.T) {
+	t.Parallel()
+	syncErr := errors.New("provider failed")
+	svc := &fakeSyncServiceForAccount{returnErr: syncErr}
 	worker := NewSyncProviderAccountWorker(svc)
 
 	err := worker.Work(t.Context(), &river.Job[SyncProviderAccountArgs]{
 		Args: SyncProviderAccountArgs{Source: "gmail"},
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "provider failed")
+	var cancelErr *river.JobCancelError
+	require.ErrorAs(t, err, &cancelErr, "a failed sync ends its job with no River retry")
+	require.ErrorIs(t, err, syncErr, "the job keeps the sync's error")
 }
 
 func TestSyncProviderAccountWorker_Work_NotFoundIsTerminal(t *testing.T) {

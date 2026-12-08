@@ -34,13 +34,11 @@ func AccountIDMissing(accountID *string) bool {
 	return accountID == nil || strings.TrimSpace(*accountID) == ""
 }
 
-// Backoff intervals for error retries (exponential backoff)
-var backoffIntervals = []time.Duration{
-	1 * time.Minute,
-	5 * time.Minute,
-	30 * time.Minute,
-	1 * time.Hour,
-}
+// syncFailureWriteTimeout bounds the write that saves a failed sync. The
+// write runs even after the job's own deadline, so a sync that failed because
+// its job timed out still saves its retry time, and the bound keeps a write
+// waiting on PostgreSQL from holding the job past that deadline for longer.
+const syncFailureWriteTimeout = 10 * time.Second
 
 // SyncService handles external data sync operations
 type SyncService struct {
@@ -110,8 +108,8 @@ func (s *SyncService) EnqueueAccountSyncIfNotInFlight(
 // Rows whose `source` is not in the provider registry are filtered out
 // here so the tick does not enqueue poison jobs: without this filter, a
 // stale external_sync_state row for an unconfigured provider (e.g.
-// OAuth was removed) would cycle enqueue → worker-fail-unknown-source
-// → river discard → next tick, burning retry budgets forever.
+// OAuth was removed) would be enqueued again on every tick for a job
+// that can never sync.
 // Operators can disable or delete those rows explicitly; the scheduler
 // does not touch them.
 func (s *SyncService) ListDueAccounts(ctx context.Context) ([]repository.DueAccount, error) {
@@ -142,7 +140,7 @@ func (s *SyncService) ListDueAccounts(ctx context.Context) ([]repository.DueAcco
 		}
 		// Account-scoped providers (Config().RequiresAccount) whose row has a
 		// missing account_id can never sync: the provider's Sync rejects the
-		// nil/empty account, so enqueuing only burns retry budget forever —
+		// nil/empty account, so every enqueue only runs a sync that fails —
 		// the same poisoned-row failure mode as the unregistered-source filter
 		// above. The trigger path refuses to bootstrap such rows; this skips
 		// any that already exist. Operators disable/delete them explicitly;
@@ -289,9 +287,7 @@ func (s *SyncService) runSyncForState(ctx context.Context, state *repository.Syn
 	// Create sync log
 	logEntry, err := s.syncRepo.CreateSyncLog(ctx, state)
 	if err != nil {
-		// Revert status on log creation failure
-		_, _ = s.syncRepo.UpdateSyncStateStatus(ctx, state.ID, repository.SyncStatusError, ptrString("failed to create sync log"))
-		return fmt.Errorf("create sync log: %w", err)
+		return s.recordSyncFailure(ctx, state, "failed to create sync log", fmt.Errorf("create sync log: %w", err))
 	}
 
 	// Get contacts for contact_driven strategy
@@ -303,44 +299,26 @@ func (s *SyncService) runSyncForState(ctx context.Context, state *repository.Syn
 			Offset: 0,
 		})
 		if err != nil {
-			s.completeSyncWithError(ctx, state, logEntry.ID, "failed to list contacts", err)
-			return fmt.Errorf("list contacts: %w", err)
+			return s.completeSyncWithError(ctx, state, logEntry.ID,
+				fmt.Sprintf("failed to list contacts: %v", err), fmt.Errorf("list contacts: %w", err))
 		}
 	}
 
 	// Perform sync
 	result, syncErr := provider.Sync(ctx, state, contacts)
 
-	// Calculate next sync time
-	now := accelerated.GetCurrentTime()
-	var nextSync time.Time
 	var newCursor *string
 	var logStatus string
 
+	// The error runSyncForState returns: nil after a success, and after a
+	// failure recordSyncFailure's result.
+	var runErr error
 	if syncErr != nil {
-		// Exponential backoff on error
-		backoffIdx := int(state.ErrorCount)
-		if backoffIdx >= len(backoffIntervals) {
-			backoffIdx = len(backoffIntervals) - 1
-		}
-		nextSync = now.Add(backoffIntervals[backoffIdx])
 		logStatus = "error"
-
-		// Update state as error
-		errMsg := syncErr.Error()
-		if _, err := s.syncRepo.UpdateSyncStateStatus(ctx, state.ID, repository.SyncStatusError, &errMsg); err != nil {
-			logger.Error().Err(err).Msg("failed to update sync state status to error")
-		}
-
-		logger.Error().
-			Err(syncErr).
-			Str("source", state.Source).
-			Int("error_count", int(state.ErrorCount)+1).
-			Time("next_sync", nextSync).
-			Msg("sync failed")
+		runErr = s.recordSyncFailure(ctx, state, syncErr.Error(), syncErr)
 	} else {
 		// Success - use normal interval
-		nextSync = now.Add(config.DefaultInterval)
+		nextSync := accelerated.GetCurrentTime().Add(config.DefaultInterval)
 		logStatus = "success"
 
 		if result != nil && result.NewCursor != "" {
@@ -385,29 +363,49 @@ func (s *SyncService) runSyncForState(ctx context.Context, state *repository.Syn
 		logger.Error().Err(err).Msg("failed to complete sync log")
 	}
 
-	return syncErr
+	return runErr
 }
 
-// completeSyncWithError is a helper to handle sync errors consistently
-func (s *SyncService) completeSyncWithError(ctx context.Context, state *repository.SyncState, logID uuid.UUID, message string, err error) {
-	errMsg := fmt.Sprintf("%s: %v", message, err)
-	if _, updateErr := s.syncRepo.UpdateSyncStateStatus(ctx, state.ID, repository.SyncStatusError, &errMsg); updateErr != nil {
-		logger.Error().Err(updateErr).Msg("failed to update sync state status")
+// recordSyncFailure saves a failed sync on its state row through
+// UpdateSyncStateFailure, the one write that sets status error, the message,
+// error_count + 1 and next_sync_at, the row's retry time for the failure.
+// Every failure path of runSyncForState returns its result.
+//
+// It returns cause, joined with the write's error if the write fails, so the
+// error names why the failure has no saved retry time. The write runs under
+// its own deadline, syncFailureWriteTimeout, even after ctx is cancelled.
+func (s *SyncService) recordSyncFailure(ctx context.Context, state *repository.SyncState, message string, cause error) error {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncFailureWriteTimeout)
+	defer cancel()
+	saved, err := s.syncRepo.UpdateSyncStateFailure(writeCtx, state.ID, message, accelerated.GetCurrentTime())
+	if err != nil {
+		logger.Error().Err(err).AnErr("sync_error", cause).Str("source", state.Source).Msg("sync failed; failed to save the failure")
+		return errors.Join(cause, fmt.Errorf("save sync failure: %w", err))
 	}
+	logger.Error().
+		Err(cause).
+		Str("source", state.Source).
+		Int("error_count", int(saved.ErrorCount)).
+		Time("next_sync", *saved.NextSyncAt).
+		Msg("sync failed")
+	return cause
+}
+
+// completeSyncWithError records a failure that happened after the sync log
+// was opened, on the state row and on the log, and returns
+// recordSyncFailure's result.
+func (s *SyncService) completeSyncWithError(ctx context.Context, state *repository.SyncState, logID uuid.UUID, errMsg string, cause error) error {
+	runErr := s.recordSyncFailure(ctx, state, errMsg, cause)
 	if _, logErr := s.syncRepo.CompleteSyncLog(ctx, logID, repository.CompleteSyncLogResult{
 		Status:       "error",
 		ErrorMessage: &errMsg,
 	}); logErr != nil {
 		logger.Error().Err(logErr).Msg("failed to complete sync log")
 	}
+	return runErr
 }
 
 // GetAvailableProviders returns list of registered sync providers
 func (s *SyncService) GetAvailableProviders() []sync.SourceConfig {
 	return s.registry.List()
-}
-
-// Helper function to create a string pointer
-func ptrString(s string) *string {
-	return &s
 }

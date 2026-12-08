@@ -752,3 +752,26 @@ behaviors:
         text: in a From header that does not parse as one mailbox, or a To, Cc or Bcc header that does not parse as an address list, no text is the user's address by an own domain or an own address, whatever domain it names; a malformed From is the user's only when its whole trimmed text is a connected account's address, and in a malformed To, Cc or Bcc header a connected account's address among its comma-separated entries is the user's
     provenance: [gmail-own-addresses.md, GmailSyncProvider.MeSet, GmailSyncProvider.processMessage]
     notes: crm-admin --set-email-own-domains and --set-email-own-addresses set the configuration. A message between two contacts with the user only on Cc or Bcc still records nothing for the non-sender. Mail the sync cursor already passed is recorded by crm-admin --reset-gmail-backfill-cursors. Discovery asks the same addresses (IMP-051).
+
+  # --- Account sync scheduling ---
+
+  - id: ING-052
+    title: A failed account sync is retried on the row's saved backoff
+    type: business-logic
+    status: current
+    surface: none
+    given: a sync state row of a pull provider, such as Google Calendar, Google Chat, Gmail or Google Contacts, synced by a sync_provider_account job
+    when: a sync of the row fails, in the provider or before the provider runs
+    then:
+      - key: no-job-retry
+        text: the failed attempt ends its job with no River retry, so no sync job for the row waits to run again
+      - key: unsaved-failure-keeps-next-sync
+        text: when the failure could not be saved on the row, the job still ends with no River retry, the job's error says why the failure was not saved, and the row keeps the next_sync_at it had before the attempt
+      - key: backoff-saved
+        text: after the failure the row has status error, error_count one higher, last_sync_at at the failure time, and next_sync_at at the failure time plus 1 minute after a first failure, 5 minutes after a second, 30 minutes after a third and 1 hour after every later one
+      - key: tick-retries-when-due
+        text: a scheduler tick that lists due rows after the failure is saved enqueues no sync of the row before its next_sync_at, and enqueues one once next_sync_at is due
+      - key: sync-request-runs-after-recovery
+        text: once the provider works again, a "Sync now" request runs a sync of the row without waiting on an earlier failed attempt, and that sync leaves the row idle with error_count 0
+    provenance: [SyncProviderAccountWorker.Work, SyncService.runSyncForState, SyncService.recordSyncFailure, UpdateSyncStateFailure]
+    notes: The row's next_sync_at is the one retry schedule for a failed sync, and one UPDATE (UpdateSyncStateFailure) writes the error, error_count and next_sync_at, taking the backoff step from the error_count of the row version it updates. A River retry of the job would be a second schedule, and while such a job waits as retryable the enqueue dedup counts it as a sync of the row already queued, so neither the tick nor "Sync now" can run a sync until it does. A tick that listed the row as due before the failure was saved can still enqueue it once after the failed job ends, as a tick can right after a successful sync, because the enqueue dedup prevents two jobs at once and not an extra sync.
