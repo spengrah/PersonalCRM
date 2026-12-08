@@ -38,7 +38,9 @@ func TestSyncProviderAccountWorker_Work_CallsRunAccountSync(t *testing.T) {
 	assert.Equal(t, "u@example.com", *svc.calledAccountID)
 }
 
+// spec: ING-052.no-job-retry
 func TestSyncProviderAccountWorker_Work_FailureCancelsJob(t *testing.T) {
+	t.Parallel()
 	syncErr := errors.New("provider failed")
 	svc := &fakeSyncServiceForAccount{returnErr: syncErr}
 	worker := NewSyncProviderAccountWorker(svc)

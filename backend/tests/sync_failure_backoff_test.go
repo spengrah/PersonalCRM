@@ -252,6 +252,8 @@ func (e *backoffTestEnv) waitForSavedFailure(n int) *repository.SyncState {
 // TestSync_FailedAccountSyncRetriesOnSavedBackoff fails a row's sync five
 // times in a row, in each place a sync can fail, and checks after each
 // failure the saved backoff and the scheduler tick's enqueues around it.
+//
+//nolint:paralleltest // replaces the package clock with accelerated.SetNowForTest
 func TestSync_FailedAccountSyncRetriesOnSavedBackoff(t *testing.T) {
 	backoffs := []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, time.Hour, time.Hour}
 
@@ -380,6 +382,8 @@ func TestSync_FailedAccountSyncRetriesOnSavedBackoff(t *testing.T) {
 // cannot be saved on the row. The job still ends with no River retry and
 // keeps both errors; the row keeps its earlier next_sync_at, so the
 // scheduler tick runs the next sync.
+//
+//nolint:paralleltest // replaces the package clock with accelerated.SetNowForTest
 func TestSync_UnsavedSyncFailureEndsJobWithoutRetry(t *testing.T) {
 	env := newBackoffTestEnv(t, backoffTestOptions{
 		strategy: repository.SyncStrategyFetchAll,
@@ -408,6 +412,7 @@ func TestSync_UnsavedSyncFailureEndsJobWithoutRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, active, "no sync job for the row waits to run again")
 	require.Equal(t, int32(1), env.provider.calls.Load(), "River did not run the sync again")
+	// spec: ING-052.unsaved-failure-keeps-next-sync
 	require.Len(t, job.Errors, 1)
 	require.Contains(t, job.Errors[0].Error, errInjectedSyncFailure.Error(), "the job keeps the sync's error")
 	require.Contains(t, job.Errors[0].Error, "save sync failure", "the job keeps the error that stopped the failure being saved")
