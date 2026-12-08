@@ -179,10 +179,15 @@ func TestSync_AccountRecoversAfterRepeatedAuthFailures(t *testing.T) {
 	})
 
 	// Setup: River runs the fifteenth attempt, which fails with invalid_grant.
-	require.Eventually(t, func() bool {
+	// pollUntil runs the check in the test goroutine, where authRecoveryJobs may
+	// call require.
+	fifteenthFinished := func() bool {
 		jobs = authRecoveryJobs(t, ctx, database, source)
 		return len(jobs) == 1 && jobs[0].Attempt == 15 && jobs[0].State != "available" && jobs[0].State != "running"
-	}, 30*time.Second, 100*time.Millisecond, "fifteenth attempt never finished")
+	}
+	if !pollUntil(fifteenthFinished, 30*time.Second) {
+		t.Fatalf("fifteenth attempt never finished: sync jobs for the row: %v", jobs)
+	}
 	require.Equal(t, int32(1), provider.calls.Load(), "the fifteenth attempt called the provider once")
 	failed, err := syncRepo.GetSyncStateBySource(ctx, source, &accountID)
 	require.NoError(t, err)

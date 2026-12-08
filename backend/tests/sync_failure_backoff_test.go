@@ -26,6 +26,10 @@ import (
 
 var errInjectedSyncFailure = errors.New("injected failure")
 
+// errFailureWriteRefused is the failure-write fixture's own cause, distinct
+// from errInjectedSyncFailure so a test can tell the two apart on a job.
+var errFailureWriteRefused = errors.New("failure write refused")
+
 // createSyncLogFails runs every query on the real database except
 // CreateSyncLog, which fails: the sync fails before its provider runs.
 type createSyncLogFails struct {
@@ -50,15 +54,14 @@ func (q listContactsFails) ListContacts(context.Context, db.ListContactsParams) 
 }
 
 // saveSyncFailureFails runs every query on the real database except
-// UpdateSyncStateFailure, which fails: a failed sync's retry time is never
-// saved.
+// UpdateSyncStateFailure, which fails with errFailureWriteRefused: a failed
+// sync's retry time is never saved.
 type saveSyncFailureFails struct {
 	db.Querier
-	fail func() error
 }
 
 func (q saveSyncFailureFails) UpdateSyncStateFailure(context.Context, db.UpdateSyncStateFailureParams) (*db.ExternalSyncState, error) {
-	return nil, q.fail()
+	return nil, errFailureWriteRefused
 }
 
 // backoffTestProvider is a provider whose Sync fails while failing is set and
@@ -387,8 +390,8 @@ func TestSync_FailedAccountSyncRetriesOnSavedBackoff(t *testing.T) {
 func TestSync_UnsavedSyncFailureEndsJobWithoutRetry(t *testing.T) {
 	env := newBackoffTestEnv(t, backoffTestOptions{
 		strategy: repository.SyncStrategyFetchAll,
-		syncQueries: func(q db.Querier, fail func() error) db.Querier {
-			return saveSyncFailureFails{Querier: q, fail: fail}
+		syncQueries: func(q db.Querier, _ func() error) db.Querier {
+			return saveSyncFailureFails{Querier: q}
 		},
 		providerFails: true,
 	})
@@ -415,7 +418,7 @@ func TestSync_UnsavedSyncFailureEndsJobWithoutRetry(t *testing.T) {
 	// spec: ING-052.unsaved-failure-keeps-next-sync
 	require.Len(t, job.Errors, 1)
 	require.Contains(t, job.Errors[0].Error, errInjectedSyncFailure.Error(), "the job keeps the sync's error")
-	require.Contains(t, job.Errors[0].Error, "save sync failure", "the job keeps the error that stopped the failure being saved")
+	require.Contains(t, job.Errors[0].Error, "save sync failure: "+errFailureWriteRefused.Error(), "the job keeps the error that stopped the failure being saved")
 
 	state := env.state()
 	require.Zero(t, state.ErrorCount, "no failure was saved on the row")
