@@ -1046,6 +1046,59 @@ func (q *Queries) UpdateSyncStateEnabled(ctx context.Context, arg UpdateSyncStat
 	return &i, err
 }
 
+const UpdateSyncStateFailure = `-- name: UpdateSyncStateFailure :one
+UPDATE external_sync_state
+SET status = 'error',
+    error_message = $1,
+    error_count = error_count + 1,
+    last_sync_at = $2,
+    next_sync_at = $2::timestamptz + CASE error_count
+        WHEN 0 THEN INTERVAL '1 minute'
+        WHEN 1 THEN INTERVAL '5 minutes'
+        WHEN 2 THEN INTERVAL '30 minutes'
+        ELSE INTERVAL '1 hour'
+    END,
+    updated_at = NOW()
+WHERE id = $3
+RETURNING id, source, account_id, enabled, status, strategy, last_sync_at, last_successful_sync_at, next_sync_at, sync_cursor, error_message, error_count, metadata, created_at, updated_at
+`
+
+type UpdateSyncStateFailureParams struct {
+	ErrorMessage *string    `json:"error_message"`
+	FailedAt     *time.Time `json:"failed_at"`
+	ID           uuid.UUID  `json:"id"`
+}
+
+// Records a failed sync and the time to retry it in one statement. The retry
+// waits 1 minute after a first failure, 5 minutes after a second, 30 minutes
+// after a third and 1 hour after every later one. SET reads error_count from
+// the row version it updates, so the backoff step and the new count come
+// from one version even when another write reset the count during the sync.
+// next_sync_at is the one retry schedule for a failed sync, which the
+// scheduler tick reads.
+func (q *Queries) UpdateSyncStateFailure(ctx context.Context, arg UpdateSyncStateFailureParams) (*ExternalSyncState, error) {
+	row := q.db.QueryRow(ctx, UpdateSyncStateFailure, arg.ErrorMessage, arg.FailedAt, arg.ID)
+	var i ExternalSyncState
+	err := row.Scan(
+		&i.ID,
+		&i.Source,
+		&i.AccountID,
+		&i.Enabled,
+		&i.Status,
+		&i.Strategy,
+		&i.LastSyncAt,
+		&i.LastSuccessfulSyncAt,
+		&i.NextSyncAt,
+		&i.SyncCursor,
+		&i.ErrorMessage,
+		&i.ErrorCount,
+		&i.Metadata,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return &i, err
+}
+
 const UpdateSyncStateMetadata = `-- name: UpdateSyncStateMetadata :one
 UPDATE external_sync_state
 SET metadata = $2,

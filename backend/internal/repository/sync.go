@@ -384,6 +384,27 @@ func (r *SyncRepository) UpdateSyncStateStatus(ctx context.Context, id uuid.UUID
 	return &state, nil
 }
 
+// UpdateSyncStateFailure records a failed sync in one write: status error,
+// the message, error_count + 1, last_sync_at = failedAt, and next_sync_at =
+// failedAt plus the backoff step for the row's error_count before this
+// failure. The returned state carries the saved next_sync_at.
+func (r *SyncRepository) UpdateSyncStateFailure(ctx context.Context, id uuid.UUID, errorMessage string, failedAt time.Time) (*SyncState, error) {
+	dbState, err := r.queries.UpdateSyncStateFailure(ctx, db.UpdateSyncStateFailureParams{
+		ID:           id,
+		ErrorMessage: &errorMessage,
+		FailedAt:     &failedAt,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, db.ErrNotFound
+		}
+		return nil, err
+	}
+
+	state := convertDbSyncState(dbState)
+	return &state, nil
+}
+
 // UpdateSyncStateSuccess updates a sync state after a successful sync
 func (r *SyncRepository) UpdateSyncStateSuccess(ctx context.Context, id uuid.UUID, nextSyncAt time.Time, cursor *string) (*SyncState, error) {
 	dbState, err := r.queries.UpdateSyncStateSuccess(ctx, db.UpdateSyncStateSuccessParams{

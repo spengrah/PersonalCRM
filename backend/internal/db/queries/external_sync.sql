@@ -89,6 +89,29 @@ SET status = $2,
 WHERE id = $1
 RETURNING *;
 
+-- name: UpdateSyncStateFailure :one
+-- Records a failed sync and the time to retry it in one statement. The retry
+-- waits 1 minute after a first failure, 5 minutes after a second, 30 minutes
+-- after a third and 1 hour after every later one. SET reads error_count from
+-- the row version it updates, so the backoff step and the new count come
+-- from one version even when another write reset the count during the sync.
+-- next_sync_at is the one retry schedule for a failed sync, which the
+-- scheduler tick reads.
+UPDATE external_sync_state
+SET status = 'error',
+    error_message = @error_message,
+    error_count = error_count + 1,
+    last_sync_at = @failed_at,
+    next_sync_at = sqlc.arg(failed_at)::timestamptz + CASE error_count
+        WHEN 0 THEN INTERVAL '1 minute'
+        WHEN 1 THEN INTERVAL '5 minutes'
+        WHEN 2 THEN INTERVAL '30 minutes'
+        ELSE INTERVAL '1 hour'
+    END,
+    updated_at = NOW()
+WHERE id = @id
+RETURNING *;
+
 -- name: UpdateSyncStateSuccess :one
 UPDATE external_sync_state
 SET status = 'idle',

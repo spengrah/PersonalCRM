@@ -12,40 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBackoffCalculation(t *testing.T) {
-	t.Parallel()
-
-	backoffIntervals := []time.Duration{
-		1 * time.Minute,
-		5 * time.Minute,
-		30 * time.Minute,
-		1 * time.Hour,
-	}
-
-	tests := []struct {
-		name            string
-		errorCount      int
-		expectedBackoff time.Duration
-	}{
-		{"first error", 0, 1 * time.Minute},
-		{"second error", 1, 5 * time.Minute},
-		{"third error", 2, 30 * time.Minute},
-		{"fourth error", 3, 1 * time.Hour},
-		{"max backoff", 10, 1 * time.Hour},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			idx := tt.errorCount
-			if idx >= len(backoffIntervals) {
-				idx = len(backoffIntervals) - 1
-			}
-
-			assert.Equal(t, tt.expectedBackoff, backoffIntervals[idx])
-		})
-	}
-}
-
 func TestProviderRegistry(t *testing.T) {
 	t.Parallel()
 

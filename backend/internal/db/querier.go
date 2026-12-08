@@ -3470,6 +3470,14 @@ type Querier interface {
 	UpdateOAuthCredentialTokens(ctx context.Context, arg UpdateOAuthCredentialTokensParams) (*OauthCredential, error)
 	UpdateSyncStateCursor(ctx context.Context, arg UpdateSyncStateCursorParams) error
 	UpdateSyncStateEnabled(ctx context.Context, arg UpdateSyncStateEnabledParams) (*ExternalSyncState, error)
+	// Records a failed sync and the time to retry it in one statement. The retry
+	// waits 1 minute after a first failure, 5 minutes after a second, 30 minutes
+	// after a third and 1 hour after every later one. SET reads error_count from
+	// the row version it updates, so the backoff step and the new count come
+	// from one version even when another write reset the count during the sync.
+	// next_sync_at is the one retry schedule for a failed sync, which the
+	// scheduler tick reads.
+	UpdateSyncStateFailure(ctx context.Context, arg UpdateSyncStateFailureParams) (*ExternalSyncState, error)
 	UpdateSyncStateMetadata(ctx context.Context, arg UpdateSyncStateMetadataParams) (*ExternalSyncState, error)
 	UpdateSyncStateNextSync(ctx context.Context, arg UpdateSyncStateNextSyncParams) error
 	UpdateSyncStateStatus(ctx context.Context, arg UpdateSyncStateStatusParams) (*ExternalSyncState, error)
