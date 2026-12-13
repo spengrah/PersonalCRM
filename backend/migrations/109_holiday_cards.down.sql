@@ -5,6 +5,9 @@
 
 BEGIN;
 
+-- The lock holds off a first household insert that the check would not see.
+LOCK TABLE household IN ACCESS EXCLUSIVE MODE;
+
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM household) THEN

@@ -163,10 +163,13 @@ func (r *HouseholdRepository) UpsertCard(ctx context.Context, householdID uuid.U
 // first locks every household Mark all sent can change, the lock SetCard
 // takes, so run it in a transaction.
 func (r *HouseholdRepository) MarkAllSent(ctx context.Context, year int32) (int64, error) {
-	if _, err := r.queries.LockHolidayCardYearHouseholds(ctx, year); err != nil {
+	locked, err := r.queries.LockHolidayCardYearHouseholds(ctx, year)
+	if err != nil {
 		return 0, fmt.Errorf("lock households: %w", err)
 	}
-	return r.queries.MarkAllHolidayCardsSent(ctx, year)
+	// Only the locked households: one that became Sending after the lock waits
+	// for the next Mark all sent rather than being written without its lock.
+	return r.queries.MarkAllHolidayCardsSent(ctx, db.MarkAllHolidayCardsSentParams{Year: year, HouseholdIds: locked})
 }
 
 // TransferMembershipForMerge carries a merge source's membership to the

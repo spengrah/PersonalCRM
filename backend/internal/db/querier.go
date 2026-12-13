@@ -1930,9 +1930,9 @@ type Querier interface {
 	// (a removal succeeds as a no-op, so a retried removal is idempotent). Those
 	// two cases are indistinguishable from one contact's pre-state alone.
 	LookupContactMethodOwner(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	// Marks I sent on every household that is Sending for the year and has an
-	// address.
-	MarkAllHolidayCardsSent(ctx context.Context, year int32) (int64, error)
+	// Marks I sent on every household among the given ids that is Sending for
+	// the year and has an address. The caller passes the households it locked.
+	MarkAllHolidayCardsSent(ctx context.Context, arg MarkAllHolidayCardsSentParams) (int64, error)
 	// Single-statement batch mark for the action=ignore ("Not a person")
 	// resolve path: every live unmatched sibling for the token flips to
 	// 'ignored'. No crm_contact_id is set. Same predicate as the other two

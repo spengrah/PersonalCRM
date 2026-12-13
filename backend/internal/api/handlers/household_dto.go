@@ -76,7 +76,7 @@ type HouseholdRequest struct {
 // AdoptLocationRequest names the Location the editor offered. The server sets
 // it only while it is still the household address's city.
 type AdoptLocationRequest struct {
-	Location string `json:"location" validate:"required,max=255"`
+	Location string `json:"location" validate:"required"`
 }
 
 // ContactHouseholdResponse is the household a contact belongs to, null when

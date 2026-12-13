@@ -455,13 +455,19 @@ SELECT e.household_id, e.year, TRUE, TRUE
 FROM holiday_card_effective e
 JOIN household h ON h.id = e.household_id
 WHERE e.year = $1 AND e.sending AND h.has_address AND NOT e.sent
+  AND e.household_id = ANY($2::uuid[])
 ON CONFLICT (household_id, year) DO UPDATE SET sending = TRUE, sent = TRUE, updated_at = NOW()
 `
 
-// Marks I sent on every household that is Sending for the year and has an
-// address.
-func (q *Queries) MarkAllHolidayCardsSent(ctx context.Context, year int32) (int64, error) {
-	result, err := q.db.Exec(ctx, MarkAllHolidayCardsSent, year)
+type MarkAllHolidayCardsSentParams struct {
+	Year         int32       `json:"year"`
+	HouseholdIds []uuid.UUID `json:"household_ids"`
+}
+
+// Marks I sent on every household among the given ids that is Sending for
+// the year and has an address. The caller passes the households it locked.
+func (q *Queries) MarkAllHolidayCardsSent(ctx context.Context, arg MarkAllHolidayCardsSentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, MarkAllHolidayCardsSent, arg.Year, arg.HouseholdIds)
 	if err != nil {
 		return 0, err
 	}

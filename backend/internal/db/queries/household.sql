@@ -183,11 +183,12 @@ ON CONFLICT (household_id, year) DO UPDATE SET
     updated_at = NOW();
 
 -- name: MarkAllHolidayCardsSent :execrows
--- Marks I sent on every household that is Sending for the year and has an
--- address.
+-- Marks I sent on every household among the given ids that is Sending for
+-- the year and has an address. The caller passes the households it locked.
 INSERT INTO holiday_card (household_id, year, sending, sent)
 SELECT e.household_id, e.year, TRUE, TRUE
 FROM holiday_card_effective e
 JOIN household h ON h.id = e.household_id
 WHERE e.year = sqlc.arg(year) AND e.sending AND h.has_address AND NOT e.sent
+  AND e.household_id = ANY(sqlc.arg(household_ids)::uuid[])
 ON CONFLICT (household_id, year) DO UPDATE SET sending = TRUE, sent = TRUE, updated_at = NOW();

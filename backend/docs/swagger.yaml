@@ -56,7 +56,6 @@ definitions:
   handlers.AdoptLocationRequest:
     properties:
       location:
-        maxLength: 255
         type: string
     required:
     - location

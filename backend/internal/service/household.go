@@ -631,17 +631,36 @@ func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
 	return out
 }
 
-// lockMembers locks the contacts a membership write names, refusing any that
-// is not a live contact. Every transaction that locks both a contact and a
-// household locks the contact first, as soft delete and merge do.
-func lockMembers(ctx context.Context, repo *repository.HouseholdRepository, contactIDs []uuid.UUID) ([]uuid.UUID, error) {
+// lockMembers locks the contacts a membership write names, together with
+// the household's current members (none for a new household), in id order,
+// and refuses a named contact that is not live. Every transaction that locks
+// both a contact and a household locks the contact first, as soft delete,
+// merge and card logging do, so a member being removed is held too.
+func lockMembers(ctx context.Context, repo *repository.HouseholdRepository, householdID *uuid.UUID, contactIDs []uuid.UUID) ([]uuid.UUID, error) {
 	ids := uniqueIDs(contactIDs)
-	live, err := repo.LockLiveContacts(ctx, ids)
+	all := ids
+	if householdID != nil {
+		current, err := repo.ListMembers(ctx, []uuid.UUID{*householdID})
+		if err != nil {
+			return nil, fmt.Errorf("list household members: %w", err)
+		}
+		for _, m := range current {
+			all = append(all, m.ContactID)
+		}
+		all = uniqueIDs(all)
+	}
+	live, err := repo.LockLiveContacts(ctx, all)
 	if err != nil {
 		return nil, err
 	}
-	if len(live) != len(ids) {
-		return nil, ErrHouseholdUnknownContacts
+	locked := make(map[uuid.UUID]bool, len(live))
+	for _, c := range live {
+		locked[c.ID] = true
+	}
+	for _, id := range ids {
+		if !locked[id] {
+			return nil, ErrHouseholdUnknownContacts
+		}
 	}
 	return ids, nil
 }
@@ -665,7 +684,7 @@ func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInpu
 			return fmt.Errorf("create household: %w", err)
 		}
 		created = h
-		ids, err := lockMembers(ctx, repo, in.ContactIDs)
+		ids, err := lockMembers(ctx, repo, nil, in.ContactIDs)
 		if err != nil {
 			return err
 		}
@@ -694,7 +713,7 @@ func (s *HouseholdService) UpdateHousehold(ctx context.Context, id uuid.UUID, in
 		return nil, err
 	}
 	err = s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
-		ids, err := lockMembers(ctx, repo, in.ContactIDs)
+		ids, err := lockMembers(ctx, repo, &id, in.ContactIDs)
 		if err != nil {
 			return err
 		}
@@ -786,6 +805,9 @@ func (s *HouseholdService) AdoptAddressCity(ctx context.Context, householdID, co
 	if err != nil {
 		return nil, err
 	}
+	if d.LocationLabel != offered {
+		return nil, ErrLocationOfferChanged
+	}
 	if d.LocationLabel == "" {
 		return nil, ErrHouseholdNoCity
 	}
@@ -795,9 +817,6 @@ func (s *HouseholdService) AdoptAddressCity(ctx context.Context, householdID, co
 	}
 	if !member {
 		return nil, ErrNotHouseholdMember
-	}
-	if d.LocationLabel != offered {
-		return nil, ErrLocationOfferChanged
 	}
 	if err := s.locations.SetLocation(ctx, contactID, d.LocationLabel); err != nil {
 		return nil, fmt.Errorf("set contact location: %w", err)

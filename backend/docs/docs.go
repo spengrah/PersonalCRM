@@ -7687,8 +7687,7 @@ const docTemplate = `{
             ],
             "properties": {
                 "location": {
-                    "type": "string",
-                    "maxLength": 255
+                    "type": "string"
                 }
             }
         },
