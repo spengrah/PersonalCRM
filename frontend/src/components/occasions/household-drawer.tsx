@@ -178,7 +178,7 @@ function HouseholdForm({
 
   function handleSave() {
     const staleBefore = new Set(saved?.stale.map(s => s.contact_id) ?? [])
-    const cityBefore = saved?.location_label ?? ''
+    const cityBefore = saved?.address.city ?? ''
     save.mutate(
       {
         id: saved?.id ?? null,
@@ -200,7 +200,8 @@ function HouseholdForm({
           // A save that changes whether a member's Location contradicts the
           // address keeps the drawer open on the offer: a member newly stale,
           // or a stale member whose contradiction is now with a new city.
-          const cityChanged = result.location_label !== cityBefore
+          // Only the City field counts: a State edit keeps a dismissed offer dismissed.
+          const cityChanged = result.address.city !== cityBefore
           if (result.stale.some(s => cityChanged || !staleBefore.has(s.contact_id))) {
             setKeptLocations([])
             setShowLocationOffer(true)

@@ -434,9 +434,25 @@ test.describe('Occasions @area:occasions', () => {
     })
     await expect(adoptSecond).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
     expect(await location()).toBe(`${prefix}Denver, CO`)
-    await adoptSecond.click()
+
+    // After Keep, a save that changes only the State closes the drawer
+    // without bringing the offer back.
+    await editor.getByRole('button', { name: `Keep ${prefix}Denver` }).click()
     await expect(adoptSecond).toHaveCount(0)
-    await expect.poll(location).toBe(`${prefix}Santa Fe, NM`)
+    await editor.getByLabel('State').fill('AZ')
+    await editor.getByRole('button', { name: 'Save' }).click()
+    await expect(editor).toHaveCount(0, { timeout: SLOW_TIMEOUT_MS })
+    expect(await location()).toBe(`${prefix}Denver, CO`)
+
+    // Reopening the household offers its city again.
+    await householdRow(page, envelope).getByRole('button', { name: envelope, exact: true }).click()
+    const adoptThird = editor.getByRole('button', {
+      name: `Set Location to ${prefix}Santa Fe, AZ`,
+    })
+    await expect(adoptThird).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+    await adoptThird.click()
+    await expect(adoptThird).toHaveCount(0)
+    await expect.poll(location).toBe(`${prefix}Santa Fe, AZ`)
 
     // Sam is Theo's confirmed partner, so the saved household suggests them.
     await expect(editor).toContainText(`Suggested: ${sam.name}, partner of`)

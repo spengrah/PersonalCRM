@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useIsMutating } from '@tanstack/react-query'
@@ -69,6 +69,11 @@ export function HolidayCardsTab() {
   // from whichever server answer is newest: the clock, whose current_time
   // carries the server's own offset, or a year list's current_year.
   const [listReport, setListReport] = useState<YearReport | null>(null)
+  // A cached list read before New Year must not replace a newer report.
+  const keepNewest = useCallback(
+    (report: YearReport) => setListReport(prev => (prev && prev.at >= report.at ? prev : report)),
+    []
+  )
   if (!systemTime) {
     if (!clockError) return <p className="text-sm text-gray-600">Loading…</p>
     return (
@@ -90,7 +95,7 @@ export function HolidayCardsTab() {
     Number.isInteger(requested) && requested >= 1900
       ? Math.min(requested, currentYear)
       : currentYear
-  return <HolidayCardsYear year={year} currentYear={currentYear} onReport={setListReport} />
+  return <HolidayCardsYear year={year} currentYear={currentYear} onReport={keepNewest} />
 }
 
 function HolidayCardsYear({
