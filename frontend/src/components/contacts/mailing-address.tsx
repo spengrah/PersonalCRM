@@ -33,6 +33,9 @@ export function MailingAddress({
   const { data, isLoading, error } = useContactHousehold(contactId)
   const save = useSetContactMailingAddress(contactId)
   const [draft, setDraft] = useState<Address | null>(null)
+  // The drawer edits the household it was opened on, even if a save there
+  // takes this contact out of it, so it closes only when the user closes it.
+  const [openedHouseholdId, setOpenedHouseholdId] = useState<string | null>(null)
   const household = data?.household
   const others = household?.contacts.filter(c => c.contact_id !== contactId) ?? []
 
@@ -65,7 +68,10 @@ export function MailingAddress({
                 <button
                   type="button"
                   className="inline-flex min-h-11 items-center text-blue-600 hover:text-blue-500 hover:underline sm:inline sm:min-h-0"
-                  onClick={() => onDrawerOpenChange(true)}
+                  onClick={() => {
+                    setOpenedHouseholdId(household.id)
+                    onDrawerOpenChange(true)
+                  }}
                 >
                   {household.envelope_name}
                 </button>
@@ -123,9 +129,9 @@ export function MailingAddress({
             </div>
           </div>
         )}
-        {drawerOpen && household && (
+        {drawerOpen && openedHouseholdId && (
           <HouseholdDrawer
-            householdId={household.id}
+            householdId={openedHouseholdId}
             currentYear={currentTime.getFullYear()}
             showHistory={false}
             onClose={() => onDrawerOpenChange(false)}

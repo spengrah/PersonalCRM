@@ -132,7 +132,7 @@ function BirthdayCard({ birthdayInfo }: { birthdayInfo: BirthdayInfo }) {
             <h3 className="font-medium text-gray-900">
               <Link
                 href={`/contacts/${contact.id}`}
-                className="hover:text-blue-600 hover:underline"
+                className="inline-flex min-h-11 items-center hover:text-blue-600 hover:underline sm:inline sm:min-h-0"
               >
                 {contact.full_name}
               </Link>

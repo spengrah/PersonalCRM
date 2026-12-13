@@ -195,12 +195,14 @@ const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // list; import creates a contact and link mutates cadence/contact_by, so
   // the contact lists + overdue queue may shift. The affected contact's
   // detail key is invalidated when a contactId is supplied (import: the
-  // created id; link: crm_contact_id).
+  // created id; link: crm_contact_id). An imported contact must be findable by
+  // the household and log-a-card searches.
   'name-candidate:resolved': [
     importKeys.anarlogTitle(),
     importKeys.lists(),
     contactKeys.lists(),
     contactKeys.overdue(),
+    householdKeys.searches(),
     (contactId: string) => contactKeys.detail(contactId),
   ],
 

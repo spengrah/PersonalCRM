@@ -23,8 +23,10 @@ export function useAcceleratedTime() {
 
   const {
     data: systemTime,
+    dataUpdatedAt: systemTimeUpdatedAt,
     isLoading,
     error,
+    refetch,
   } = useQuery({
     queryKey: systemKeys.time(),
     queryFn: systemApi.getSystemTime,
@@ -106,8 +108,11 @@ export function useAcceleratedTime() {
     isAccelerated: systemTime?.is_accelerated || false,
     accelerationFactor: systemTime?.acceleration_factor || 1,
     environment: systemTime?.environment || 'unknown',
+    /** When systemTime was last read from the server, in epoch milliseconds. */
+    systemTimeUpdatedAt,
     isLoading,
     error,
+    refetch,
   }
 }
 

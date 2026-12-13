@@ -118,6 +118,14 @@ describe('query-invalidation', () => {
     })
 
     describe('import events', () => {
+      it('refreshes household searches when a name candidate becomes a contact', () => {
+        invalidateFor('name-candidate:resolved', 'c-1')
+
+        expect(mockInvalidateQueries).toHaveBeenCalledWith({
+          queryKey: householdKeys.searches(),
+        })
+      })
+
       it('invalidates import, suggestions, contact lists and household searches on import:imported', () => {
         invalidateFor('import:imported')
 

@@ -425,9 +425,18 @@ test.describe('Occasions @area:occasions', () => {
       return (await res.json()).data.location as string
     }
     expect(await location()).toBe(`${prefix}Denver, CO`)
-    await adopt.click()
-    await expect(adopt).toHaveCount(0)
-    await expect.poll(location).toBe(`${prefix}Taos, NM`)
+
+    // Saving a second city while Theo is still stale offers the new city.
+    await editor.getByLabel('City').fill(`${prefix}Santa Fe`)
+    await editor.getByRole('button', { name: 'Save' }).click()
+    const adoptSecond = editor.getByRole('button', {
+      name: `Set Location to ${prefix}Santa Fe, NM`,
+    })
+    await expect(adoptSecond).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+    expect(await location()).toBe(`${prefix}Denver, CO`)
+    await adoptSecond.click()
+    await expect(adoptSecond).toHaveCount(0)
+    await expect.poll(location).toBe(`${prefix}Santa Fe, NM`)
 
     // Sam is Theo's confirmed partner, so the saved household suggests them.
     await expect(editor).toContainText(`Suggested: ${sam.name}, partner of`)
@@ -534,6 +543,14 @@ test.describe('Occasions @area:occasions', () => {
       const editor = page.getByRole('dialog', { name: 'Edit household' })
       await atLeast44(editor.getByRole('button', { name: `Remove ${theo.name}` }))
       await editor.getByRole('button', { name: 'Close' }).click()
+
+      await page.goto('/occasions?tab=birthdays')
+      await atLeast44(
+        page
+          .getByTestId('birthday-card')
+          .filter({ has: page.getByRole('heading', { name: theo.name, exact: true }) })
+          .getByRole('link', { name: theo.name, exact: true })
+      )
 
       await page.goto(`/contacts/${theo.id}`)
       await atLeast44(

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useIsMutating } from '@tanstack/react-query'
@@ -54,18 +54,35 @@ function lastYearText(r: HolidayCardRowResponse): string {
   return parts.length > 0 ? parts.join(' · ') : '—'
 }
 
+/** A current year the server reported, and when it was read. */
+interface YearReport {
+  year: number
+  at: number
+}
+
 /** The Holiday Cards tab of the Occasions page (OCC-018 to OCC-022). */
 export function HolidayCardsTab() {
-  const { currentTime, systemTime, isAccelerated } = useAcceleratedTime()
+  const { systemTime, systemTimeUpdatedAt, error: clockError, refetch } = useAcceleratedTime()
   const params = useSearchParams()
-  // The current year is the server's, read from its clock, so the list opens
-  // on the year the server writes and never asks for one it refuses (OCC-006).
-  // current_time carries the server's own offset, so its date prefix is the
-  // server's date.
-  if (!systemTime) return <p className="text-sm text-gray-600">Loading…</p>
-  const currentYear = isAccelerated
-    ? currentTime.getFullYear()
-    : Number.parseInt(systemTime.current_time.slice(0, 4), 10)
+  // The current year is always the server's (OCC-006), so the list opens on
+  // the year the server writes and never asks for one it refuses. It comes
+  // from whichever server answer is newest: the clock, whose current_time
+  // carries the server's own offset, or a year list's current_year.
+  const [listReport, setListReport] = useState<YearReport | null>(null)
+  if (!systemTime) {
+    if (!clockError) return <p className="text-sm text-gray-600">Loading…</p>
+    return (
+      <div role="alert" className="space-y-2 text-sm text-red-700">
+        <p>Could not read the server&apos;s clock, so the current year is unknown.</p>
+        <Button variant="outline" className="min-h-11 sm:min-h-10" onClick={() => void refetch()}>
+          Retry
+        </Button>
+      </div>
+    )
+  }
+  const clockYear = Number.parseInt(systemTime.current_time.slice(0, 4), 10)
+  const currentYear =
+    listReport && listReport.at > systemTimeUpdatedAt ? listReport.year : clockYear
   // ?year= opens a past year. A missing or unreadable year, or one after the
   // current year, opens the current year.
   const requested = Number.parseInt(params.get('year') ?? '', 10)
@@ -73,16 +90,30 @@ export function HolidayCardsTab() {
     Number.isInteger(requested) && requested >= 1900
       ? Math.min(requested, currentYear)
       : currentYear
-  return <HolidayCardsYear year={year} currentYear={currentYear} />
+  return <HolidayCardsYear year={year} currentYear={currentYear} onReport={setListReport} />
 }
 
-function HolidayCardsYear({ year, currentYear }: { year: number; currentYear: number }) {
+function HolidayCardsYear({
+  year,
+  currentYear,
+  onReport,
+}: {
+  year: number
+  currentYear: number
+  onReport: (report: YearReport) => void
+}) {
   const [filter, setFilter] = useState<FilterKey>('all')
   const [drawer, setDrawer] = useState<DrawerState>({ kind: 'closed' })
   const [exported, setExported] = useState<HolidayCardExportResponse | null>(null)
   const router = useRouter()
-  const { data, isLoading, isFetching, error } = useHolidayCardYear(year)
-  const lastYear = data?.current_year ?? currentYear
+  const { data, dataUpdatedAt, isLoading, isFetching, error } = useHolidayCardYear(year)
+  // Each year list carries the server's current year; a newer one than the
+  // clock's corrects the selection above.
+  const reportedYear = data?.current_year
+  useEffect(() => {
+    if (reportedYear !== undefined) onReport({ year: reportedYear, at: dataUpdatedAt })
+  }, [reportedYear, dataUpdatedAt, onReport])
+  const lastYear = currentYear
   const goToYear = (next: number) => router.replace(`/occasions?tab=holiday-cards&year=${next}`)
   const setCard = useSetHolidayCard()
   const markAll = useMarkAllHolidayCardsSent()

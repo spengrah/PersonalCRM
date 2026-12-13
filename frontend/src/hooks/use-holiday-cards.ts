@@ -96,6 +96,22 @@ export function useSetHolidayCard() {
     onError: (_error, { year }, context) => {
       queryClient.setQueryData(householdKeys.year(year), context?.previous)
     },
+    // The server's answer replaces the guess, so the row is right even if the
+    // refetch after it fails: unmarking I sent can turn Sending off.
+    onSuccess: (card, { year, householdId }) => {
+      queryClient.setQueryData<HolidayCardYearResponse>(
+        householdKeys.year(year),
+        old =>
+          old && {
+            ...old,
+            rows: old.rows.map(r =>
+              r.household_id === householdId
+                ? { ...r, sending: card.sending, sent: card.sent, received: card.received }
+                : r
+            ),
+          }
+      )
+    },
     onSettled: () => invalidateFor('household:changed'),
   })
 }

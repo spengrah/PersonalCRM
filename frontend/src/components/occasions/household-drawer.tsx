@@ -178,6 +178,7 @@ function HouseholdForm({
 
   function handleSave() {
     const staleBefore = new Set(saved?.stale.map(s => s.contact_id) ?? [])
+    const cityBefore = saved?.location_label ?? ''
     save.mutate(
       {
         id: saved?.id ?? null,
@@ -196,9 +197,11 @@ function HouseholdForm({
           setEnvelope(result.envelope_name)
           setAddress(result.address)
           if (!saved) onCreated(result)
-          // A save that leaves a member's Location contradicting the address,
-          // where it did not before, keeps the drawer open on the offer.
-          if (result.stale.some(s => !staleBefore.has(s.contact_id))) {
+          // A save that changes whether a member's Location contradicts the
+          // address keeps the drawer open on the offer: a member newly stale,
+          // or a stale member whose contradiction is now with a new city.
+          const cityChanged = result.location_label !== cityBefore
+          if (result.stale.some(s => cityChanged || !staleBefore.has(s.contact_id))) {
             setKeptLocations([])
             setShowLocationOffer(true)
             return
