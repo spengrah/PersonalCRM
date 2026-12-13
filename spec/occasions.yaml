@@ -257,7 +257,7 @@ behaviors:
     when: the Holiday Cards tab renders
     then:
       - key: year-picker-current-year
-        text: the year picker opens on the current year and cannot move past it
+        text: the year picker opens on the current year, or on the past year ?year= names, and cannot move past the current year
       - key: totals
         text: totals show Sending, Addressed (of Sending), Sent and They sent
       - key: filters-with-counts

@@ -1,0 +1,385 @@
+'use client'
+
+import { useEffect, useId, useState } from 'react'
+import { X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  useAdoptAddressCity,
+  useHousehold,
+  useHouseholdSearch,
+  useSaveHousehold,
+} from '@/hooks/use-holiday-cards'
+import type {
+  HolidayCardStateResponse,
+  HouseholdResponse,
+  MailingAddress,
+  RelatedContactResponse,
+} from '@/types/generated/contact'
+import { EMPTY_ADDRESS, firstName, proposedEnvelopeName } from './household-format'
+import { MailingAddressFields } from './mailing-address-fields'
+
+interface Member {
+  contact_id: string
+  full_name: string
+}
+
+interface HouseholdDrawerProps {
+  /** The household to edit, or null to create one. */
+  householdId: string | null
+  /** Contacts a new household starts with. */
+  initialMembers?: Member[]
+  currentYear: number
+  onClose: () => void
+  /** Called once after a household is created, with its id. */
+  onCreated?: (household: HouseholdResponse) => void
+}
+
+/** The household editor (OCC-021): a drawer over the Holiday Cards tab. */
+export function HouseholdDrawer({
+  householdId,
+  initialMembers = [],
+  currentYear,
+  onClose,
+  onCreated,
+}: HouseholdDrawerProps) {
+  const titleId = useId()
+  const [id, setId] = useState(householdId)
+  const { data: household, isLoading, error } = useHousehold(id)
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/30"
+      onClick={e => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="flex h-full w-full max-w-md flex-col bg-white shadow-xl"
+      >
+        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+          <h2 id={titleId} className="text-lg font-semibold text-gray-900">
+            {id ? 'Edit household' : 'Add household'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="flex h-11 w-11 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        {id && isLoading && <p className="px-5 py-4 text-sm text-gray-600">Loading household…</p>}
+        {id && error && (
+          <p role="alert" className="px-5 py-4 text-sm text-red-700">
+            Failed to load the household.
+          </p>
+        )}
+        {(!id || household) && (
+          <HouseholdForm
+            key={id ?? 'new'}
+            saved={household ?? null}
+            initialMembers={initialMembers}
+            currentYear={currentYear}
+            onClose={onClose}
+            onCreated={created => {
+              setId(created.id)
+              onCreated?.(created)
+            }}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+interface HouseholdFormProps {
+  saved: HouseholdResponse | null
+  initialMembers: Member[]
+  currentYear: number
+  onClose: () => void
+  onCreated: (household: HouseholdResponse) => void
+}
+
+function HouseholdForm({
+  saved,
+  initialMembers,
+  currentYear,
+  onClose,
+  onCreated,
+}: HouseholdFormProps) {
+  const envelopeId = useId()
+  const [members, setMembers] = useState<Member[]>(
+    saved
+      ? saved.contacts.map(c => ({ contact_id: c.contact_id, full_name: c.full_name }))
+      : initialMembers
+  )
+  // A new household's envelope name follows its contacts until the user types one.
+  const [envelope, setEnvelope] = useState<string | null>(saved ? saved.envelope_name : null)
+  const [address, setAddress] = useState<MailingAddress>(saved ? saved.address : EMPTY_ADDRESS)
+  const [query, setQuery] = useState('')
+  const [keptLocations, setKeptLocations] = useState<string[]>([])
+  const [showLocationOffer, setShowLocationOffer] = useState(true)
+  const save = useSaveHousehold()
+  const adopt = useAdoptAddressCity()
+  const search = useHouseholdSearch(query)
+
+  const envelopeValue = envelope ?? proposedEnvelopeName(members.map(m => m.full_name))
+  const memberIds = new Set(members.map(m => m.contact_id))
+  const suggestions = (saved?.suggestions ?? []).filter(s => !memberIds.has(s.contact_id))
+  const addressUnchanged =
+    saved !== null &&
+    (Object.keys(address) as (keyof MailingAddress)[]).every(k => address[k] === saved.address[k])
+  // The Location offer reads the saved household's stale members, so it shows
+  // only while the form holds the saved address.
+  const offers =
+    showLocationOffer && addressUnchanged && saved
+      ? saved.stale.filter(
+          s => memberIds.has(s.contact_id) && !keptLocations.includes(s.contact_id)
+        )
+      : []
+
+  function addMember(member: Member) {
+    if (!memberIds.has(member.contact_id)) setMembers([...members, member])
+    setQuery('')
+  }
+
+  function handleSave() {
+    const cityChanged =
+      !saved || saved.address.city !== address.city || saved.address.state !== address.state
+    save.mutate(
+      {
+        id: saved?.id ?? null,
+        input: {
+          envelope_name: envelopeValue,
+          address,
+          contact_ids: members.map(m => m.contact_id),
+        },
+      },
+      {
+        onSuccess: result => {
+          if (!saved) onCreated(result)
+          // A saved address that contradicts a member's Location keeps the
+          // drawer open on the offer; anything else is done.
+          if (cityChanged && result.stale.length > 0) {
+            setKeptLocations([])
+            setShowLocationOffer(true)
+            return
+          }
+          onClose()
+        },
+      }
+    )
+  }
+
+  return (
+    <>
+      <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
+        <div>
+          <Input
+            id={envelopeId}
+            label="Name on envelope"
+            value={envelopeValue}
+            onChange={e => setEnvelope(e.target.value)}
+            helpText="Prefilled from linked contacts. Yours to change."
+            className="min-h-11 sm:min-h-0"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-sm font-semibold text-gray-900">Contacts in this household</p>
+          <ul className="flex flex-wrap gap-2">
+            {members.map(m => (
+              <li
+                key={m.contact_id}
+                className="inline-flex items-center gap-1 rounded-full bg-gray-100 py-1 pl-3 pr-1 text-sm text-gray-800"
+              >
+                {m.full_name}
+                <button
+                  type="button"
+                  aria-label={`Remove ${m.full_name}`}
+                  onClick={() => setMembers(members.filter(x => x.contact_id !== m.contact_id))}
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-gray-500 hover:bg-gray-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Input
+            aria-label="Add a contact"
+            placeholder="Add a contact…"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            className="min-h-11 sm:min-h-0"
+          />
+          {query.trim() !== '' && search.data && (
+            <ul className="divide-y divide-gray-100 rounded-md border border-gray-200">
+              {search.data.contacts
+                .filter(c => !memberIds.has(c.id))
+                .map(c => (
+                  <li
+                    key={c.id}
+                    className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm"
+                  >
+                    <span>
+                      {c.full_name}
+                      {c.household_id && c.household_id !== saved?.id && (
+                        <span className="text-gray-500"> · moves from {c.envelope_name}</span>
+                      )}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="min-h-11 sm:min-h-0"
+                      aria-label={`Add ${c.full_name}`}
+                      onClick={() => addMember({ contact_id: c.id, full_name: c.full_name })}
+                    >
+                      Add
+                    </Button>
+                  </li>
+                ))}
+              {search.data.contacts.filter(c => !memberIds.has(c.id)).length === 0 && (
+                <li className="px-3 py-2 text-sm text-gray-500">No matching contacts</li>
+              )}
+            </ul>
+          )}
+          {suggestions.map(s => (
+            <div
+              key={`${s.member_id}-${s.contact_id}`}
+              className="flex items-center justify-between gap-3 rounded-md bg-blue-50 px-3 py-1.5 text-sm text-gray-800"
+            >
+              <span>
+                Suggested: <b>{s.full_name}</b>, {relationText(s)}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-h-11 sm:min-h-0"
+                aria-label={`Add ${s.full_name}`}
+                onClick={() => addMember({ contact_id: s.contact_id, full_name: s.full_name })}
+              >
+                Add
+              </Button>
+            </div>
+          ))}
+        </div>
+
+        <MailingAddressFields value={address} onChange={setAddress}>
+          {saved &&
+            offers.map(s => (
+              <div
+                key={s.contact_id}
+                className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+              >
+                <p>
+                  {firstName(s.full_name)}&apos;s Location is <b>{s.location}</b>, but this address
+                  is in <b>{saved.location_label}</b>. Update Location?
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    className="min-h-11 sm:min-h-0"
+                    loading={adopt.isPending && adopt.variables?.contactId === s.contact_id}
+                    onClick={() => adopt.mutate({ householdId: saved.id, contactId: s.contact_id })}
+                  >
+                    Set Location to {saved.location_label}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="min-h-11 sm:min-h-0"
+                    onClick={() => setKeptLocations([...keptLocations, s.contact_id])}
+                  >
+                    Keep {s.location.split(',')[0]}
+                  </Button>
+                </div>
+              </div>
+            ))}
+        </MailingAddressFields>
+
+        {saved && saved.history.length > 0 && (
+          <div>
+            <p className="mb-2 text-sm font-semibold text-gray-900">History</p>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs uppercase tracking-wide text-gray-500">
+                  <th scope="col" className="py-1 font-semibold">
+                    Year
+                  </th>
+                  <th scope="col" className="py-1 font-semibold">
+                    I sent
+                  </th>
+                  <th scope="col" className="py-1 font-semibold">
+                    They sent
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {saved.history.map(h => (
+                  <tr key={h.year}>
+                    <th scope="row" className="py-1.5 text-left font-normal">
+                      {h.year}
+                    </th>
+                    <td className="py-1.5">{sentText(h)}</td>
+                    <td className="py-1.5">{receivedText(h, currentYear)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      {save.error && (
+        <p role="alert" className="px-5 pb-2 text-sm text-red-700">
+          {save.error.message}
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-3 border-t border-gray-200 px-5 py-4">
+        <Button variant="outline" className="min-h-11" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          className="min-h-11"
+          loading={save.isPending}
+          disabled={envelopeValue.trim() === ''}
+          onClick={handleSave}
+        >
+          Save
+        </Button>
+      </div>
+    </>
+  )
+}
+
+const RELATION_TEXT: Record<RelatedContactResponse['relation'], string> = {
+  partner_of: 'partner of',
+  parent_of: 'parent of',
+  child_of: 'child of',
+}
+
+function relationText(s: RelatedContactResponse): string {
+  return `${RELATION_TEXT[s.relation]} ${firstName(s.member_name)}`
+}
+
+function sentText(h: HolidayCardStateResponse): string {
+  if (h.sent) return 'Yes'
+  return h.sending ? 'Planned' : 'No'
+}
+
+function receivedText(h: HolidayCardStateResponse, currentYear: number): string {
+  if (h.received) return 'Yes'
+  return h.year === currentYear ? '—' : 'No'
+}

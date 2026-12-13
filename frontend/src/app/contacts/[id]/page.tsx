@@ -58,6 +58,7 @@ import {
 import { MergeContactModal } from '@/components/contacts/merge-contact-modal'
 import { TasksSection } from '@/components/contacts/tasks-section'
 import { LogInteractionModal } from '@/components/contacts/log-interaction-modal'
+import { MailingAddress } from '@/components/contacts/mailing-address'
 import { isAnyDetailModalOpen, isContactMainRendered } from './modal-gate'
 
 type SaveStep = 'contact' | 'methods' | 'notes'
@@ -740,6 +741,8 @@ export default function ContactDetailPage() {
                   </dd>
                 </div>
               )}
+
+              <MailingAddress contactId={contact.id} contactName={contact.full_name} />
 
               {contact.birthday && (
                 <div className="py-4 sm:py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">

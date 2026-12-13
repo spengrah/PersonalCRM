@@ -17,7 +17,7 @@ vi.mock('../query-client', () => ({
 
 // Import after mocking
 import { invalidateFor } from '../query-invalidation'
-import { contactKeys, importKeys, syncKeys, interactionKeys } from '../query-keys'
+import { contactKeys, householdKeys, importKeys, syncKeys, interactionKeys } from '../query-keys'
 
 describe('query-invalidation', () => {
   beforeEach(() => {
@@ -48,12 +48,15 @@ describe('query-invalidation', () => {
         })
       })
 
-      it('invalidates contact lists on contact:deleted', () => {
+      it('invalidates contact lists and households on contact:deleted', () => {
         invalidateFor('contact:deleted')
 
-        expect(mockInvalidateQueries).toHaveBeenCalledTimes(1)
+        expect(mockInvalidateQueries).toHaveBeenCalledTimes(2)
         expect(mockInvalidateQueries).toHaveBeenCalledWith({
           queryKey: contactKeys.lists(),
+        })
+        expect(mockInvalidateQueries).toHaveBeenCalledWith({
+          queryKey: householdKeys.all,
         })
       })
 
@@ -69,15 +72,18 @@ describe('query-invalidation', () => {
         })
       })
 
-      it('invalidates contacts and overdue on contact:merged', () => {
+      it('invalidates contacts, overdue and households on contact:merged', () => {
         invalidateFor('contact:merged')
 
-        expect(mockInvalidateQueries).toHaveBeenCalledTimes(2)
+        expect(mockInvalidateQueries).toHaveBeenCalledTimes(3)
         expect(mockInvalidateQueries).toHaveBeenCalledWith({
           queryKey: contactKeys.lists(),
         })
         expect(mockInvalidateQueries).toHaveBeenCalledWith({
           queryKey: contactKeys.overdue(),
+        })
+        expect(mockInvalidateQueries).toHaveBeenCalledWith({
+          queryKey: householdKeys.all,
         })
       })
 

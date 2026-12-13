@@ -82,9 +82,9 @@ export const INTENT_CATALOG: Record<string, IntentSpec> = {
   },
   'CON-052': {
     id: 'CON-052',
-    title: 'The birthdays page is a planning surface, not a data dump',
+    title: 'The Birthdays tab is a planning surface, not a data dump',
     statement:
-      'the birthdays page answers whose birthday needs attention now and soon — imminent birthdays stand apart from distant ones, celebrated ones recede, and the user never has to compute dates themselves',
+      'the Birthdays tab answers whose birthday needs attention now and soon — imminent birthdays stand apart from distant ones, celebrated ones recede, and the user never has to compute dates themselves',
     status: 'current',
     servedBy: ['CON-045'],
     visual: true,
@@ -125,6 +125,15 @@ export const INTENT_CATALOG: Record<string, IntentSpec> = {
       'a user who opens the app to find out who they are losing touch with can go from that signal to having acted, in one continuous pass — the contact they are sent to answers where the relationship stands, the action they take is acknowledged where they take it, and the surface that sent them reflects it when they come back; at no point do they lose their place, have to re-derive context the app already showed them, or have to guess whether the action landed',
     status: 'current',
     servedBy: [],
+    visual: true,
+  },
+  'OCC-001': {
+    id: 'OCC-001',
+    title: 'Holiday cards are planned, recorded and mailed from the CRM',
+    statement:
+      'the user keeps their holiday card list where their contacts already are — who to send to this year, who they sent to, who sent to them, and a mailing list ready to upload — without a spreadsheet and without the cards disturbing cadence',
+    status: 'current',
+    servedBy: ['OCC-002', 'OCC-018', 'OCC-019', 'OCC-020', 'OCC-021', 'OCC-022'],
     visual: true,
   },
 }

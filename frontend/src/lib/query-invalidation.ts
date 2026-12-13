@@ -15,6 +15,7 @@ import {
   contactTaskKeys,
   interactionKeys,
   threadKeys,
+  householdKeys,
 } from './query-keys'
 
 /**
@@ -53,6 +54,9 @@ export type DomainEvent =
   // Contact task events
   | 'task:created' // action task created
   | 'task:deleted' // task link removed
+  // Household and holiday card events
+  | 'household:changed' // a household, its members, its address or its card state changed
+  | 'household:location-adopted' // a member's Location was set to the household address's city
 
 /**
  * Invalidation rules mapping domain events to affected query keys.
@@ -76,9 +80,10 @@ const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // Contact events
   'contact:created': [contactKeys.lists()],
   'contact:updated': [contactKeys.lists()],
-  'contact:deleted': [contactKeys.lists()],
+  // Deleting or merging a contact changes household membership (OCC-007, OCC-008).
+  'contact:deleted': [contactKeys.lists(), householdKeys.all],
   'contact:touched': [contactKeys.lists(), contactKeys.overdue()],
-  'contact:merged': [contactKeys.lists(), contactKeys.overdue()],
+  'contact:merged': [contactKeys.lists(), contactKeys.overdue(), householdKeys.all],
   'contact:skipped': [
     contactKeys.lists(),
     contactKeys.overdue(),
@@ -195,6 +200,17 @@ const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // Contact task events
   'task:created': [contactTaskKeys.lists()],
   'task:deleted': [contactTaskKeys.lists()],
+
+  // A household write reaches the year lists, the editor's household and
+  // history, and every member's contact-page address, all under one prefix.
+  'household:changed': [householdKeys.all],
+  // Adopting the address's city writes the member's Location through the
+  // contact knowledge path, so the contact's detail and the lists change too.
+  'household:location-adopted': [
+    householdKeys.all,
+    contactKeys.lists(),
+    (contactId: string) => contactKeys.detail(contactId),
+  ],
 }
 
 /**
@@ -238,4 +254,5 @@ export {
   contactTaskKeys,
   interactionKeys,
   threadKeys,
+  householdKeys,
 } from './query-keys'

@@ -14,7 +14,7 @@ const navigation = [
   { name: 'Dashboard', href: '/dashboard', icon: Calendar },
   { name: 'Contacts', href: '/contacts', icon: Users },
   { name: 'Interactions', href: '/interactions', icon: MessagesSquare },
-  { name: 'Birthdays', href: '/birthdays', icon: Cake },
+  { name: 'Occasions', href: '/occasions', icon: Cake },
   { name: 'Imports', href: '/imports', icon: CloudDownload },
   { name: 'Settings', href: '/settings', icon: Settings },
 ]
