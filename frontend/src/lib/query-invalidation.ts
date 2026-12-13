@@ -15,6 +15,7 @@ import {
   contactTaskKeys,
   interactionKeys,
   threadKeys,
+  householdKeys,
 } from './query-keys'
 
 /**
@@ -53,6 +54,9 @@ export type DomainEvent =
   // Contact task events
   | 'task:created' // action task created
   | 'task:deleted' // task link removed
+  // Household and holiday card events
+  | 'household:changed' // a household, its members, its address or its card state changed
+  | 'household:location-adopted' // a member's Location was set to the household address's city
 
 /**
  * Invalidation rules mapping domain events to affected query keys.
@@ -74,11 +78,14 @@ type InvalidationKey = readonly unknown[] | ((contactId: string) => readonly unk
 
 const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // Contact events
-  'contact:created': [contactKeys.lists()],
-  'contact:updated': [contactKeys.lists()],
-  'contact:deleted': [contactKeys.lists()],
+  // A new contact must be findable by the household and log-a-card searches.
+  'contact:created': [contactKeys.lists(), householdKeys.searches()],
+  // A profile edit can change a Location, which decides a household's stale warning.
+  'contact:updated': [contactKeys.lists(), householdKeys.all],
+  // Deleting or merging a contact changes household membership (OCC-007, OCC-008).
+  'contact:deleted': [contactKeys.lists(), householdKeys.all],
   'contact:touched': [contactKeys.lists(), contactKeys.overdue()],
-  'contact:merged': [contactKeys.lists(), contactKeys.overdue()],
+  'contact:merged': [contactKeys.lists(), contactKeys.overdue(), householdKeys.all],
   'contact:skipped': [
     contactKeys.lists(),
     contactKeys.overdue(),
@@ -138,7 +145,12 @@ const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // Importing creates a new contact, so invalidate both imports and contacts.
   // The suggestions surface composes the same candidate list, so it must
   // refresh too.
-  'import:imported': [importKeys.lists(), importKeys.suggestionsLists(), contactKeys.lists()],
+  'import:imported': [
+    importKeys.lists(),
+    importKeys.suggestionsLists(),
+    contactKeys.lists(),
+    householdKeys.searches(),
+  ],
   // Linking enriches an existing contact — a link can add methods to it — so
   // the contact's detail key is invalidated via the factory pattern alongside
   // the lists. Without it, a detail view already in cache keeps serving the
@@ -183,18 +195,31 @@ const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // list; import creates a contact and link mutates cadence/contact_by, so
   // the contact lists + overdue queue may shift. The affected contact's
   // detail key is invalidated when a contactId is supplied (import: the
-  // created id; link: crm_contact_id).
+  // created id; link: crm_contact_id). An imported contact must be findable by
+  // the household and log-a-card searches.
   'name-candidate:resolved': [
     importKeys.anarlogTitle(),
     importKeys.lists(),
     contactKeys.lists(),
     contactKeys.overdue(),
+    householdKeys.searches(),
     (contactId: string) => contactKeys.detail(contactId),
   ],
 
   // Contact task events
   'task:created': [contactTaskKeys.lists()],
   'task:deleted': [contactTaskKeys.lists()],
+
+  // A household write reaches the year lists, the editor's household and
+  // history, and every member's contact-page address, all under one prefix.
+  'household:changed': [householdKeys.all],
+  // Adopting the address's city writes the member's Location through the
+  // contact knowledge path, so the contact's detail and the lists change too.
+  'household:location-adopted': [
+    householdKeys.all,
+    contactKeys.lists(),
+    (contactId: string) => contactKeys.detail(contactId),
+  ],
 }
 
 /**
@@ -238,4 +263,5 @@ export {
   contactTaskKeys,
   interactionKeys,
   threadKeys,
+  householdKeys,
 } from './query-keys'

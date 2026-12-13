@@ -54,14 +54,14 @@ func TestAssertionStore_Integration(t *testing.T) {
 	assertionRepo := repository.NewAssertionRepository(database.Queries)
 	support := repository.NewSyntheticSupportRepository(database.Queries)
 
-	// baseFact builds a minimal valid fact-assertion insert (home_address: text,
+	// baseFact builds a minimal valid fact-assertion insert (job_title: text,
 	// single) for a subject, with the namespace-unique proposition_key. The caller
 	// overrides fields as needed.
 	baseFact := func(subjectID uuid.UUID, propKey, value string) repository.InsertAssertionParams {
 		text := value
 		return repository.InsertAssertionParams{
 			SubjectNodeID:  subjectID,
-			PredicateKey:   "home_address",
+			PredicateKey:   "job_title",
 			ValueText:      &text,
 			KnowledgeFrom:  accelerated.GetCurrentTime().UTC(),
 			Confidence:     80,
@@ -78,7 +78,7 @@ func TestAssertionStore_Integration(t *testing.T) {
 		t.Cleanup(func() { _, _ = support.DeleteNodesByLabelPrefix(ctx, gen.Prefix()) })
 		t.Cleanup(func() { _, _ = support.DeleteAssertionsForNode(ctx, subjectID) })
 
-		spec := gen.FactAssertion("home_address")
+		spec := gen.FactAssertion("job_title")
 		inserted, err := assertionRepo.InsertAssertion(ctx, baseFact(subjectID, spec.PropositionKey, spec.ValueText))
 		require.NoError(t, err)
 		assert.NotEqual(t, uuid.Nil, inserted.ID)
@@ -138,7 +138,7 @@ func TestAssertionStore_Integration(t *testing.T) {
 		t.Cleanup(func() { _, _ = support.DeleteNodesByLabelPrefix(ctx, gen.Prefix()) })
 		t.Cleanup(func() { _, _ = support.DeleteAssertionsForNode(ctx, subjectID) })
 
-		spec := gen.FactAssertion("home_address")
+		spec := gen.FactAssertion("job_title")
 		a, err := assertionRepo.InsertAssertion(ctx, baseFact(subjectID, spec.PropositionKey, spec.ValueText))
 		require.NoError(t, err)
 
@@ -180,7 +180,7 @@ func TestAssertionStore_Integration(t *testing.T) {
 
 		// A terminal (superseded) row with the SAME proposition_key must NOT shadow
 		// the live one — the live-proposition index is partial on the live predicate.
-		spec := gen.FactAssertion("home_address")
+		spec := gen.FactAssertion("job_title")
 		terminal := baseFact(subjectID, spec.PropositionKey, spec.ValueText)
 		now := accelerated.GetCurrentTime().UTC()
 		terminal.Status = repository.AssertionStatusSuperseded
@@ -210,7 +210,7 @@ func TestAssertionStore_Integration(t *testing.T) {
 		t.Cleanup(func() { _, _ = support.DeleteNodesByLabelPrefix(ctx, gen.Prefix()) })
 		t.Cleanup(func() { _, _ = support.DeleteAssertionsForNode(ctx, subjectID) })
 
-		spec := gen.FactAssertion("home_address")
+		spec := gen.FactAssertion("job_title")
 		_, err := assertionRepo.InsertAssertion(ctx, baseFact(subjectID, spec.PropositionKey, spec.ValueText))
 		require.NoError(t, err)
 
@@ -231,10 +231,10 @@ func TestAssertionStore_Integration(t *testing.T) {
 		now := accelerated.GetCurrentTime().UTC()
 
 		// Open-ended accepted row → current.
-		open := gen.FactAssertion("home_address")
+		open := gen.FactAssertion("job_title")
 		_, err := assertionRepo.InsertAssertion(ctx, baseFact(subjectID, open.PropositionKey, open.ValueText))
 		require.NoError(t, err)
-		cur, err := assertionRepo.GetCurrentAccepted(ctx, subjectID, "home_address", now)
+		cur, err := assertionRepo.GetCurrentAccepted(ctx, subjectID, "job_title", now)
 		require.NoError(t, err)
 		require.NotNil(t, cur.ValueText)
 		assert.Equal(t, open.ValueText, *cur.ValueText)
@@ -242,16 +242,16 @@ func TestAssertionStore_Integration(t *testing.T) {
 		// A future-start row is NOT current yet (valid_from > now).
 		futStart := now.Add(72 * time.Hour)
 		fut := baseFact(subjectID, gen.Prefix()+"future-prop", gen.Prefix()+"future-val")
-		fut.PredicateKey = "job_title"
+		fut.PredicateKey = "how_met"
 		fut.ValidFrom = &futStart
 		_, err = assertionRepo.InsertAssertion(ctx, fut)
 		require.NoError(t, err)
-		_, err = assertionRepo.GetCurrentAccepted(ctx, subjectID, "job_title", now)
+		_, err = assertionRepo.GetCurrentAccepted(ctx, subjectID, "how_met", now)
 		require.ErrorIs(t, err, db.ErrNotFound, "a future-start row is not yet current")
 		// But it IS current once now passes its valid_from.
-		cur, err = assertionRepo.GetCurrentAccepted(ctx, subjectID, "job_title", futStart.Add(time.Hour))
+		cur, err = assertionRepo.GetCurrentAccepted(ctx, subjectID, "how_met", futStart.Add(time.Hour))
 		require.NoError(t, err)
-		assert.Equal(t, "job_title", cur.PredicateKey)
+		assert.Equal(t, "how_met", cur.PredicateKey)
 
 		// A past-bounded row (valid_to <= now) is NOT current.
 		pastFrom := now.Add(-72 * time.Hour)
@@ -387,7 +387,7 @@ func TestAssertionStore_Integration(t *testing.T) {
 		for name, v := range map[string]float64{"NaN": nan, "+Inf": posInf, "-Inf": negInf} {
 			bad := repository.InsertAssertionParams{
 				SubjectNodeID:  subjectID,
-				PredicateKey:   "home_address",
+				PredicateKey:   "job_title",
 				ValueNum:       &v,
 				KnowledgeFrom:  accelerated.GetCurrentTime().UTC(),
 				Confidence:     80,
@@ -404,7 +404,7 @@ func TestAssertionStore_Integration(t *testing.T) {
 		fin := 42.5
 		good := repository.InsertAssertionParams{
 			SubjectNodeID:  subjectID,
-			PredicateKey:   "home_address",
+			PredicateKey:   "job_title",
 			ValueNum:       &fin,
 			KnowledgeFrom:  accelerated.GetCurrentTime().UTC(),
 			Confidence:     80,

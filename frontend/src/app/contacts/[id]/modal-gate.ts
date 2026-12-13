@@ -35,9 +35,13 @@ export function isAnyDetailModalOpen(state: {
   isMergeModalOpen: boolean
   isLogModalOpen: boolean
   isAddTaskModalOpen: boolean
+  isHouseholdDrawerOpen: boolean
 }): boolean {
   return (
     state.isMainRendered &&
-    (state.isMergeModalOpen || state.isLogModalOpen || state.isAddTaskModalOpen)
+    (state.isMergeModalOpen ||
+      state.isLogModalOpen ||
+      state.isAddTaskModalOpen ||
+      state.isHouseholdDrawerOpen)
   )
 }

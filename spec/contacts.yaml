@@ -638,12 +638,12 @@ behaviors:
     provenance: [contacts page handleMarkAsContacted, useCreateInteraction]
 
   - id: CON-045
-    title: The birthdays page groups contacts by proximity
+    title: The Birthdays tab groups contacts by proximity
     type: ux
     status: current
     surface: ui
     given: contacts with birthdays, some with a placeholder year
-    when: the birthdays page renders
+    when: the Birthdays tab of the Occasions page renders
     then:
       - key: contacts-grouped-into-today
         text: contacts are grouped into today, upcoming, and already-celebrated-this-year sections
@@ -652,17 +652,17 @@ behaviors:
       - key: placeholder-year-birthdays-no-age
         text: placeholder-year birthdays display without an age
       - key: page-follows-accelerated-time
-        text: the page follows the app's accelerated time
+        text: the tab follows the app's accelerated time
       - key: leap-day-next-occurrence
         text: a February 29 birthday is observed on February 29 in a leap year and on March 1 in a common year
       - key: card-links-to-contact-detail
         text: each birthday card's name links to that contact's detail page
     serves: [CON-052]
-    provenance: [birthdays/page.tsx, birthdays.spec.ts, isPlaceholderBirthday]
+    provenance: [components/occasions/birthdays-tab.tsx, birthdays.spec.ts, isPlaceholderBirthday]
     notes: >-
       Month/day-only birthdays are stored with a placeholder year (1900) — the sentinel drives the age suppression.
       1900 is not a leap year, so February 29 is not representable as a month/day-only birthday at all; a leap-day
-      birthday needs a real leap birth year. The page projects a stored birthday onto the current year with
+      birthday needs a real leap birth year. The tab projects a stored birthday onto the current year with
       new Date(year, month, day), which rolls February 29 to March 1 in a common year — that roll is the
       leap-day-next-occurrence behavior, made explicit here rather than left as an emergent property of the
       date arithmetic.
@@ -1046,7 +1046,7 @@ behaviors:
     statement: moving between the contact list and contact detail feels like traversing one consistent, ordered list — sort, search, and filter context carries across navigation in both directions, with keyboard and mouse as equals
 
   - id: CON-052
-    title: The birthdays page is a planning surface, not a data dump
+    title: The Birthdays tab is a planning surface, not a data dump
     type: intent
     status: current
-    statement: the birthdays page answers whose birthday needs attention now and soon — imminent birthdays stand apart from distant ones, celebrated ones recede, and the user never has to compute dates themselves
+    statement: the Birthdays tab answers whose birthday needs attention now and soon — imminent birthdays stand apart from distant ones, celebrated ones recede, and the user never has to compute dates themselves

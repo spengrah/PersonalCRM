@@ -15,7 +15,7 @@ test.describe('Mobile navigation @area:navigation', () => {
     const SECTIONS = [
       { name: 'Dashboard', href: '/dashboard' },
       { name: 'Contacts', href: '/contacts' },
-      { name: 'Birthdays', href: '/birthdays' },
+      { name: 'Occasions', href: '/occasions' },
       { name: 'Imports', href: '/imports' },
       { name: 'Settings', href: '/settings' },
     ]

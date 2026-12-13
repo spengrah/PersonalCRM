@@ -1,0 +1,644 @@
+import { readFile } from 'node:fs/promises'
+import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import {
+  API_BASE_URL,
+  API_HEADERS,
+  createTestAPI,
+  declaredWorldNamePrefix,
+  type SeedBehaviorResult,
+  type TestAPI,
+} from './helpers/test-api'
+import { SLOW_TIMEOUT_MS } from './helpers/timeouts'
+import type {
+  HolidayCardPatchRequest,
+  HolidayCardYearResponse,
+  HouseholdResponse,
+  MailingAddress,
+} from '../../src/types/generated/contact'
+
+// The holiday card list is one list per year for the whole database, so a test
+// that reads totals, filter counts, the export or Mark all sent opens a past
+// year of its own: each such test draws from a band of years no other test
+// uses. Households are named from the declared world's prefix, so cleanup
+// removes them with the world.
+
+const NO_ADDRESS: MailingAddress = {
+  address_1: '',
+  address_2: '',
+  city: '',
+  state: '',
+  zip: '',
+  country: '',
+}
+
+// Each test that writes card state picks a random year in its own band, so
+// parallel runs rarely share a year. A band leaves a gap below it, since a
+// year's list also reads the year before.
+function isolatedYear(bandStart: number): number {
+  return bandStart + Math.floor(Math.random() * 25)
+}
+
+function entity(seeded: SeedBehaviorResult, handle: string) {
+  const e = seeded.entities[handle]
+  if (!e) throw new Error(`declared world has no entity ${handle}`)
+  return e
+}
+
+async function createHousehold(
+  request: APIRequestContext,
+  envelope: string,
+  contactIds: string[],
+  address: MailingAddress = NO_ADDRESS
+): Promise<HouseholdResponse> {
+  const response = await request.post(`${API_BASE_URL}/api/v1/households`, {
+    headers: API_HEADERS,
+    data: { envelope_name: envelope, contact_ids: contactIds, address },
+  })
+  expect(response.status(), await response.text()).toBe(201)
+  return (await response.json()).data
+}
+
+async function setCard(
+  request: APIRequestContext,
+  year: number,
+  householdId: string,
+  patch: HolidayCardPatchRequest
+): Promise<void> {
+  const response = await request.put(
+    `${API_BASE_URL}/api/v1/holiday-cards/${year}/households/${householdId}`,
+    {
+      headers: API_HEADERS,
+      data: patch,
+    }
+  )
+  expect(response.status(), await response.text()).toBe(200)
+}
+
+async function currentYear(request: APIRequestContext): Promise<number> {
+  const response = await request.get(`${API_BASE_URL}/api/v1/holiday-cards/1900`, {
+    headers: API_HEADERS,
+  })
+  expect(response.status()).toBe(200)
+  return ((await response.json()).data as HolidayCardYearResponse).current_year
+}
+
+async function openYear(page: Page, year: number) {
+  await page.goto(`/occasions?tab=holiday-cards&year=${year}`)
+  await expect(page.getByRole('tab', { name: 'Holiday Cards', selected: true })).toBeVisible({
+    timeout: SLOW_TIMEOUT_MS,
+  })
+}
+
+function householdRow(page: Page, envelope: string) {
+  return page.getByRole('row').filter({
+    has: page.getByRole('rowheader').getByRole('button', { name: envelope, exact: true }),
+  })
+}
+
+// The contact page's Mailing address row: its term and the details beside it.
+function mailingAddressRow(page: Page) {
+  return page.locator('dt', { hasText: /^Mailing address$/ }).locator('..')
+}
+
+const TAOS = (prefix: string): MailingAddress => ({
+  address_1: 'PO Box 88',
+  address_2: '',
+  // The city carries the world prefix because adopting it writes a place node
+  // that cleanup finds by that prefix.
+  city: `${prefix}Taos`,
+  state: 'NM',
+  zip: '87571',
+  country: 'United States',
+})
+
+test.describe('Occasions @area:occasions', () => {
+  let testApi: TestAPI
+
+  test.beforeEach(async ({ request }, testInfo) => {
+    testApi = createTestAPI(request, testInfo)
+  })
+
+  test.afterEach(async () => {
+    await testApi.cleanup()
+  })
+
+  test('the Occasions page replaces Birthdays and addresses its tabs', async ({ page }) => {
+    // spec: OCC-002.nav-item-is-occasions, OCC-002.tabs-birthdays-holiday-cards, OCC-002.birthdays-redirects-to-tab
+    await page.goto('/dashboard')
+    const nav = page.getByRole('navigation')
+    await expect(nav.getByRole('link', { name: 'Occasions', exact: true })).toHaveAttribute(
+      'href',
+      '/occasions'
+    )
+    await expect(nav.getByRole('link', { name: 'Birthdays', exact: true })).toHaveCount(0)
+
+    await nav.getByRole('link', { name: 'Occasions', exact: true }).click()
+    await expect(page).toHaveURL(/\/occasions$/)
+    await expect(page.getByRole('tab', { name: 'Birthdays', selected: true })).toBeVisible({
+      timeout: SLOW_TIMEOUT_MS,
+    })
+
+    await page.getByRole('tab', { name: 'Holiday Cards' }).click()
+    await expect(page).toHaveURL(/tab=holiday-cards/)
+    await expect(page.getByRole('tabpanel', { name: 'Holiday Cards' })).toBeVisible()
+
+    await page.goto('/occasions?tab=gifts')
+    await expect(page.getByRole('tab', { name: 'Birthdays', selected: true })).toBeVisible()
+
+    await page.goto('/birthdays')
+    await expect(page).toHaveURL(/\/occasions\?tab=birthdays$/)
+    await expect(page.getByRole('heading', { name: 'Birthday Tracker' })).toBeVisible({
+      timeout: SLOW_TIMEOUT_MS,
+    })
+  })
+
+  test('the tab lists a year with totals, filters and card controls', async ({ page, request }) => {
+    // spec: OCC-018.year-picker-current-year, OCC-018.totals, OCC-018.filters-with-counts, OCC-018.row-shows-household, OCC-018.sent-disabled-when-not-sending, OCC-018.controls-save, OCC-018.mark-all-sent-confirms-count
+    const seeded = await testApi.seedBehavior('OCC-018')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const year = isolatedYear(1902)
+    const theo = entity(seeded, 'theo')
+
+    const couple = await createHousehold(
+      request,
+      `${prefix}Couple`,
+      [theo.id, entity(seeded, 'ana').id],
+      TAOS(prefix)
+    )
+    const priya = await createHousehold(request, `${prefix}Priya`, [entity(seeded, 'priya').id])
+    const marcus = await createHousehold(
+      request,
+      `${prefix}Marcus`,
+      [entity(seeded, 'marcus').id],
+      {
+        ...TAOS(prefix),
+        address_1: '9 Pine St',
+      }
+    )
+    await setCard(request, year, couple.id, { sending: true })
+    // Priya was sent a card last year, so she starts this year as Sending.
+    await setCard(request, year - 1, priya.id, { sending: true, sent: true })
+    await setCard(request, year, marcus.id, { sending: false, received: true })
+
+    await openYear(page, year)
+    await expect(page.getByRole('button', { name: 'Next year' })).toBeEnabled()
+
+    // Totals: Sending (couple, priya), Addressed of Sending (couple), Sent, They sent (marcus).
+    const totals = page.locator('dl').filter({ hasText: 'Addressed' })
+    await expect(totals.getByText('Sending', { exact: true }).locator('..')).toContainText('2')
+    await expect(totals.getByText('Addressed', { exact: true }).locator('..')).toContainText(
+      '1of 2'
+    )
+    await expect(totals.getByText('They sent', { exact: true }).locator('..')).toContainText('1')
+
+    const coupleRow = householdRow(page, couple.envelope_name)
+    await expect(coupleRow).toContainText('PO Box 88')
+    await expect(coupleRow).toContainText(`${prefix}Taos, NM 87571`)
+    await expect(coupleRow.getByRole('link', { name: theo.name, exact: true })).toBeVisible()
+    await expect(coupleRow).toContainText(`Location is now ${prefix}Denver, CO`)
+
+    const priyaRow = householdRow(page, priya.envelope_name)
+    await expect(priyaRow.getByRole('button', { name: 'Missing: add address' })).toBeVisible()
+    await expect(priyaRow).toContainText('I sent')
+    await expect(
+      priyaRow.getByRole('switch', { name: `Sending a card to ${priya.envelope_name}` })
+    ).toHaveAttribute('aria-checked', 'true')
+
+    const marcusRow = householdRow(page, marcus.envelope_name)
+    await expect(
+      marcusRow.getByRole('checkbox', { name: `Sent to ${marcus.envelope_name}` })
+    ).toBeDisabled()
+    await expect(
+      marcusRow.getByRole('checkbox', { name: `Card from ${marcus.envelope_name}` })
+    ).toBeChecked()
+
+    const filters = page.getByRole('tablist', { name: 'Filter households' })
+    await expect(filters.getByRole('tab', { name: 'All 3' })).toBeVisible()
+    await expect(filters.getByRole('tab', { name: 'Needs address 2' })).toBeVisible()
+    await filters.getByRole('tab', { name: /^Needs address/ }).click()
+    await expect(coupleRow).toBeVisible()
+    await expect(priyaRow).toBeVisible()
+    await expect(marcusRow).toHaveCount(0)
+    await filters.getByRole('tab', { name: "They sent, I'm not 1" }).click()
+    await expect(marcusRow).toBeVisible()
+    await expect(coupleRow).toHaveCount(0)
+    await filters.getByRole('tab', { name: /^All/ }).click()
+
+    // Turning Sending on enables I sent, and the change is stored.
+    await marcusRow
+      .getByRole('switch', { name: `Sending a card to ${marcus.envelope_name}` })
+      .click()
+    await expect(
+      marcusRow.getByRole('checkbox', { name: `Sent to ${marcus.envelope_name}` })
+    ).toBeEnabled()
+    await expect
+      .poll(async () => {
+        const res = await request.get(`${API_BASE_URL}/api/v1/holiday-cards/${year}`, {
+          headers: API_HEADERS,
+        })
+        const body = (await res.json()).data as HolidayCardYearResponse
+        return body.rows.find(r => r.household_id === marcus.id)?.sending
+      })
+      .toBe(true)
+
+    // A change the server refuses is undone on screen, and the totals never
+    // show it.
+    await page.route(
+      `**/api/v1/holiday-cards/${year}/households/${couple.id}`,
+      route =>
+        route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: false,
+            error: { code: 'CONFLICT', message: 'Simulated refusal' },
+          }),
+        }),
+      { times: 1 }
+    )
+    const coupleReceived = coupleRow.getByRole('checkbox', {
+      name: `Card from ${couple.envelope_name}`,
+    })
+    await coupleReceived.click()
+    await expect(page.getByRole('alert').filter({ hasText: 'Simulated refusal' })).toBeVisible()
+    await expect(coupleReceived).not.toBeChecked()
+    await expect(totals.getByText('They sent', { exact: true }).locator('..')).toContainText('1')
+
+    // Mark all sent states its count: couple and marcus are Sending with an address.
+    page.once('dialog', dialog => {
+      expect(dialog.message()).toBe(`Mark 2 households as sent for ${year}?`)
+      void dialog.accept()
+    })
+    await page.getByRole('button', { name: 'Mark all sent' }).click()
+    await expect(
+      coupleRow.getByRole('checkbox', { name: `Sent to ${couple.envelope_name}` })
+    ).toBeChecked()
+    await expect(
+      marcusRow.getByRole('checkbox', { name: `Sent to ${marcus.envelope_name}` })
+    ).toBeChecked()
+    await expect(
+      priyaRow.getByRole('checkbox', { name: `Sent to ${priya.envelope_name}` })
+    ).not.toBeChecked()
+    // Nothing is left to mark: Priya is Sending but has no address.
+    await expect(page.getByRole('button', { name: 'Mark all sent' })).toBeDisabled()
+
+    // The current year is as far as the picker goes.
+    await page.goto('/occasions?tab=holiday-cards')
+    await expect(page.getByText(String(await currentYear(request)), { exact: true })).toBeVisible({
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await expect(page.getByRole('button', { name: 'Next year' })).toBeDisabled()
+  })
+
+  test('a card someone sent is logged by searching for them', async ({ page, request }) => {
+    // spec: OCC-019.matches-households-and-contacts, OCC-019.logging-marks-they-sent, OCC-019.confirmation-belongs-to-year
+    const seeded = await testApi.seedBehavior('OCC-019')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const solo = entity(seeded, 'solo')
+    const member = entity(seeded, 'member')
+    const household = await createHousehold(request, `${prefix}Household`, [member.id])
+    const year = await currentYear(request)
+
+    await openYear(page, year)
+    const search = page.getByRole('searchbox', { name: 'Log a card someone sent you' })
+
+    await search.fill(solo.name)
+    const matches = page.getByRole('list', { name: 'Matches' })
+    await expect(matches).toContainText('no household')
+    await matches.getByRole('button', { name: `Log card from ${solo.name}` }).click()
+    await expect(page.getByText(`Logged a card from ${solo.name}.`, { exact: true })).toBeVisible()
+    // The contact got a household of one, named for them, marked They sent.
+    await expect(
+      householdRow(page, solo.name).getByRole('checkbox', { name: `Card from ${solo.name}` })
+    ).toBeChecked()
+
+    // A contact in a household is found through the household.
+    await search.fill(member.name)
+    await matches.getByRole('button', { name: `Log card from ${household.envelope_name}` }).click()
+    await expect(
+      householdRow(page, household.envelope_name).getByRole('checkbox', {
+        name: `Card from ${household.envelope_name}`,
+      })
+    ).toBeChecked()
+    const confirmation = page.getByText(`Logged a card from ${household.envelope_name}.`, {
+      exact: true,
+    })
+    await expect(confirmation).toBeVisible()
+
+    // The confirmation belongs to the year it was logged in.
+    await page.getByRole('button', { name: 'Previous year' }).click()
+    await expect(page.getByText(String(year - 1), { exact: true })).toBeVisible()
+    await expect(confirmation).toHaveCount(0)
+  })
+
+  test('export downloads the mailing list and reports what it left out', async ({
+    page,
+    request,
+  }) => {
+    // spec: OCC-020.downloads-csv, OCC-020.dialog-reports-export
+    const seeded = await testApi.seedBehavior('OCC-020')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const year = isolatedYear(1932)
+    const addressed = await createHousehold(
+      request,
+      `${prefix}Addressed, "the" family`,
+      [entity(seeded, 'theo').id],
+      TAOS(prefix)
+    )
+    const unaddressed = await createHousehold(request, `${prefix}Unaddressed`, [
+      entity(seeded, 'priya').id,
+    ])
+    await setCard(request, year, addressed.id, { sending: true })
+    await setCard(request, year, unaddressed.id, { sending: true })
+
+    await openYear(page, year)
+    const downloadPromise = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Export CSV' }).click()
+    const download = await downloadPromise
+    expect(download.suggestedFilename()).toBe(`holiday-cards-${year}.csv`)
+    const csv = await readFile(await download.path(), 'utf8')
+    const lines = csv.trim().split('\n')
+    expect(lines[0]).toBe('Name on Envelope,Address 1,Address 2,City,State,Zip,Country,Email,Phone')
+    expect(lines.slice(1)).toEqual([
+      `"${prefix}Addressed, ""the"" family",PO Box 88,,${prefix}Taos,NM,87571,United States,,`,
+    ])
+
+    const dialog = page.getByRole('dialog', { name: `Downloaded holiday-cards-${year}.csv` })
+    await expect(dialog).toContainText('1 household exported.')
+    await expect(dialog).toContainText('1 household left out')
+    await expect(dialog).toContainText(`${unaddressed.envelope_name}: no mailing address`)
+    await expect(dialog).toContainText('1 exported with a warning')
+    await expect(dialog).toContainText(
+      `${addressed.envelope_name}: Location is now ${prefix}Denver, CO`
+    )
+    await dialog.getByRole('button', { name: 'Show Needs address' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: /^Needs address/, selected: true })).toBeVisible()
+  })
+
+  test('the household editor builds a household and offers the Location update', async ({
+    page,
+    request,
+  }) => {
+    // spec: OCC-021.edits-name-contacts-address, OCC-021.suggests-related-contacts, OCC-021.offers-location-update, OCC-021.shows-history
+    const seeded = await testApi.seedBehavior('OCC-021')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const theo = entity(seeded, 'theo')
+    const ana = entity(seeded, 'ana')
+    const sam = entity(seeded, 'sam')
+    const year = await currentYear(request)
+    const envelope = `${prefix}Couple`
+
+    await openYear(page, year)
+    await page.getByRole('button', { name: 'Add household' }).click()
+    const drawer = page.getByRole('dialog', { name: 'Add household' })
+
+    for (const contact of [theo, ana]) {
+      await drawer.getByRole('textbox', { name: 'Add a contact' }).fill(contact.name)
+      await drawer.getByRole('button', { name: `Add ${contact.name}`, exact: true }).click()
+      await expect(drawer.getByRole('button', { name: `Remove ${contact.name}` })).toBeVisible()
+    }
+    // The envelope name was prefilled from the contacts; the user's own wins.
+    await expect(drawer.getByLabel('Name on envelope')).not.toHaveValue('')
+    await drawer.getByLabel('Name on envelope').fill(envelope)
+    const address = TAOS(prefix)
+    await drawer.getByLabel('Address 1').fill(address.address_1)
+    await drawer.getByLabel('City').fill(address.city)
+    await drawer.getByLabel('State').fill(address.state)
+    await drawer.getByLabel('Zip').fill(address.zip)
+    await drawer.getByLabel('Country').fill(address.country)
+    await drawer.getByRole('button', { name: 'Save' }).click()
+
+    // The saved address contradicts Theo's Location, so the editor stays open on the offer.
+    const editor = page.getByRole('dialog', { name: 'Edit household' })
+    const adopt = editor.getByRole('button', { name: `Set Location to ${prefix}Taos, NM` })
+    await expect(adopt).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+    await expect(editor).toContainText(
+      `Location is ${prefix}Denver, CO, but this address is in ${prefix}Taos, NM`
+    )
+
+    // Saving did not touch the Location; only the offer does.
+    const location = async () => {
+      const res = await request.get(`${API_BASE_URL}/api/v1/contacts/${theo.id}`, {
+        headers: API_HEADERS,
+      })
+      return (await res.json()).data.location as string
+    }
+    expect(await location()).toBe(`${prefix}Denver, CO`)
+
+    // Saving a second city while Theo is still stale offers the new city.
+    await editor.getByLabel('City').fill(`${prefix}Santa Fe`)
+    await editor.getByRole('button', { name: 'Save' }).click()
+    const adoptSecond = editor.getByRole('button', {
+      name: `Set Location to ${prefix}Santa Fe, NM`,
+    })
+    await expect(adoptSecond).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+    expect(await location()).toBe(`${prefix}Denver, CO`)
+
+    // After Keep, a save that changes only the State closes the drawer
+    // without bringing the offer back.
+    await editor.getByRole('button', { name: `Keep ${prefix}Denver` }).click()
+    await expect(adoptSecond).toHaveCount(0)
+    await editor.getByLabel('State').fill('AZ')
+    await editor.getByRole('button', { name: 'Save' }).click()
+    await expect(editor).toHaveCount(0, { timeout: SLOW_TIMEOUT_MS })
+    expect(await location()).toBe(`${prefix}Denver, CO`)
+
+    // Reopening the household offers its city again.
+    await householdRow(page, envelope).getByRole('button', { name: envelope, exact: true }).click()
+    const adoptThird = editor.getByRole('button', {
+      name: `Set Location to ${prefix}Santa Fe, AZ`,
+    })
+    await expect(adoptThird).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+    await adoptThird.click()
+    await expect(adoptThird).toHaveCount(0)
+    await expect.poll(location).toBe(`${prefix}Santa Fe, AZ`)
+
+    // Sam is Theo's confirmed partner, so the saved household suggests them.
+    await expect(editor).toContainText(`Suggested: ${sam.name}, partner of`)
+    await editor.getByRole('button', { name: `Add ${sam.name}`, exact: true }).click()
+    await expect(editor.getByRole('button', { name: `Remove ${sam.name}` })).toBeVisible()
+
+    // History shows this year as planned: a household added here starts Sending.
+    await expect(editor.getByRole('row', { name: `${year} Planned` })).toBeVisible()
+
+    await editor.getByRole('button', { name: 'Save' }).click()
+    await expect(editor).toHaveCount(0)
+    const row = householdRow(page, envelope)
+    await expect(row.getByRole('link', { name: sam.name, exact: true })).toBeVisible()
+    await expect(row).not.toContainText('Location is now')
+
+    // spec: OCC-021.adds-existing-household
+    // An existing household found from Add household joins the year's list
+    // rather than being created again.
+    const past = isolatedYear(1992)
+    await openYear(page, past)
+    await expect(householdRow(page, envelope)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Add household' }).click()
+    const adder = page.getByRole('dialog', { name: 'Add household' })
+    await adder.getByRole('textbox', { name: 'Add a contact' }).fill(envelope)
+    await adder.getByRole('button', { name: `Send a card to ${envelope} in ${past}` }).click()
+    await expect(adder).toHaveCount(0)
+    await expect(
+      householdRow(page, envelope).getByRole('switch', { name: `Sending a card to ${envelope}` })
+    ).toBeChecked({ timeout: SLOW_TIMEOUT_MS })
+  })
+
+  test.describe('at phone width', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+    test('the list is stacked cards with 44px controls and scrolling filters', async ({
+      page,
+      request,
+    }) => {
+      // spec: OCC-022.rows-become-cards, OCC-022.controls-44px, OCC-022.filters-scroll-horizontally
+      const seeded = await testApi.seedBehavior('OCC-022')
+      const prefix = declaredWorldNamePrefix(seeded)
+      const year = isolatedYear(1962)
+      const theo = entity(seeded, 'theo')
+      const priya = entity(seeded, 'priya')
+      const addressed = await createHousehold(
+        request,
+        `${prefix}Addressed`,
+        [theo.id, priya.id],
+        TAOS(prefix)
+      )
+      const unaddressed = await createHousehold(request, `${prefix}Unaddressed`, [])
+      await setCard(request, year, addressed.id, { sending: true })
+      await setCard(request, year, unaddressed.id, { sending: true })
+
+      await openYear(page, year)
+      await expect(page.getByRole('table')).toBeHidden()
+      const card = page.getByRole('article').filter({ hasText: addressed.envelope_name })
+      await expect(card).toBeVisible()
+      await expect(page.getByText('Sending 2 · Addressed 1 · Sent 0 · They sent 0')).toBeVisible()
+
+      const atLeast44 = async (control: Locator) => {
+        const box = await control.boundingBox()
+        expect(box?.height ?? 0, (await control.textContent()) ?? '').toBeGreaterThanOrEqual(44)
+      }
+      const controls = [
+        page.getByRole('tablist', { name: 'Occasions' }).getByRole('tab', { name: 'Birthdays' }),
+        page
+          .getByRole('tablist', { name: 'Occasions' })
+          .getByRole('tab', { name: 'Holiday Cards' }),
+        card.getByRole('button', { name: addressed.envelope_name, exact: true }),
+        card.getByRole('link', { name: theo.name, exact: true }),
+        card.getByRole('switch', { name: `Sending a card to ${addressed.envelope_name}` }),
+        card.getByText('I sent', { exact: true }),
+        card.getByText('They sent', { exact: true }),
+        page
+          .getByRole('article')
+          .filter({ hasText: unaddressed.envelope_name })
+          .getByRole('button', { name: 'Missing: add address' }),
+        page.getByRole('button', { name: 'Export CSV' }),
+      ]
+      for (const control of controls) await atLeast44(control)
+
+      await page
+        .getByRole('searchbox', { name: 'Log a card someone sent you' })
+        .fill(`${prefix}nobody`)
+      await atLeast44(page.getByRole('button', { name: 'Create one from a contact' }))
+
+      const filters = page.getByRole('tablist', { name: 'Filter households' })
+      const tops = await filters
+        .getByRole('tab')
+        .evaluateAll(tabs => tabs.map(t => t.getBoundingClientRect().top))
+      expect(new Set(tops).size).toBe(1)
+      const scroll = await filters.evaluate(el => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }))
+      expect(scroll.scrollWidth).toBeGreaterThan(scroll.clientWidth)
+      const viewport = page.viewportSize()?.width ?? 0
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        viewport
+      )
+
+      await card.getByRole('button', { name: addressed.envelope_name, exact: true }).click()
+      const editor = page.getByRole('dialog', { name: 'Edit household' })
+      await atLeast44(editor.getByRole('button', { name: `Remove ${theo.name}` }))
+      await editor.getByRole('button', { name: 'Close' }).click()
+
+      await page.goto('/occasions?tab=birthdays')
+      await atLeast44(
+        page
+          .getByTestId('birthday-card')
+          .filter({ has: page.getByRole('heading', { name: theo.name, exact: true }) })
+          .getByRole('link', { name: theo.name, exact: true })
+      )
+
+      await page.goto(`/contacts/${theo.id}`)
+      await atLeast44(
+        mailingAddressRow(page).getByRole('button', { name: addressed.envelope_name, exact: true })
+      )
+    })
+  })
+
+  test('the contact page shows and edits the household mailing address', async ({
+    page,
+    request,
+  }) => {
+    // spec: OCC-023.shows-address-and-sharing, OCC-023.edits-household-address, OCC-023.add-address-household-of-one, OCC-023.no-card-history, OCC-021.drawer-is-modal
+    const seeded = await testApi.seedBehavior('OCC-023')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const theo = entity(seeded, 'theo')
+    const ana = entity(seeded, 'ana')
+    const priya = entity(seeded, 'priya')
+    const household = await createHousehold(
+      request,
+      `${prefix}Couple`,
+      [theo.id, ana.id],
+      TAOS(prefix)
+    )
+
+    await page.goto(`/contacts/${theo.id}`)
+    const row = mailingAddressRow(page)
+    await expect(row).toContainText('PO Box 88', { timeout: SLOW_TIMEOUT_MS })
+    await expect(row).toContainText(
+      `Shared with ${ana.name} in household ${household.envelope_name}`
+    )
+    await expect(page.getByText('I sent', { exact: true })).toHaveCount(0)
+    // The household editor opened from here leaves the card history out too.
+    await setCard(request, await currentYear(request), household.id, { sending: true, sent: true })
+    await row.getByRole('button', { name: household.envelope_name, exact: true }).click()
+    const editor = page.getByRole('dialog', { name: 'Edit household' })
+    await expect(editor.getByLabel('Name on envelope')).toHaveValue(household.envelope_name)
+    await expect(editor.getByRole('table')).toHaveCount(0)
+
+    // The drawer is modal: Tab stays inside it, and Escape closes only the
+    // drawer instead of also taking the contact page back to the list.
+    for (let i = 0; i < 12; i++) await page.keyboard.press('Tab')
+    expect(await editor.evaluate(dialog => dialog.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(editor).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`/contacts/${theo.id}$`))
+    await expect(row).toContainText('PO Box 88')
+
+    await row.getByRole('button', { name: 'Edit address' }).click()
+    await row.getByLabel('Address 1').fill('77 Ridge Rd')
+    await row.getByRole('button', { name: 'Save address' }).click()
+    await expect(row).toContainText('77 Ridge Rd')
+
+    // The address belongs to the household, so Ana's page shows the edit.
+    await page.goto(`/contacts/${ana.id}`)
+    await expect(page.getByText('77 Ridge Rd')).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+
+    await page.goto(`/contacts/${priya.id}`)
+    const priyaRow = mailingAddressRow(page)
+    await expect(priyaRow).toContainText('None', { timeout: SLOW_TIMEOUT_MS })
+    await expect(priyaRow).toContainText('in a household of one. You can add others later.')
+    await priyaRow.getByRole('button', { name: 'Add address' }).click()
+    await priyaRow.getByLabel('Address 1').fill('310 Maple Ct')
+    await priyaRow.getByLabel('City').fill(`${prefix}Ann Arbor`)
+    await priyaRow.getByRole('button', { name: 'Save address' }).click()
+    await expect(priyaRow).toContainText('310 Maple Ct')
+
+    const res = await request.get(`${API_BASE_URL}/api/v1/contacts/${priya.id}/household`, {
+      headers: API_HEADERS,
+    })
+    const created = (await res.json()).data.household as HouseholdResponse
+    expect(created.envelope_name).toBe(priya.name)
+    expect(created.contacts.map(c => c.contact_id)).toEqual([priya.id])
+  })
+})

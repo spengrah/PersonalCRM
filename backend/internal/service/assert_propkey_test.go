@@ -94,7 +94,7 @@ func TestComputePropositionKey_BucketGranularity(t *testing.T) {
 	})
 
 	t.Run("year buckets by calendar year", func(t *testing.T) {
-		pred := factPredicate("home_address", "text", repository.PredicateBucketYear)
+		pred := factPredicate("job_title", "text", repository.PredicateBucketYear)
 		kJan := propKeyForFact(t, pred, subject, value, &jan)
 		kFeb := propKeyForFact(t, pred, subject, value, &feb)
 		kNext := propKeyForFact(t, pred, subject, value, &nextYear)
@@ -103,7 +103,7 @@ func TestComputePropositionKey_BucketGranularity(t *testing.T) {
 	})
 
 	t.Run("month buckets by calendar month", func(t *testing.T) {
-		pred := factPredicate("home_address", "text", repository.PredicateBucketMonth)
+		pred := factPredicate("job_title", "text", repository.PredicateBucketMonth)
 		kJan := propKeyForFact(t, pred, subject, value, &jan)
 		kFeb := propKeyForFact(t, pred, subject, value, &feb)
 		assert.NotEqual(t, kJan, kFeb, "different month → different key")

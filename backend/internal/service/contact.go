@@ -641,6 +641,35 @@ func (s *ContactService) UpdateContact(ctx context.Context, id uuid.UUID, req re
 	return contact, nil
 }
 
+// SetLocation sets a contact's Location alone, through the same knowledge
+// write path UpdateContact uses: it asserts the lives_in edge with user
+// provenance and refreshes the location cache column in one transaction.
+// Birthday and how_met are left as they are.
+func (s *ContactService) SetLocation(ctx context.Context, id uuid.UUID, location string) error {
+	if s.knowledge == nil {
+		return errors.New("set location: knowledge writer not wired (pass assertSvc+knowledgeCache to NewContactService)")
+	}
+	return pgx.BeginTxFunc(ctx, s.database.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// The contact lock comes before the assertion's slot lock, in the order
+		// a profile edit takes them, so the two cannot deadlock.
+		if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
+			return err
+		}
+		existing, err := repository.NewContactRepository(db.New(tx)).GetContact(ctx, id)
+		if err != nil {
+			return err
+		}
+		return s.knowledge.applyUpdate(ctx, tx, id,
+			knowledgeFieldValues{Location: &location},
+			knowledgeFieldValues{Location: existing.Location},
+			knowledgeFieldProvenance{
+				SourceKind:     repository.SourceKindUser,
+				ProducerKind:   repository.ProducerKindUser,
+				SourceIDPrefix: "edit",
+			})
+	})
+}
+
 // DeleteContact soft-deletes a contact and propagates the tombstone to its
 // person node (node.id == contact.id), so graph reads — which filter
 // node.deleted_at IS NULL — drop the contact's assertions from live results
@@ -1744,7 +1773,15 @@ func (s *ContactService) MergeContacts(ctx context.Context, req MergeContactsReq
 		return nil, fmt.Errorf("refetch merged contact after bulk apply: %w", err)
 	}
 
-	// 8. Soft delete source contact
+	// 8. Carry the source's household membership to the target when the
+	// target has none. The soft delete below drops whatever membership the
+	// source still holds (the contact_soft_delete_drops_household_member
+	// trigger), so a target with its own household keeps it.
+	if err := repository.NewHouseholdRepository(txQueries).TransferMembershipForMerge(ctx, sourceUUID, targetUUID); err != nil {
+		return nil, fmt.Errorf("transfer household membership: %w", err)
+	}
+
+	// 9. Soft delete source contact
 	if err := txQueries.SoftDeleteContact(ctx, sourceUUID); err != nil {
 		return nil, fmt.Errorf("soft delete source contact: %w", err)
 	}

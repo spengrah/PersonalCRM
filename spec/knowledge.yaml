@@ -485,7 +485,7 @@ behaviors:
       - key: no-age-computed-displayed
         text: no age is computed or displayed for it
     provenance: [formatBirthday, isPlaceholderBirthday, birthdays.spec.ts placeholder assertions]
-    notes: The placeholder-year sentinel convention and the year-less rendering (formatBirthday drops the year on every surface — contact detail per KNW-034, the birthdays page, etc.) are the knowledge-domain derived-data concern owned here. Because no real year is stored there is no year to derive an age from; the landed CON-045 owns the birthdays-page display of that age-suppression outcome. The two are consistent, not competing — this row does not claim authority over CON-045.
+    notes: The placeholder-year sentinel convention and the year-less rendering (formatBirthday drops the year on every surface — contact detail per KNW-034, the Birthdays tab, etc.) are the knowledge-domain derived-data concern owned here. Because no real year is stored there is no year to derive an age from; the landed CON-045 owns the Birthdays-tab display of that age-suppression outcome. The two are consistent, not competing — this row does not claim authority over CON-045.
 
   - id: KNW-036
     title: Interaction nodes are structural nodes in the registry

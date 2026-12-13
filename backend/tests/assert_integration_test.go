@@ -112,7 +112,7 @@ func TestAssert_SingleConnectionPool(t *testing.T) {
 	subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	got, err := svc.Assert(deadline, textFactReq(subject, "home_address", "one conn", gen.Prefix(), "single"))
+	got, err := svc.Assert(deadline, textFactReq(subject, "job_title", "one conn", gen.Prefix(), "single"))
 	require.NoError(t, err, "Assert must not need a second connection while its tx is open")
 	h.cleanupAssertionEvents(t, ctx, got.ID)
 }
@@ -219,7 +219,7 @@ func TestAssert_Integration(t *testing.T) {
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 
-		a, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "123 Main St", gen.Prefix(), "1"))
+		a, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "123 Main St", gen.Prefix(), "1"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, a.ID)
 		assert.Equal(t, repository.AssertionStatusAccepted, a.Status)
@@ -238,14 +238,14 @@ func TestAssert_Integration(t *testing.T) {
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 
-		req1 := textFactReq(subject, "home_address", "456 Oak Ave", gen.Prefix(), "loc1")
+		req1 := textFactReq(subject, "job_title", "456 Oak Ave", gen.Prefix(), "loc1")
 		req1.Confidence = 60
 		a, err := h.svc.Assert(ctx, req1)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, a.ID)
 
 		// Second source, SAME proposition (same value+bucket), different locator.
-		req2 := textFactReq(subject, "home_address", "456 Oak Ave", gen.Prefix(), "loc2")
+		req2 := textFactReq(subject, "job_title", "456 Oak Ave", gen.Prefix(), "loc2")
 		req2.Confidence = 90
 		a2, err := h.svc.Assert(ctx, req2)
 		require.NoError(t, err)
@@ -276,11 +276,11 @@ func TestAssert_Integration(t *testing.T) {
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 
-		prior, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "NYC addr", gen.Prefix(), "p"))
+		prior, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "NYC addr", gen.Prefix(), "p"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, prior.ID)
 
-		successor, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "LA addr", gen.Prefix(), "s"))
+		successor, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "LA addr", gen.Prefix(), "s"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, successor.ID)
 		assert.NotEqual(t, prior.ID, successor.ID)
@@ -295,7 +295,7 @@ func TestAssert_Integration(t *testing.T) {
 		assert.True(t, h.eventExists(t, ctx, acceptedSourceID(successor.ID)))
 
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
-		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", now)
+		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", now)
 		require.NoError(t, err)
 		assert.Equal(t, successor.ID, cur.ID, "current is the successor")
 	})
@@ -306,11 +306,11 @@ func TestAssert_Integration(t *testing.T) {
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 
-		prior, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "old addr", gen.Prefix(), "p"))
+		prior, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "old addr", gen.Prefix(), "p"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, prior.ID)
 
-		require.NoError(t, h.svc.AssertClosure(ctx, service.ClosureRequest{SubjectNodeID: subject, PredicateKey: "home_address"}))
+		require.NoError(t, h.svc.AssertClosure(ctx, service.ClosureRequest{SubjectNodeID: subject, PredicateKey: "job_title"}))
 
 		closed, err := h.assertionRepo.GetAssertion(ctx, prior.ID)
 		require.NoError(t, err)
@@ -320,7 +320,7 @@ func TestAssert_Integration(t *testing.T) {
 		assert.Nil(t, closed.SupersededBy, "closure-only has no successor")
 
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
-		_, err = h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", now)
+		_, err = h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", now)
 		require.ErrorIs(t, err, db.ErrNotFound, "current is now a gap")
 	})
 
@@ -401,7 +401,7 @@ func TestAssert_Integration(t *testing.T) {
 		assert.True(t, h.eventExists(t, ctx, rejectedSourceID(prop.ID)))
 
 		// Retract an accepted fact → retracted, emits the superseded kind.
-		acc, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "to retract", gen.Prefix(), "rt"))
+		acc, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "to retract", gen.Prefix(), "rt"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, acc.ID)
 		retracted, err := h.svc.Retract(ctx, acc.ID, service.RetractRequest{})
@@ -490,7 +490,7 @@ func TestAssert_Integration(t *testing.T) {
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 
-		req := textFactReq(subject, "home_address", "idem addr", gen.Prefix(), "i")
+		req := textFactReq(subject, "job_title", "idem addr", gen.Prefix(), "i")
 		a1, err := h.svc.Assert(ctx, req)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, a1.ID)
@@ -547,7 +547,7 @@ func TestAssert_Concurrency(t *testing.T) {
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 
-		req := textFactReq(subject, "home_address", "same addr", gen.Prefix(), "same")
+		req := textFactReq(subject, "job_title", "same addr", gen.Prefix(), "same")
 		const n = 4
 		results := make([]*repository.Assertion, n)
 		errs := make([]error, n)
@@ -579,7 +579,7 @@ func TestAssert_Concurrency(t *testing.T) {
 		results := make([]*repository.Assertion, n)
 		errs := make([]error, n)
 		runConcurrent(n, func(i int) {
-			req := textFactReq(subject, "home_address", "addr-"+uuid.NewString(), gen.Prefix(), "v"+uuid.NewString())
+			req := textFactReq(subject, "job_title", "addr-"+uuid.NewString(), gen.Prefix(), "v"+uuid.NewString())
 			results[i], errs[i] = h.svc.Assert(ctx, req)
 		})
 		for i := 0; i < n; i++ {
@@ -589,7 +589,7 @@ func TestAssert_Concurrency(t *testing.T) {
 
 		// Exactly one is current-accepted; the rest are superseded.
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
-		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", now)
+		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", now)
 		require.NoError(t, err, "exactly one current-accepted row survives the race")
 		assert.NotNil(t, cur)
 
@@ -661,14 +661,14 @@ func TestAssert_ValidTime(t *testing.T) {
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
 
 		// NYC current (open).
-		nyc, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc"))
+		nyc, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, nyc.ID)
 
 		// LA with a FUTURE valid_from → NYC bounded (valid_to=future, superseded_by=LA)
 		// but stays accepted/current; LA accepted-but-not-yet-current.
 		future := now.Add(72 * time.Hour)
-		laReq := textFactReq(subject, "home_address", "LA", gen.Prefix(), "la")
+		laReq := textFactReq(subject, "job_title", "LA", gen.Prefix(), "la")
 		laReq.ValidFrom = &future
 		la, err := h.svc.Assert(ctx, laReq)
 		require.NoError(t, err)
@@ -682,7 +682,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		assert.Equal(t, la.ID, *boundedNYC.SupersededBy)
 
 		// NYC is current now (window contains now); LA is not yet.
-		curNow, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", now)
+		curNow, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", now)
 		require.NoError(t, err)
 		assert.Equal(t, nyc.ID, curNow.ID)
 
@@ -712,7 +712,7 @@ func TestAssert_ValidTime(t *testing.T) {
 
 		// LA is now the current accepted (its valid_from is in the future, but
 		// GetCurrentAccepted at a time past its valid_from returns it).
-		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", future.Add(time.Hour))
+		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", future.Add(time.Hour))
 		require.NoError(t, err)
 		assert.Equal(t, la.ID, cur.ID, "LA is current once its valid_from passes")
 	})
@@ -727,7 +727,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// A bounded-past fact (valid window entirely in the past), no successor.
 		from := now.Add(-200 * 24 * time.Hour)
 		to := now.Add(-100 * 24 * time.Hour)
-		boston := textFactReq(subject, "home_address", "Boston", gen.Prefix(), "bos")
+		boston := textFactReq(subject, "job_title", "Boston", gen.Prefix(), "bos")
 		boston.ValidFrom = &from
 		boston.ValidTo = &to
 		a, err := h.svc.Assert(ctx, boston)
@@ -752,7 +752,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
 
 		// Current NYC, open start (a user edit → valid_from NULL).
-		nyc, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "NYC current", gen.Prefix(), "nyc"))
+		nyc, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "NYC current", gen.Prefix(), "nyc"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, nyc.ID)
 		require.Nil(t, nyc.ValidFrom, "open-start current row")
@@ -760,7 +760,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// Backfill a past-bounded Boston [now-200d, now-100d).
 		from := now.Add(-200 * 24 * time.Hour)
 		to := now.Add(-100 * 24 * time.Hour)
-		boston := textFactReq(subject, "home_address", "Boston past", gen.Prefix(), "bos")
+		boston := textFactReq(subject, "job_title", "Boston past", gen.Prefix(), "bos")
 		boston.ValidFrom = &from
 		boston.ValidTo = &to
 		bos, err := h.svc.Assert(ctx, boston)
@@ -774,7 +774,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		gotNYC, err := h.assertionRepo.GetAssertion(ctx, nyc.ID)
 		require.NoError(t, err)
 		assert.Equal(t, repository.AssertionStatusAccepted, gotNYC.Status, "open-start current is untouched")
-		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", now)
+		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", now)
 		require.NoError(t, err)
 		assert.Equal(t, nyc.ID, cur.ID, "NYC is still current")
 	})
@@ -789,7 +789,7 @@ func TestAssert_ValidTime(t *testing.T) {
 
 		// valid_from NULL (→ effective_from = now) but an explicit PAST valid_to.
 		past := now.Add(-time.Hour)
-		bad := textFactReq(subject, "home_address", "degenerate", gen.Prefix(), "deg")
+		bad := textFactReq(subject, "job_title", "degenerate", gen.Prefix(), "deg")
 		bad.ValidTo = &past
 		_, err := h.svc.Assert(ctx, bad)
 		require.Error(t, err)
@@ -804,18 +804,18 @@ func TestAssert_ValidTime(t *testing.T) {
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
 
 		// NYC current, then a FUTURE LA → NYC bounded by LA.
-		nyc, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc"))
+		nyc, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, nyc.ID)
 		future := now.Add(72 * time.Hour)
-		laReq := textFactReq(subject, "home_address", "LA", gen.Prefix(), "la")
+		laReq := textFactReq(subject, "job_title", "LA", gen.Prefix(), "la")
 		laReq.ValidFrom = &future
 		la, err := h.svc.Assert(ctx, laReq)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, la.ID)
 
 		// A present Chicago edit → BOTH NYC and the pending LA are superseded by Chicago.
-		chi, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "Chicago", gen.Prefix(), "chi"))
+		chi, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "Chicago", gen.Prefix(), "chi"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, chi.ID)
 
@@ -832,10 +832,10 @@ func TestAssert_ValidTime(t *testing.T) {
 		assert.Equal(t, chi.ID, *gotLA.SupersededBy)
 
 		// Chicago is current; LA never becomes current after its date.
-		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", now)
+		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", now)
 		require.NoError(t, err)
 		assert.Equal(t, chi.ID, cur.ID)
-		_, err = h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", future.Add(time.Hour))
+		_, err = h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", future.Add(time.Hour))
 		// Either Chicago (open) remains current or LA is gone — Chicago's open window
 		// covers the future, and LA is superseded, so Chicago is current.
 		require.NoError(t, err)
@@ -878,19 +878,19 @@ func TestAssert_ValidTime(t *testing.T) {
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
 
-		nyc, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc"))
+		nyc, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, nyc.ID)
 
 		julFrom := now.Add(30 * 24 * time.Hour)
-		laReq := textFactReq(subject, "home_address", "LA", gen.Prefix(), "la")
+		laReq := textFactReq(subject, "job_title", "LA", gen.Prefix(), "la")
 		laReq.ValidFrom = &julFrom
 		la, err := h.svc.Assert(ctx, laReq)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, la.ID)
 
 		augFrom := now.Add(60 * 24 * time.Hour)
-		sfReq := textFactReq(subject, "home_address", "SF", gen.Prefix(), "sf")
+		sfReq := textFactReq(subject, "job_title", "SF", gen.Prefix(), "sf")
 		sfReq.ValidFrom = &augFrom
 		sf, err := h.svc.Assert(ctx, sfReq)
 		require.NoError(t, err)
@@ -907,7 +907,7 @@ func TestAssert_ValidTime(t *testing.T) {
 
 		// Mid-July there IS a current value (LA), no gap.
 		midJul := now.Add(45 * 24 * time.Hour)
-		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", midJul)
+		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", midJul)
 		require.NoError(t, err, "no gap in July")
 		assert.Equal(t, la.ID, cur.ID)
 	})
@@ -922,16 +922,16 @@ func TestAssert_ValidTime(t *testing.T) {
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
 
-		// home_address is year-bucketed. NYC at year Y (valid_from this year).
+		// job_title is year-bucketed. NYC at year Y (valid_from this year).
 		thisYear := time.Date(now.Year(), 1, 15, 0, 0, 0, 0, time.UTC)
-		nycReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc")
+		nycReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc")
 		nycReq.ValidFrom = &thisYear
 		nyc, err := h.svc.Assert(ctx, nycReq)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, nyc.ID)
 
 		future := now.Add(30 * 24 * time.Hour)
-		laReq := textFactReq(subject, "home_address", "LA", gen.Prefix(), "la")
+		laReq := textFactReq(subject, "job_title", "LA", gen.Prefix(), "la")
 		laReq.ValidFrom = &future
 		la, err := h.svc.Assert(ctx, laReq)
 		require.NoError(t, err)
@@ -947,7 +947,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// widenReaffirmation). It must widen NYC's lower bound backward but NOT clear
 		// NYC's pending upper bound (LA).
 		lastYear := time.Date(now.Year()-1, 6, 1, 0, 0, 0, 0, time.UTC)
-		reaffirm := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc2")
+		reaffirm := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc2")
 		reaffirm.ValidFrom = &lastYear
 		_, err = h.svc.Assert(ctx, reaffirm)
 		require.NoError(t, err)
@@ -959,7 +959,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		require.NotNil(t, afterReaffirm.ValidFrom)
 		assert.True(t, afterReaffirm.ValidFrom.Equal(lastYear), "lower bound widened backward to the new evidence")
 		// LA stays the pending future successor; exactly one current now (NYC).
-		curNow, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", now)
+		curNow, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", now)
 		require.NoError(t, err)
 		assert.Equal(t, nyc.ID, curNow.ID, "exactly NYC is current now")
 		_ = la
@@ -967,7 +967,7 @@ func TestAssert_ValidTime(t *testing.T) {
 
 	// Case 24: a reaffirmation that BRIDGES two non-contiguous same-value stints
 	// merges ALL of them into one survivor (not just the first), so the
-	// single-cardinality slot keeps exactly one live row. home_address year-bucketed.
+	// single-cardinality slot keeps exactly one live row. job_title year-bucketed.
 	t.Run("24 bridging reaffirmation merges all same-value stints", func(t *testing.T) {
 		t.Parallel()
 		gen, _ := migrationGenerator(t)
@@ -976,7 +976,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// Two non-contiguous past NYC stints (both bounded-past → coexist).
 		yA0 := time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC)
 		yA1 := time.Date(2015, 1, 1, 0, 0, 0, 0, time.UTC)
-		a := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "a")
+		a := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "a")
 		a.ValidFrom, a.ValidTo = &yA0, &yA1
 		rowA, err := h.svc.Assert(ctx, a)
 		require.NoError(t, err)
@@ -984,7 +984,7 @@ func TestAssert_ValidTime(t *testing.T) {
 
 		yB0 := time.Date(2018, 1, 1, 0, 0, 0, 0, time.UTC)
 		yB1 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-		b := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "b")
+		b := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "b")
 		b.ValidFrom, b.ValidTo = &yB0, &yB1
 		rowB, err := h.svc.Assert(ctx, b)
 		require.NoError(t, err)
@@ -994,14 +994,14 @@ func TestAssert_ValidTime(t *testing.T) {
 		// A bridging NYC [2012,2019) overlaps BOTH stints → all collapse to one row.
 		yBridge0 := time.Date(2012, 1, 1, 0, 0, 0, 0, time.UTC)
 		yBridge1 := time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC)
-		bridge := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "br")
+		bridge := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "br")
 		bridge.ValidFrom, bridge.ValidTo = &yBridge0, &yBridge1
 		survivor, err := h.svc.Assert(ctx, bridge)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, survivor.ID)
 
 		// Exactly ONE live NYC row remains; the other stint is superseded into it.
-		live, err := h.assertionRepo.ListLiveEdgesForNode(ctx, subject, "home_address")
+		live, err := h.assertionRepo.ListLiveEdgesForNode(ctx, subject, "job_title")
 		require.NoError(t, err)
 		liveCount := 0
 		for _, e := range live {
@@ -1028,7 +1028,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// An OLD past-bounded NYC stint (no successor) — the deterministic survivor.
 		old0 := time.Date(now.Year()-6, 1, 1, 0, 0, 0, 0, time.UTC)
 		old1 := time.Date(now.Year()-4, 1, 1, 0, 0, 0, 0, time.UTC)
-		oldReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "old")
+		oldReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "old")
 		oldReq.ValidFrom, oldReq.ValidTo = &old0, &old1
 		oldRow, err := h.svc.Assert(ctx, oldReq)
 		require.NoError(t, err)
@@ -1037,13 +1037,13 @@ func TestAssert_ValidTime(t *testing.T) {
 		// Current NYC + a FUTURE LA successor → NYC bounded (superseded_by set,
 		// still accepted/knowledge-open, so the overlap probe sees it).
 		thisYear := time.Date(now.Year(), 1, 15, 0, 0, 0, 0, time.UTC)
-		nycReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc")
+		nycReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc")
 		nycReq.ValidFrom = &thisYear
 		nyc, err := h.svc.Assert(ctx, nycReq)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, nyc.ID)
 		future := now.Add(30 * 24 * time.Hour)
-		laReq := textFactReq(subject, "home_address", "LA", gen.Prefix(), "la")
+		laReq := textFactReq(subject, "job_title", "LA", gen.Prefix(), "la")
 		laReq.ValidFrom = &future
 		la, err := h.svc.Assert(ctx, laReq)
 		require.NoError(t, err)
@@ -1056,7 +1056,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// An open-ended bridging NYC write overlapping BOTH stints: the earlier
 		// stint survives (deterministic order) and MUST inherit the LA bound.
 		bridge0 := time.Date(now.Year()-5, 6, 1, 0, 0, 0, 0, time.UTC)
-		bridge := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "br")
+		bridge := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "br")
 		bridge.ValidFrom = &bridge0
 		survivor, err := h.svc.Assert(ctx, bridge)
 		require.NoError(t, err)
@@ -1084,7 +1084,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// Open-start NYC bounded in the FUTURE (valid_to > effective_from=now
 		// passes validation) — valid_from stays NULL, bucket "open".
 		openEnd := time.Date(now.Year()+2, 1, 1, 0, 0, 0, 0, time.UTC)
-		openReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "open")
+		openReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "open")
 		openReq.ValidTo = &openEnd
 		openRow, err := h.svc.Assert(ctx, openReq)
 		require.NoError(t, err)
@@ -1095,7 +1095,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// overlap → coexists; distinct bucket → no proposition-key dedup).
 		d0 := time.Date(now.Year()+3, 1, 1, 0, 0, 0, 0, time.UTC)
 		d1 := time.Date(now.Year()+4, 1, 1, 0, 0, 0, 0, time.UTC)
-		datedReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "dated")
+		datedReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "dated")
 		datedReq.ValidFrom, datedReq.ValidTo = &d0, &d1
 		datedRow, err := h.svc.Assert(ctx, datedReq)
 		require.NoError(t, err)
@@ -1106,7 +1106,7 @@ func TestAssert_ValidTime(t *testing.T) {
 		// it cannot dedup against either): the open-start row must survive.
 		b0 := time.Date(now.Year()+1, 6, 1, 0, 0, 0, 0, time.UTC)
 		b1 := time.Date(now.Year()+3, 6, 1, 0, 0, 0, 0, time.UTC)
-		bridge := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "br")
+		bridge := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "br")
 		bridge.ValidFrom, bridge.ValidTo = &b0, &b1
 		survivor, err := h.svc.Assert(ctx, bridge)
 		require.NoError(t, err)
@@ -1125,7 +1125,7 @@ func TestAssert_ValidTime(t *testing.T) {
 
 		// NYC current with a FUTURE knowledge_from override.
 		tomorrow := now.Add(24 * time.Hour)
-		nycReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc")
+		nycReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc")
 		nycReq.KnowledgeFromOverride = &tomorrow
 		nyc, err := h.svc.Assert(ctx, nycReq)
 		require.NoError(t, err)
@@ -1134,7 +1134,7 @@ func TestAssert_ValidTime(t *testing.T) {
 
 		// Future LA bounds NYC (pending successor).
 		future := now.Add(72 * time.Hour)
-		laReq := textFactReq(subject, "home_address", "LA", gen.Prefix(), "la")
+		laReq := textFactReq(subject, "job_title", "LA", gen.Prefix(), "la")
 		laReq.ValidFrom = &future
 		la, err := h.svc.Assert(ctx, laReq)
 		require.NoError(t, err)
@@ -1204,7 +1204,7 @@ func TestAssert_Lifecycle(t *testing.T) {
 	})
 
 	// Case 21: Accept of a same-value proposal in a different bucket WIDENS the
-	// existing accepted row (does not supersede it). home_address is year-bucketed +
+	// existing accepted row (does not supersede it). job_title is year-bucketed +
 	// auto-apply, so use a force-confirm proposal to land it 'proposed' first.
 	t.Run("21 Accept same-value different-bucket widens", func(t *testing.T) {
 		t.Parallel()
@@ -1214,7 +1214,7 @@ func TestAssert_Lifecycle(t *testing.T) {
 
 		// Accepted NYC this year (open-ended, auto-apply), confidence 50.
 		thisYear := time.Date(now.Year(), 2, 1, 0, 0, 0, 0, time.UTC)
-		nycReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc")
+		nycReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc")
 		nycReq.ValidFrom = &thisYear
 		nycReq.Confidence = 50
 		accepted, err := h.svc.Assert(ctx, nycReq)
@@ -1226,7 +1226,7 @@ func TestAssert_Lifecycle(t *testing.T) {
 		// A force-confirm same-value NYC proposal in NEXT year's bucket → proposed,
 		// confidence 95 (higher, so the merge must raise the survivor's confidence).
 		nextYear := time.Date(now.Year()+1, 3, 1, 0, 0, 0, 0, time.UTC)
-		propReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc2")
+		propReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc2")
 		propReq.ValidFrom = &nextYear
 		propReq.ForceConfirm = true
 		propReq.Confidence = 95
@@ -1249,8 +1249,8 @@ func TestAssert_Lifecycle(t *testing.T) {
 		gotProposed, err := h.assertionRepo.GetAssertion(ctx, proposed.ID)
 		require.NoError(t, err)
 		assert.Equal(t, repository.AssertionStatusSuperseded, gotProposed.Status, "the proposal is absorbed (superseded)")
-		// Exactly one live home_address proposition for the subject.
-		live, err := h.assertionRepo.ListLiveEdgesForNode(ctx, subject, "home_address")
+		// Exactly one live job_title proposition for the subject.
+		live, err := h.assertionRepo.ListLiveEdgesForNode(ctx, subject, "job_title")
 		require.NoError(t, err)
 		require.Len(t, live, 1)
 		assert.Equal(t, accepted.ID, live[0].ID)
@@ -1292,14 +1292,14 @@ func TestAssert_Lifecycle(t *testing.T) {
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
 
 		thisYear := time.Date(now.Year(), 2, 1, 0, 0, 0, 0, time.UTC)
-		nycReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc")
+		nycReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc")
 		nycReq.ValidFrom = &thisYear
 		nyc, err := h.svc.Assert(ctx, nycReq)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, nyc.ID)
 
 		future := now.Add(30 * 24 * time.Hour)
-		laReq := textFactReq(subject, "home_address", "LA", gen.Prefix(), "la")
+		laReq := textFactReq(subject, "job_title", "LA", gen.Prefix(), "la")
 		laReq.ValidFrom = &future
 		la, err := h.svc.Assert(ctx, laReq)
 		require.NoError(t, err)
@@ -1311,7 +1311,7 @@ func TestAssert_Lifecycle(t *testing.T) {
 
 		// A force-confirm same-value NYC proposal in last year's bucket (overlaps NYC).
 		lastYear := time.Date(now.Year()-1, 6, 1, 0, 0, 0, 0, time.UTC)
-		propReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc2")
+		propReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc2")
 		propReq.ValidFrom = &lastYear
 		propReq.ForceConfirm = true
 		proposed, err := h.svc.Assert(ctx, propReq)
@@ -1329,10 +1329,10 @@ func TestAssert_Lifecycle(t *testing.T) {
 		assert.True(t, afterAccept.ValidTo.Equal(*boundedNYC.ValidTo), "valid_to bound unchanged")
 
 		// Exactly one current now (NYC); LA still becomes current after its date.
-		curNow, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", now)
+		curNow, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", now)
 		require.NoError(t, err)
 		assert.Equal(t, nyc.ID, curNow.ID)
-		curFuture, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "home_address", future.Add(time.Hour))
+		curFuture, err := h.assertionRepo.GetCurrentAccepted(ctx, subject, "job_title", future.Add(time.Hour))
 		require.NoError(t, err)
 		assert.Equal(t, la.ID, curFuture.ID, "LA becomes current after its date (bound intact)")
 
@@ -1341,7 +1341,7 @@ func TestAssert_Lifecycle(t *testing.T) {
 		// later same-value write would not dedup against the survivor and could create
 		// a duplicate live proposition under concurrency). A subsequent same-value NYC
 		// write in the survivor's (widened) bucket must DEDUP cleanly to the survivor.
-		redoReq := textFactReq(subject, "home_address", "NYC", gen.Prefix(), "nyc3")
+		redoReq := textFactReq(subject, "job_title", "NYC", gen.Prefix(), "nyc3")
 		redoReq.ValidFrom = &lastYear
 		redupe, err := h.svc.Assert(ctx, redoReq)
 		require.NoError(t, err)
@@ -1358,7 +1358,7 @@ func TestAssert_Lifecycle(t *testing.T) {
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
 
 		tomorrow := now.Add(24 * time.Hour)
-		req := textFactReq(subject, "home_address", "future-k", gen.Prefix(), "fk")
+		req := textFactReq(subject, "job_title", "future-k", gen.Prefix(), "fk")
 		req.KnowledgeFromOverride = &tomorrow
 		current, err := h.svc.Assert(ctx, req)
 		require.NoError(t, err)
@@ -1366,7 +1366,7 @@ func TestAssert_Lifecycle(t *testing.T) {
 		require.True(t, current.KnowledgeFrom.After(now))
 
 		// Closure today must succeed (clamped knowledge_to), not violate the CHECK.
-		require.NoError(t, h.svc.AssertClosure(ctx, service.ClosureRequest{SubjectNodeID: subject, PredicateKey: "home_address"}))
+		require.NoError(t, h.svc.AssertClosure(ctx, service.ClosureRequest{SubjectNodeID: subject, PredicateKey: "job_title"}))
 		closed, err := h.assertionRepo.GetAssertion(ctx, current.ID)
 		require.NoError(t, err)
 		assert.Equal(t, repository.AssertionStatusSuperseded, closed.Status)
@@ -1397,7 +1397,7 @@ func TestAssert_Validation(t *testing.T) {
 		now := accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond)
 
 		// An open-start accepted row that the degenerate write would dedup-match.
-		first, err := h.svc.Assert(ctx, textFactReq(subject, "home_address", "same", gen.Prefix(), "d1"))
+		first, err := h.svc.Assert(ctx, textFactReq(subject, "job_title", "same", gen.Prefix(), "d1"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, first.ID)
 
@@ -1405,7 +1405,7 @@ func TestAssert_Validation(t *testing.T) {
 		// valid_to <= effective_from → degenerate. It must be REJECTED in validation
 		// (before the dedup lookup), NOT silently corroborated.
 		past := now.Add(-24 * time.Hour)
-		bad := textFactReq(subject, "home_address", "same", gen.Prefix(), "d2")
+		bad := textFactReq(subject, "job_title", "same", gen.Prefix(), "d2")
 		bad.ValidTo = &past
 		_, err = h.svc.Assert(ctx, bad)
 		require.ErrorIs(t, err, service.ErrAssertValidation, "degenerate range rejected pre-dedup")
@@ -1414,7 +1414,7 @@ func TestAssert_Validation(t *testing.T) {
 	t.Run("missing subject node rejected", func(t *testing.T) {
 		t.Parallel()
 		gen, _ := migrationGenerator(t)
-		_, err := h.svc.Assert(ctx, textFactReq(uuid.New(), "home_address", "x", gen.Prefix(), "m"))
+		_, err := h.svc.Assert(ctx, textFactReq(uuid.New(), "job_title", "x", gen.Prefix(), "m"))
 		require.ErrorIs(t, err, service.ErrAssertValidation)
 	})
 
@@ -1422,7 +1422,7 @@ func TestAssert_Validation(t *testing.T) {
 		t.Parallel()
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
-		req := textFactReq(subject, "home_address", "x", gen.Prefix(), "p")
+		req := textFactReq(subject, "job_title", "x", gen.Prefix(), "p")
 		req.Locators = nil
 		_, err := h.svc.Assert(ctx, req)
 		require.ErrorIs(t, err, service.ErrAssertValidation)
@@ -1432,7 +1432,7 @@ func TestAssert_Validation(t *testing.T) {
 		t.Parallel()
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
-		req := textFactReq(subject, "home_address", "x", gen.Prefix(), "c")
+		req := textFactReq(subject, "job_title", "x", gen.Prefix(), "c")
 		req.Confidence = 101
 		_, err := h.svc.Assert(ctx, req)
 		require.ErrorIs(t, err, service.ErrAssertValidation)
@@ -1461,7 +1461,7 @@ func TestAssert_Validation(t *testing.T) {
 		t.Parallel()
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
-		req := textFactReq(subject, "home_address", "x", gen.Prefix(), "pc")
+		req := textFactReq(subject, "job_title", "x", gen.Prefix(), "pc")
 		req.Locators = []service.ProvenanceLocator{{
 			SourceKind:   repository.SourceKindPhoneCall,
 			SourceID:     uuid.NewString(),
@@ -1475,7 +1475,7 @@ func TestAssert_Validation(t *testing.T) {
 		t.Parallel()
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
-		req := textFactReq(subject, "home_address", "x", gen.Prefix(), "src")
+		req := textFactReq(subject, "job_title", "x", gen.Prefix(), "src")
 		req.Locators = []service.ProvenanceLocator{{
 			SourceKind:   repository.SourceKindCommsMessage,
 			SourceID:     uuid.NewString(), // no such comms_message row

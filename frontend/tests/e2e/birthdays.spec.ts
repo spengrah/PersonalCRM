@@ -114,7 +114,7 @@ test.describe('Birthdays - Placeholder Years @area:birthdays', () => {
     await expect(page.getByText(expectedDetailDate, { exact: true })).toBeVisible()
     await expect(page.getByText('1900')).not.toBeVisible()
 
-    await page.goto('/birthdays')
+    await page.goto('/occasions?tab=birthdays')
     await page.waitForLoadState('domcontentloaded')
     // Deliberately NOT scoped to a section: the claim is "no age is shown", which
     // holds wherever the card lands — including the already-celebrated group on
@@ -145,7 +145,7 @@ test.describe('Birthdays - Placeholder Years @area:birthdays', () => {
     )
 
     const contact = seeded.entities['real-today']
-    await page.goto('/birthdays')
+    await page.goto('/occasions?tab=birthdays')
     await page.waitForLoadState('domcontentloaded')
     const todaySection = page.locator('section', {
       has: page.getByRole('heading', { name: /Today's Birthdays/ }),
@@ -168,7 +168,7 @@ test.describe('Birthdays - Placeholder Years @area:birthdays', () => {
     const upcomingName = seeded.entities['mid'].name
     const celebratedName = seeded.entities['celebrated'].name
 
-    await page.goto('/birthdays')
+    await page.goto('/occasions?tab=birthdays')
     await page.waitForLoadState('domcontentloaded')
 
     const todaySection = page.locator('section', {
@@ -197,7 +197,7 @@ test.describe('Birthdays - Placeholder Years @area:birthdays', () => {
     const seeded = await testApi.seedBehavior('CON-045')
     const contact = seeded.entities['mocked-today']
 
-    await page.goto('/birthdays')
+    await page.goto('/occasions?tab=birthdays')
     await page.waitForLoadState('domcontentloaded')
 
     const card = page.getByTestId('birthday-card').filter({
@@ -223,7 +223,7 @@ test.describe('Birthdays - Placeholder Years @area:birthdays', () => {
     const laterName = seeded.entities['later'].name // 10 days out
     const celebratedName = seeded.entities['celebrated'].name
 
-    await page.goto('/birthdays')
+    await page.goto('/occasions?tab=birthdays')
     await page.waitForLoadState('domcontentloaded')
 
     const upcomingSection = page.locator('section', {
@@ -269,7 +269,7 @@ test.describe('Birthdays - Placeholder Years @area:birthdays', () => {
     // backend reports is_accelerated=false and the frame equals the wall clock).
     // Needs no seeded data at all.
     await mockFrozenSystemTime(page, '2026-09-03T12:00:00Z')
-    await page.goto('/birthdays')
+    await page.goto('/occasions?tab=birthdays')
     await page.waitForLoadState('domcontentloaded')
     await expect(page.getByRole('heading', { name: 'Birthday Tracker' })).toBeVisible({
       timeout: SLOW_TIMEOUT_MS,
@@ -286,7 +286,7 @@ test.describe('Birthdays - Placeholder Years @area:birthdays', () => {
     const seeded = await testApi.seedBehavior('CON-045')
     const leapName = seeded.entities['leap-day'].name
 
-    await page.goto('/birthdays')
+    await page.goto('/occasions?tab=birthdays')
     await page.waitForLoadState('domcontentloaded')
 
     const todaySection = page.locator('section', {
@@ -314,7 +314,7 @@ test.describe('Birthdays - Placeholder Years @area:birthdays', () => {
     const seeded = await testApi.seedBehavior('CON-045')
     const leapName = seeded.entities['leap-day'].name
 
-    await page.goto('/birthdays')
+    await page.goto('/occasions?tab=birthdays')
     await page.waitForLoadState('domcontentloaded')
 
     const upcomingSection = page.locator('section', {

@@ -65,7 +65,7 @@ func TestConvertDbAssertion(t *testing.T) {
 		got := convertDbAssertion(&db.Assertion{
 			ID:             id,
 			SubjectNodeID:  subject,
-			PredicateKey:   "home_address",
+			PredicateKey:   "job_title",
 			ValueText:      &valueText,
 			ValidFrom:      &validFrom,
 			ValidTo:        &validTo,
@@ -173,7 +173,7 @@ func TestConvertDbProvenance(t *testing.T) {
 			AssertionID:  assertionID,
 			LocatorHash:  "hash-user",
 			SourceKind:   SourceKindUser,
-			SourceID:     "edit:contact-1:home_address",
+			SourceID:     "edit:contact-1:job_title",
 			ProducerKind: ProducerKindUser,
 		})
 		assert.Nil(t, got.Field)

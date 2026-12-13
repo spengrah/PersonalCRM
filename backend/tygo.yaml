@@ -19,6 +19,7 @@ packages:
     output_path: '../frontend/src/types/generated/contact.ts'
     include_files:
       - 'contact_dto.go'
+      - 'household_dto.go'
       - 'interaction_dto.go'
       - 'judgment_dto.go'
       - 'thread_dto.go'

@@ -144,6 +144,17 @@ func (h *Harness) ReplayAssertion(ctx context.Context, subjectNodeID uuid.UUID, 
 	}, nil
 }
 
+// AcceptAssertion accepts a proposed assertion through the real review path,
+// as the user does when confirming it. An always-confirm predicate (partner_of,
+// parent_of, child_of) lands proposed from ReplayAssertion and needs this to
+// become current.
+func (h *Harness) AcceptAssertion(ctx context.Context, assertionID uuid.UUID) error {
+	if _, err := h.assertService().Accept(ctx, assertionID, service.AcceptRequest{}); err != nil {
+		return fmt.Errorf("accept assertion %s: %w", assertionID, err)
+	}
+	return nil
+}
+
 // ReplayClaim drives an extractor's text-fact claim about subjectNodeID through
 // the REAL AssertService write path, with one extractor provenance locator citing
 // the content row (sourceKind, sourceID). It lands proposed: a claim awaiting the

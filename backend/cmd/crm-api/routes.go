@@ -50,6 +50,7 @@ type routeDeps struct {
 	Judgments                *judgment.Store
 	NoteHandler              *handlers.NoteHandler
 	ContactMethodHandler     *handlers.ContactMethodHandler
+	HouseholdHandler         *handlers.HouseholdHandler
 	RematchHandler           *handlers.RematchHandler
 	StalenessHandler         *handlers.StalenessHandler
 	SystemHandler            *handlers.SystemHandler
@@ -160,6 +161,9 @@ func registerRoutes(deps routeDeps) {
 			Note:              deps.NoteHandler,
 			ContactMethod:     deps.ContactMethodHandler,
 		})
+
+		// Household and holiday card routes (unconditional).
+		handlers.RegisterHouseholdRoutes(v1, deps.HouseholdHandler)
 
 		// Judgment routes (unconditional): the read and review of
 		// decision-model judgments, the Threads tab they are reviewed on, and

@@ -58,6 +58,7 @@ import {
 import { MergeContactModal } from '@/components/contacts/merge-contact-modal'
 import { TasksSection } from '@/components/contacts/tasks-section'
 import { LogInteractionModal } from '@/components/contacts/log-interaction-modal'
+import { MailingAddress } from '@/components/contacts/mailing-address'
 import { isAnyDetailModalOpen, isContactMainRendered } from './modal-gate'
 
 type SaveStep = 'contact' | 'methods' | 'notes'
@@ -121,6 +122,7 @@ export default function ContactDetailPage() {
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(action === 'merge')
   const [isLogModalOpen, setIsLogModalOpen] = useState(false)
   const [isAddTaskModalOpen, setIsAddTaskModalOpen] = useState(false)
+  const [isHouseholdDrawerOpen, setIsHouseholdDrawerOpen] = useState(false)
 
   // Clear the action param from URL after consuming it (prevents re-triggering on refresh)
   useEffect(() => {
@@ -241,7 +243,8 @@ export default function ContactDetailPage() {
       ids: navigationIds,
       currentId: contactId,
       onNavigate: id => router.push(buildNavigationUrl(id)),
-      enabled: !isEditing && !isLoading && !isLoadingIDs,
+      // The household drawer is modal: arrows act on it, not on the page.
+      enabled: !isEditing && !isLoading && !isLoadingIDs && !isHouseholdDrawerOpen,
     }
   )
 
@@ -286,6 +289,7 @@ export default function ContactDetailPage() {
     isMergeModalOpen,
     isLogModalOpen,
     isAddTaskModalOpen,
+    isHouseholdDrawerOpen,
   })
 
   // Before this was lifted here, AddTaskModal's open state was local to
@@ -302,6 +306,7 @@ export default function ContactDetailPage() {
     setPrevIsMainRendered(isMainRendered)
     if (!isMainRendered) {
       setIsAddTaskModalOpen(false)
+      setIsHouseholdDrawerOpen(false)
     }
   }
 
@@ -740,6 +745,13 @@ export default function ContactDetailPage() {
                   </dd>
                 </div>
               )}
+
+              <MailingAddress
+                contactId={contact.id}
+                contactName={contact.full_name}
+                drawerOpen={isHouseholdDrawerOpen}
+                onDrawerOpenChange={setIsHouseholdDrawerOpen}
+              />
 
               {contact.birthday && (
                 <div className="py-4 sm:py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">

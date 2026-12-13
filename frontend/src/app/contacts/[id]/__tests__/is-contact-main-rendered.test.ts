@@ -75,6 +75,7 @@ describe('isAnyDetailModalOpen', () => {
         isMergeModalOpen: false,
         isLogModalOpen: false,
         isAddTaskModalOpen: true,
+        isHouseholdDrawerOpen: false,
       })
     ).toBe(false)
     expect(
@@ -83,6 +84,7 @@ describe('isAnyDetailModalOpen', () => {
         isMergeModalOpen: true,
         isLogModalOpen: false,
         isAddTaskModalOpen: false,
+        isHouseholdDrawerOpen: false,
       })
     ).toBe(false)
     expect(
@@ -91,6 +93,7 @@ describe('isAnyDetailModalOpen', () => {
         isMergeModalOpen: false,
         isLogModalOpen: true,
         isAddTaskModalOpen: false,
+        isHouseholdDrawerOpen: false,
       })
     ).toBe(false)
   })
@@ -102,6 +105,7 @@ describe('isAnyDetailModalOpen', () => {
         isMergeModalOpen: true,
         isLogModalOpen: false,
         isAddTaskModalOpen: false,
+        isHouseholdDrawerOpen: false,
       })
     ).toBe(true)
     expect(
@@ -110,6 +114,7 @@ describe('isAnyDetailModalOpen', () => {
         isMergeModalOpen: false,
         isLogModalOpen: true,
         isAddTaskModalOpen: false,
+        isHouseholdDrawerOpen: false,
       })
     ).toBe(true)
     expect(
@@ -118,8 +123,20 @@ describe('isAnyDetailModalOpen', () => {
         isMergeModalOpen: false,
         isLogModalOpen: false,
         isAddTaskModalOpen: true,
+        isHouseholdDrawerOpen: false,
       })
     ).toBe(true)
+  })
+
+  it('counts the household drawer as a modal only once main is rendered', () => {
+    const drawerOpen = {
+      isMergeModalOpen: false,
+      isLogModalOpen: false,
+      isAddTaskModalOpen: false,
+      isHouseholdDrawerOpen: true,
+    }
+    expect(isAnyDetailModalOpen({ isMainRendered: true, ...drawerOpen })).toBe(true)
+    expect(isAnyDetailModalOpen({ isMainRendered: false, ...drawerOpen })).toBe(false)
   })
 
   it('is false when nothing is open, even with main rendered', () => {
@@ -129,6 +146,7 @@ describe('isAnyDetailModalOpen', () => {
         isMergeModalOpen: false,
         isLogModalOpen: false,
         isAddTaskModalOpen: false,
+        isHouseholdDrawerOpen: false,
       })
     ).toBe(false)
   })

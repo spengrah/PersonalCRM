@@ -329,6 +329,10 @@ func (h *Harness) Namespace() string { return h.namespace }
 // construction beyond the harness's exposed set.
 func (h *Harness) Database() *db.Database { return h.database }
 
+// ContactService is the production contact service the harness writes
+// through, for a service under test that takes it as a dependency.
+func (h *Harness) ContactService() *service.ContactService { return h.contactService }
+
 // ContactRepo / InteractionRepo / etc. expose the repos tests assert against.
 func (h *Harness) ContactRepo() *repository.ContactRepository         { return h.contactRepo }
 func (h *Harness) InteractionRepo() *repository.InteractionRepository { return h.interactionRepo }

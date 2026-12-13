@@ -4,6 +4,11 @@
 -- name: DeleteContactsByNamePrefix :execrows
 DELETE FROM contact WHERE full_name LIKE sqlc.arg(prefix)::text || '%';
 
+-- name: DeleteHouseholdsByEnvelopePrefix :execrows
+-- Households a test created carry its prefix in the envelope name; deleting
+-- one cascades its members and card rows.
+DELETE FROM household WHERE envelope_name LIKE sqlc.arg(prefix)::text || '%';
+
 -- name: DeleteExternalContactsByDisplayNamePrefix :execrows
 DELETE FROM external_contact WHERE display_name LIKE sqlc.arg(prefix)::text || '%';
 
@@ -1055,6 +1060,9 @@ TRUNCATE TABLE
     external_identity,
     external_sync_log,
     external_sync_state,
+    holiday_card,
+    household,
+    household_member,
     interaction,
     interaction_node,
     job_exec_sample,
@@ -1825,3 +1833,18 @@ SET attempt = sqlc.arg('attempt'),
     state = 'available',
     scheduled_at = sqlc.arg('scheduled_at')
 WHERE id = sqlc.arg('id');
+
+-- name: InsertHouseholdMemberForTest :exec
+-- A plain membership insert with no conflict handling, so a test can show the
+-- schema refuses a second household for one contact.
+INSERT INTO household_member (contact_id, household_id) VALUES (sqlc.arg(contact_id), sqlc.arg(household_id));
+
+-- name: CountHolidayCardRowsForTest :one
+-- Stored card rows only, not the derived default, so a test can show the
+-- default is derived on read.
+SELECT COUNT(*) FROM holiday_card WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year);
+
+-- name: CountHouseholdMembershipsForTest :one
+-- Membership rows for a contact whatever its deleted_at, so a test can show a
+-- soft delete removed the row rather than hid it.
+SELECT COUNT(*) FROM household_member WHERE contact_id = sqlc.arg(contact_id);

@@ -143,3 +143,15 @@ export const macHostKeys = {
   detail: (id: string) => [...macHostKeys.all, 'detail', id] as const,
   sourceCounts: (id: string) => [...macHostKeys.all, 'source-counts', id] as const,
 }
+
+// Household and holiday card query keys. Every read sits under one prefix
+// because a household write can change a year's list, a household's history
+// and every member's contact-page address at once.
+export const householdKeys = {
+  all: ['households'] as const,
+  year: (year: number) => [...householdKeys.all, 'year', year] as const,
+  detail: (id: string) => [...householdKeys.all, 'detail', id] as const,
+  forContact: (contactId: string) => [...householdKeys.all, 'contact', contactId] as const,
+  searches: () => [...householdKeys.all, 'search'] as const,
+  search: (q: string) => [...householdKeys.searches(), q] as const,
+}

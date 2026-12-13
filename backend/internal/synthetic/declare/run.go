@@ -1280,6 +1280,24 @@ func runContact(
 		return Seeded{}, fmt.Errorf("record namespace ownership: %w", err)
 	}
 
+	if p.partnerOf != "" {
+		partner, ok := st.seeded[p.partnerOf]
+		if !ok {
+			return Seeded{}, fmt.Errorf("PartnerOf(%q): no such contact in this run", p.partnerOf)
+		}
+		partnerID, err := uuid.Parse(partner.ID)
+		if err != nil {
+			return Seeded{}, fmt.Errorf("PartnerOf(%q): %w", p.partnerOf, err)
+		}
+		edge, err := h.ReplayAssertion(ctx, contact.ID, gen.EdgeAssertion("partner_of", partnerID))
+		if err != nil {
+			return Seeded{}, fmt.Errorf("replay partner_of: %w", err)
+		}
+		if err := h.AcceptAssertion(ctx, edge.AssertionID); err != nil {
+			return Seeded{}, err
+		}
+	}
+
 	if p.overdueBy != nil {
 		message := gen.GmailMessage(spec, factory.MatchSeeded, factory.WithMessageAge(overdueMessageAge(p)))
 		if _, err := h.ReplayGmail(ctx, contact.ID, message); err != nil {

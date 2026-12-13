@@ -287,7 +287,7 @@ test('contacts tour — current ux behaviors', async ({ page, tour }) => {
   // --- CON-045: birthdays grouped by proximity under accelerated time ------
   // Readiness = rendered cards (the cache-warm accelerated frame), NOT a fresh
   // system/time GET (which would deadlock on the warm 5m-stale cache).
-  await page.goto('/birthdays')
+  await page.goto('/occasions?tab=birthdays')
   await tour.waitForApi(page, 'GET', CONTACTS_LIST_PATH) // the limit=1000 load
   // Wait for the PINNED fixture's own card, not merely the first one rendered: the
   // judged quality is that imminent birthdays stand apart from distant ones, and a
