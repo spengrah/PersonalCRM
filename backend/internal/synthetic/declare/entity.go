@@ -218,15 +218,20 @@ type contactPlan struct {
 	sameNameAs      string
 	birthday        *birthdayPlan
 	location        *string
+	partnerOf       string
 }
 
 func (p *contactPlan) handle() string { return p.name }
 func (p *contactPlan) kind() string   { return "contact" }
 func (p *contactPlan) refs() []string {
-	if p.sameNameAs == "" {
-		return nil
+	var refs []string
+	if p.sameNameAs != "" {
+		refs = append(refs, p.sameNameAs)
 	}
-	return []string{p.sameNameAs}
+	if p.partnerOf != "" {
+		refs = append(refs, p.partnerOf)
+	}
+	return refs
 }
 
 // Contact declares one contact under a declaration-local handle. The handle is
@@ -444,6 +449,14 @@ func Location(s string) ContactProp {
 		v := s
 		p.location = &v
 	}
+}
+
+// PartnerOf records a confirmed partner_of edge from this contact to an
+// earlier CONTACT handle in the same entity list. It lowers to the real assert
+// path followed by the real accept path, as the user confirming the
+// relationship does.
+func PartnerOf(handle string) ContactProp {
+	return func(p *contactPlan) { p.partnerOf = handle }
 }
 
 // ExplicitName pins the contact's rendered name to a caller-supplied literal.

@@ -25,7 +25,7 @@ behaviors:
     when: the global navigation renders
     then:
       - key: wide-sm-viewports-links
-        text: at wide (>= sm) viewports, links to the dashboard, contacts, birthdays, imports, and settings sections are present
+        text: at wide (>= sm) viewports, links to the dashboard, contacts, occasions, imports, and settings sections are present
       - key: link-matching-current-section
         text: the link matching the current section is visually marked active
       - key: navigation-bar-stays-visible
@@ -33,7 +33,7 @@ behaviors:
       - key: narrow-viewport-menu
         text: at narrow (below-sm) viewports, a menu button opens a disclosure panel with the same five section links; choosing one navigates to that section and closes the panel
     provenance: [components/layout/navigation.tsx, dashboard.spec.ts, navigation-mobile.spec.ts]
-    notes: The bar also hosts a time-acceleration control and an aggregate sync-status indicator on the imports link — those belong to the settings and imports domains respectively. The birthdays surface itself is CON-045. App-shell nav renders on every primary surface, not only the dashboard; it is captured here because no dedicated navigation domain exists. At narrow (below-sm) widths the inline link list is hidden (`hidden sm:flex`) and navigation happens through the hamburger disclosure panel instead.
+    notes: The bar also hosts a time-acceleration control and an aggregate sync-status indicator on the imports link — those belong to the settings and imports domains respectively. The occasions surface itself is OCC-002, and its Birthdays tab is CON-045. App-shell nav renders on every primary surface, not only the dashboard; it is captured here because no dedicated navigation domain exists. At narrow (below-sm) widths the inline link list is hidden (`hidden sm:flex`) and navigation happens through the hamburger disclosure panel instead.
 
   - id: DSH-003
     title: The dashboard always offers a path to add or browse contacts

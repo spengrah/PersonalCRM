@@ -1,0 +1,355 @@
+domain: occasions
+prefix: OCC
+maturity: draft
+behaviors:
+  # --- Intent ---
+
+  - id: OCC-001
+    title: Holiday cards are planned, recorded and mailed from the CRM
+    type: intent
+    status: current
+    statement: the user keeps their holiday card list where their contacts already are — who to send to this year, who they sent to, who sent to them, and a mailing list ready to upload — without a spreadsheet and without the cards disturbing cadence
+
+  # --- Page and navigation ---
+
+  - id: OCC-002
+    title: The Occasions page replaces Birthdays and holds occasion tabs
+    type: ux
+    status: current
+    surface: ui
+    when: the user navigates to occasion-tied gestures
+    then:
+      - key: nav-item-is-occasions
+        text: the global navigation's item for this surface is Occasions, linking to /occasions
+      - key: tabs-birthdays-holiday-cards
+        text: the page has Birthdays and Holiday Cards tabs addressed by ?tab=; no tab, or one the page does not know, opens Birthdays
+      - key: birthdays-redirects-to-tab
+        text: /birthdays opens the Occasions page on the Birthdays tab
+    serves: [OCC-001]
+    provenance: [app/occasions/page.tsx, app/birthdays/page.tsx, components/layout/navigation.tsx]
+    notes: The Birthdays tab's own content is CON-045.
+
+  # --- Data rules ---
+
+  - id: OCC-003
+    title: A household holds an envelope name, the only stored mailing address, and its contacts
+    type: data
+    status: current
+    surface: none
+    when: a household is created or saved
+    then:
+      - key: one-household-per-contact
+        text: a contact belongs to at most one household, which the schema enforces; saving a household with a contact moves the contact out of any other household
+      - key: envelope-name-required
+        text: the envelope name is plain text the user sets and must not be blank; the stored value is the user's even when the app prefilled it
+      - key: household-may-be-empty
+        text: a household may have no contacts
+      - key: has-address-needs-line-and-city
+        text: a household has an address when it has at least Address 1 and City
+    provenance: [migrations/109_holiday_cards.up.sql, HouseholdService.CreateHousehold, HouseholdService.UpdateHousehold]
+
+  - id: OCC-004
+    title: I sent implies Sending
+    type: business-logic
+    status: current
+    surface: none
+    given: a household and a year
+    when: the card state for that year changes
+    then:
+      - key: schema-refuses-sent-without-sending
+        text: the schema refuses a card row marked I sent that is not marked Sending
+      - key: sent-refused-when-not-sending
+        text: marking I sent on a household that is not Sending for the year is refused
+      - key: sending-off-clears-sent
+        text: turning Sending off clears I sent
+    provenance: [holiday_card_sent_implies_sending, HouseholdService.SetCard]
+
+  - id: OCC-005
+    title: Sending defaults to last year's I sent and an explicit choice overrides it
+    type: business-logic
+    status: current
+    surface: none
+    given: a household and a year Y
+    when: the year's list is read
+    then:
+      - key: default-from-last-year-sent
+        text: a household with no choice for Y is Sending exactly when it was marked I sent in Y-1
+      - key: explicit-choice-overrides
+        text: an explicit Sending choice for Y overrides the default
+      - key: derived-on-read
+        text: the default is derived when read; nothing copies rows into a new year
+      - key: list-membership
+        text: the year's list holds every household with card state for Y or marked I sent in Y-1
+    provenance: [holiday_card_effective, ListHolidayCardYear]
+
+  - id: OCC-006
+    title: Past years open read-write and later years do not open
+    type: api
+    status: current
+    surface: api
+    when: a holiday card request names a year
+    then:
+      - key: future-year-refused
+        text: a year after the current one (accelerated time) is refused as a validation error
+      - key: past-year-writable
+        text: the current year and past years can be read and written
+    provenance: [HouseholdService.checkYear, accelerated.GetCurrentTime]
+
+  - id: OCC-007
+    title: Soft-deleting a contact removes its household membership
+    type: data
+    status: current
+    surface: none
+    when: a contact is soft-deleted
+    then:
+      - key: membership-removed
+        text: the contact's membership row is removed, whichever path set deleted_at
+      - key: household-stays
+        text: the household stays, even with no contacts left
+    provenance: [contact_soft_delete_drops_household_member]
+
+  - id: OCC-008
+    title: A merge carries household membership only to a target with none
+    type: data
+    status: current
+    surface: none
+    when: a source contact merges into a target
+    then:
+      - key: target-without-household-takes-sources
+        text: a target in no household takes the source's membership
+      - key: target-keeps-its-own
+        text: a target in a household keeps it, and the source leaves its own household
+    provenance: [ContactService.MergeContacts, TransferHouseholdMembershipForMerge]
+
+  - id: OCC-009
+    title: The export is one CSV row per Sending household with an address
+    type: api
+    status: current
+    surface: api
+    given: a year's list
+    when: the user exports it
+    then:
+      - key: filename-names-year
+        text: the file is named holiday-cards-<year>.csv
+      - key: exact-header
+        text: the header is exactly Name on Envelope,Address 1,Address 2,City,State,Zip,Country,Email,Phone
+      - key: one-row-per-sending-addressed-household
+        text: there is one row per household that is Sending and has an address, and values are CSV-escaped
+      - key: email-phone-empty
+        text: Email and Phone are empty
+      - key: report-left-out-and-warnings
+        text: the response reports how many households were exported, each Sending household left out with its reason (no mailing address), and each exported household with a stale address
+    provenance: [HouseholdService.Export, HouseholdHandler.Export]
+
+  - id: OCC-010
+    title: Logging a card someone sent marks They sent
+    type: business-logic
+    status: current
+    surface: none
+    when: the user logs a received card for a year
+    then:
+      - key: household-marked-they-sent
+        text: choosing a household, or a contact in one, marks They sent on that household for the year
+      - key: contact-without-household-gets-one
+        text: choosing a contact in no household first creates a one-person household whose envelope name is the contact's full name
+    provenance: [HouseholdService.LogReceived]
+
+  - id: OCC-011
+    title: An address is stale when a member's Location names another city
+    type: business-logic
+    status: current
+    surface: none
+    given: a household address and its members' Locations
+    when: a household's address or a member's Location is read
+    then:
+      - key: stale-when-location-names-other-city
+        text: the address is stale for a member whose Location names a city other than the address's
+      - key: city-matches-any-location-part
+        text: a Location names the address's city when any comma-separated part of it equals the city, ignoring case and surrounding space
+      - key: no-location-or-city-never-stale
+        text: a member with no Location, or an address with no city, is never stale
+    provenance: [staleLocations]
+
+  - id: OCC-012
+    title: Location changes only when the user adopts the address's city
+    type: business-logic
+    status: current
+    surface: none
+    when: a household address is saved, or the user adopts its city as a member's Location
+    then:
+      - key: saving-address-leaves-location
+        text: saving a household address never changes a contact's Location
+      - key: adopt-sets-location-to-city
+        text: adopting the address's city sets the member's Location to "City, State" (or City alone) through the contact knowledge write path
+    provenance: [HouseholdService.AdoptAddressCity, ContactService.SetLocation]
+
+  - id: OCC-013
+    title: A contact's mailing address is its household's address
+    type: business-logic
+    status: current
+    surface: none
+    when: the user reads or writes a contact's mailing address
+    then:
+      - key: edits-write-household-address
+        text: reading or writing a contact's mailing address reads or writes its household's address, shared by every member
+      - key: adding-address-creates-household-of-one
+        text: adding an address to a contact in no household creates a one-person household whose envelope name is the contact's full name
+      - key: empty-address-writes-nothing
+        text: saving an empty address for a contact in no household writes nothing
+    provenance: [HouseholdService.SetContactMailingAddress, HouseholdService.GetContactHousehold]
+
+  - id: OCC-014
+    title: Saving a household's contacts sets its whole membership and related contacts are suggested
+    type: business-logic
+    status: current
+    surface: none
+    when: a household is saved or opened in the editor
+    then:
+      - key: unlisted-member-leaves
+        text: a member left off the saved list leaves the household, and an unknown or deleted contact is refused
+      - key: relationship-suggestions
+        text: contacts outside the household that a member is related to by a confirmed partner_of, parent_of or child_of edge are suggested, each with the relation
+    provenance: [HouseholdService.UpdateHousehold, ListRelatedContactsForHousehold]
+
+  - id: OCC-015
+    title: Holiday card actions log no interaction and leave cadence alone
+    type: invariant
+    status: current
+    surface: none
+    statement: marking Sending, I sent or They sent, Mark all sent, and logging a received card never record an interaction or change a contact's cadence state
+    provenance: [HouseholdService]
+
+  - id: OCC-016
+    title: The predicate catalog has no home_address predicate
+    type: invariant
+    status: current
+    surface: none
+    statement: the household is the only home for a mailing address; the catalog carries no home_address predicate
+    provenance: [migrations/109_holiday_cards.up.sql]
+
+  - id: OCC-017
+    title: The household endpoints refuse invalid writes with a status
+    type: api
+    status: current
+    surface: api
+    when: a household or holiday card write is invalid
+    then:
+      - key: blank-envelope-refused
+        text: a blank envelope name is a validation error
+      - key: unknown-contact-refused
+        text: a contact id that names no live contact is a validation error
+      - key: sent-when-not-sending-conflicts
+        text: marking I sent on a household that is not Sending is a conflict
+      - key: log-card-needs-one-target
+        text: logging a received card that names neither or both of a household and a contact is a validation error
+      - key: location-offer-member-only
+        text: adopting the address's city for a contact outside the household is not found
+    provenance: [HouseholdHandler, respondHouseholdError]
+
+  # --- Holiday Cards tab ---
+
+  - id: OCC-018
+    title: The Holiday Cards tab lists the year's households with their card state
+    type: ux
+    status: current
+    surface: ui
+    given: households on the year's list
+    when: the Holiday Cards tab renders
+    then:
+      - key: year-picker-current-year
+        text: the year picker opens on the current year and cannot move past it
+      - key: totals
+        text: totals show Sending, Addressed (of Sending), Sent and They sent
+      - key: filters-with-counts
+        text: All, Sending, Not sending, Needs address (Sending with no or a stale address) and They sent, I'm not filters each show a count and narrow the rows
+      - key: row-shows-household
+        text: each row shows the envelope name with its contacts, the mailing address or a control to add one, a stale warning, and last year's I sent and They sent
+      - key: sent-disabled-when-not-sending
+        text: I sent is disabled when the household is not Sending
+      - key: controls-save
+        text: the Sending switch and the I sent and They sent checkboxes save the year's state
+      - key: mark-all-sent-confirms-count
+        text: Mark all sent asks for confirmation stating how many households it marks, then marks I sent on every Sending household with an address
+    serves: [OCC-001]
+    provenance: [components/occasions/holiday-cards-tab.tsx]
+
+  - id: OCC-019
+    title: A card someone sent is logged by searching for them
+    type: ux
+    status: current
+    surface: ui
+    when: the user types a name into the log-a-card search
+    then:
+      - key: matches-households-and-contacts
+        text: the search matches households by envelope name and contact name, and contacts in no household
+      - key: logging-marks-they-sent
+        text: logging a card on a match marks They sent for the year, creating a one-person household for a contact in none
+    serves: [OCC-001]
+    provenance: [components/occasions/log-card-search.tsx]
+
+  - id: OCC-020
+    title: Export downloads the mailing list and reports what it left out
+    type: ux
+    status: current
+    surface: ui
+    when: the user exports the year's list
+    then:
+      - key: downloads-csv
+        text: the browser downloads holiday-cards-<year>.csv
+      - key: dialog-reports-export
+        text: a dialog reports how many households were exported, lists those left out with the reason, and lists those exported with a stale-address warning
+    serves: [OCC-001]
+    provenance: [components/occasions/export-dialog.tsx]
+
+  - id: OCC-021
+    title: The household editor edits a household in a drawer
+    type: ux
+    status: current
+    surface: ui
+    when: the user opens a household from a row, from Add household or from a missing-address control
+    then:
+      - key: edits-name-contacts-address
+        text: the drawer edits the envelope name, the linked contacts (added by search, removed by chip) and the address fields, prefilling the envelope name from the contacts while the user has not typed one
+      - key: suggests-related-contacts
+        text: related contacts are suggested and can be added
+      - key: offers-location-update
+        text: when the saved address's city differs from a linked contact's Location, the drawer offers to set that Location to the address's city and changes it only on that choice
+      - key: shows-history
+        text: the drawer shows the household's I sent and They sent history by year
+    serves: [OCC-001]
+    provenance: [components/occasions/household-drawer.tsx]
+
+  - id: OCC-022
+    title: At phone width the list is stacked cards
+    type: ux
+    status: current
+    surface: ui
+    given: a phone-width viewport
+    when: the Holiday Cards tab renders
+    then:
+      - key: rows-become-cards
+        text: each household is a stacked card in place of a table row
+      - key: controls-44px
+        text: every control on a card is at least 44 px tall
+      - key: filters-scroll-horizontally
+        text: the filters scroll horizontally in one row
+    serves: [OCC-001]
+    provenance: [components/occasions/holiday-cards-tab.tsx]
+
+  - id: OCC-023
+    title: The contact page shows and edits the mailing address
+    type: ux
+    status: current
+    surface: ui
+    given: a contact detail page
+    when: the contact page renders
+    then:
+      - key: shows-address-and-sharing
+        text: the page shows the contact's mailing address and, when the household has other members, that it is shared with them in the named household
+      - key: edits-household-address
+        text: editing the address saves the household's address
+      - key: add-address-household-of-one
+        text: a contact with no address offers to add one, saying that saving puts the contact in a household of one
+      - key: no-card-history
+        text: the page shows no holiday card history
+    provenance: [components/contacts/mailing-address.tsx]

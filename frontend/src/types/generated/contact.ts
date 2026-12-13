@@ -232,6 +232,207 @@ export interface ContactMethodOperationsResponse {
 }
 
 //////////
+// source: household_dto.go
+
+/**
+ * MailingAddress is a structured mailing address. A household has an address
+ * when Address1 and City are both set.
+ */
+export interface MailingAddress {
+  address_1: string;
+  address_2: string;
+  city: string;
+  state: string;
+  zip: string;
+  country: string;
+}
+/**
+ * HouseholdMemberResponse is a contact in a household.
+ */
+export interface HouseholdMemberResponse {
+  contact_id: string;
+  full_name: string;
+  location: string;
+}
+/**
+ * StaleLocationResponse is a member whose Location names a different city
+ * than the household's address.
+ */
+export interface StaleLocationResponse {
+  contact_id: string;
+  full_name: string;
+  location: string;
+}
+/**
+ * RelatedContactResponse is a contact outside the household related to a
+ * member. Relation is what the contact is to the member.
+ */
+export interface RelatedContactResponse {
+  contact_id: string;
+  full_name: string;
+  relation: 'partner_of' | 'parent_of' | 'child_of';
+  member_id: string;
+  member_name: string;
+}
+/**
+ * HolidayCardStateResponse is a household's card state for one year.
+ */
+export interface HolidayCardStateResponse {
+  year: number /* int */;
+  sending: boolean;
+  sent: boolean;
+  received: boolean;
+}
+/**
+ * HouseholdResponse is a household as the editor and the contact page read
+ * it. LocationLabel is the Location the editor offers ("City, State"), empty
+ * when the address has no city. History is newest first.
+ */
+export interface HouseholdResponse {
+  id: string;
+  envelope_name: string;
+  address: MailingAddress;
+  has_address: boolean;
+  contacts: HouseholdMemberResponse[];
+  stale: StaleLocationResponse[];
+  location_label: string;
+  suggestions: RelatedContactResponse[];
+  history: HolidayCardStateResponse[];
+}
+/**
+ * HouseholdRequest creates or rewrites a household. ContactIDs is the whole
+ * membership; a listed contact in another household moves to this one.
+ */
+export interface HouseholdRequest {
+  envelope_name: string;
+  address: MailingAddress;
+  contact_ids: string[];
+}
+/**
+ * ContactHouseholdResponse is the household a contact belongs to, null when
+ * it belongs to none.
+ */
+export interface ContactHouseholdResponse {
+  household?: HouseholdResponse;
+}
+/**
+ * HolidayCardRowResponse is one household on a year's list.
+ */
+export interface HolidayCardRowResponse {
+  household_id: string;
+  envelope_name: string;
+  contacts: HouseholdMemberResponse[];
+  address: MailingAddress;
+  has_address: boolean;
+  stale: StaleLocationResponse[];
+  last_year_sent: boolean;
+  last_year_received: boolean;
+  sending: boolean;
+  sent: boolean;
+  received: boolean;
+}
+/**
+ * HolidayCardTotalsResponse are the year's counts. Addressed counts Sending
+ * households with an address, which is how many Mark all sent marks.
+ */
+export interface HolidayCardTotalsResponse {
+  sending: number /* int */;
+  addressed: number /* int */;
+  sent: number /* int */;
+  received: number /* int */;
+}
+/**
+ * HolidayCardYearResponse is one year's list.
+ */
+export interface HolidayCardYearResponse {
+  year: number /* int */;
+  current_year: number /* int */;
+  totals: HolidayCardTotalsResponse;
+  rows: HolidayCardRowResponse[];
+}
+/**
+ * HolidayCardPatchRequest changes a household's card state for a year. An
+ * omitted field keeps its value.
+ */
+export interface HolidayCardPatchRequest {
+  sending?: boolean;
+  sent?: boolean;
+  received?: boolean;
+}
+/**
+ * HolidayCardLogReceivedRequest logs a card someone sent. Name exactly one of
+ * a household or a contact.
+ */
+export interface HolidayCardLogReceivedRequest {
+  household_id?: string;
+  contact_id?: string;
+}
+/**
+ * HolidayCardLogReceivedResponse names the household the card was logged on.
+ */
+export interface HolidayCardLogReceivedResponse {
+  household_id: string;
+}
+/**
+ * HolidayCardMarkAllSentResponse reports how many households were marked.
+ */
+export interface HolidayCardMarkAllSentResponse {
+  marked: number /* int64 */;
+}
+/**
+ * HolidayCardExportOmissionResponse is a Sending household the export left out.
+ */
+export interface HolidayCardExportOmissionResponse {
+  household_id: string;
+  envelope_name: string;
+  reason: 'no_mailing_address';
+}
+/**
+ * HolidayCardExportWarningResponse is an exported household with a stale
+ * address.
+ */
+export interface HolidayCardExportWarningResponse {
+  household_id: string;
+  envelope_name: string;
+  stale: StaleLocationResponse[];
+}
+/**
+ * HolidayCardExportResponse carries the CSV and the export report.
+ */
+export interface HolidayCardExportResponse {
+  filename: string;
+  csv: string;
+  exported: number /* int */;
+  left_out: HolidayCardExportOmissionResponse[];
+  warnings: HolidayCardExportWarningResponse[];
+}
+/**
+ * HouseholdMatchResponse is a household the search matched.
+ */
+export interface HouseholdMatchResponse {
+  id: string;
+  envelope_name: string;
+  contacts: HouseholdMemberResponse[];
+}
+/**
+ * ContactHouseholdMatchResponse is a contact the search matched, with the
+ * household it belongs to, if any.
+ */
+export interface ContactHouseholdMatchResponse {
+  id: string;
+  full_name: string;
+  household_id?: string;
+  envelope_name?: string;
+}
+/**
+ * HouseholdSearchResponse is the household and contact search result.
+ */
+export interface HouseholdSearchResponse {
+  households: HouseholdMatchResponse[];
+  contacts: ContactHouseholdMatchResponse[];
+}
+
+//////////
 // source: interaction_dto.go
 
 /**

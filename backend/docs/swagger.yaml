@@ -343,6 +343,22 @@ definitions:
       probability:
         type: number
     type: object
+  handlers.ContactHouseholdMatchResponse:
+    properties:
+      envelope_name:
+        type: string
+      full_name:
+        type: string
+      household_id:
+        type: string
+      id:
+        type: string
+    type: object
+  handlers.ContactHouseholdResponse:
+    properties:
+      household:
+        $ref: '#/definitions/handlers.HouseholdResponse'
+    type: object
   handlers.ContactMethodOperation:
     description: A single contact-method operation
     properties:
@@ -720,6 +736,208 @@ definitions:
       updated_at:
         type: string
     type: object
+  handlers.HolidayCardExportOmissionResponse:
+    properties:
+      envelope_name:
+        type: string
+      household_id:
+        type: string
+      reason:
+        type: string
+    type: object
+  handlers.HolidayCardExportResponse:
+    properties:
+      csv:
+        type: string
+      exported:
+        type: integer
+      filename:
+        type: string
+      left_out:
+        items:
+          $ref: '#/definitions/handlers.HolidayCardExportOmissionResponse'
+        type: array
+      warnings:
+        items:
+          $ref: '#/definitions/handlers.HolidayCardExportWarningResponse'
+        type: array
+    type: object
+  handlers.HolidayCardExportWarningResponse:
+    properties:
+      envelope_name:
+        type: string
+      household_id:
+        type: string
+      stale:
+        items:
+          $ref: '#/definitions/handlers.StaleLocationResponse'
+        type: array
+    type: object
+  handlers.HolidayCardLogReceivedRequest:
+    properties:
+      contact_id:
+        type: string
+      household_id:
+        type: string
+    type: object
+  handlers.HolidayCardLogReceivedResponse:
+    properties:
+      household_id:
+        type: string
+    type: object
+  handlers.HolidayCardMarkAllSentResponse:
+    properties:
+      marked:
+        type: integer
+    type: object
+  handlers.HolidayCardPatchRequest:
+    properties:
+      received:
+        type: boolean
+      sending:
+        type: boolean
+      sent:
+        type: boolean
+    type: object
+  handlers.HolidayCardRowResponse:
+    properties:
+      address:
+        $ref: '#/definitions/handlers.MailingAddress'
+      contacts:
+        items:
+          $ref: '#/definitions/handlers.HouseholdMemberResponse'
+        type: array
+      envelope_name:
+        type: string
+      has_address:
+        type: boolean
+      household_id:
+        type: string
+      last_year_received:
+        type: boolean
+      last_year_sent:
+        type: boolean
+      received:
+        type: boolean
+      sending:
+        type: boolean
+      sent:
+        type: boolean
+      stale:
+        items:
+          $ref: '#/definitions/handlers.StaleLocationResponse'
+        type: array
+    type: object
+  handlers.HolidayCardStateResponse:
+    properties:
+      received:
+        type: boolean
+      sending:
+        type: boolean
+      sent:
+        type: boolean
+      year:
+        type: integer
+    type: object
+  handlers.HolidayCardTotalsResponse:
+    properties:
+      addressed:
+        type: integer
+      received:
+        type: integer
+      sending:
+        type: integer
+      sent:
+        type: integer
+    type: object
+  handlers.HolidayCardYearResponse:
+    properties:
+      current_year:
+        type: integer
+      rows:
+        items:
+          $ref: '#/definitions/handlers.HolidayCardRowResponse'
+        type: array
+      totals:
+        $ref: '#/definitions/handlers.HolidayCardTotalsResponse'
+      year:
+        type: integer
+    type: object
+  handlers.HouseholdMatchResponse:
+    properties:
+      contacts:
+        items:
+          $ref: '#/definitions/handlers.HouseholdMemberResponse'
+        type: array
+      envelope_name:
+        type: string
+      id:
+        type: string
+    type: object
+  handlers.HouseholdMemberResponse:
+    properties:
+      contact_id:
+        type: string
+      full_name:
+        type: string
+      location:
+        type: string
+    type: object
+  handlers.HouseholdRequest:
+    properties:
+      address:
+        $ref: '#/definitions/handlers.MailingAddress'
+      contact_ids:
+        items:
+          type: string
+        maxItems: 50
+        type: array
+      envelope_name:
+        maxLength: 255
+        type: string
+    required:
+    - envelope_name
+    type: object
+  handlers.HouseholdResponse:
+    properties:
+      address:
+        $ref: '#/definitions/handlers.MailingAddress'
+      contacts:
+        items:
+          $ref: '#/definitions/handlers.HouseholdMemberResponse'
+        type: array
+      envelope_name:
+        type: string
+      has_address:
+        type: boolean
+      history:
+        items:
+          $ref: '#/definitions/handlers.HolidayCardStateResponse'
+        type: array
+      id:
+        type: string
+      location_label:
+        type: string
+      stale:
+        items:
+          $ref: '#/definitions/handlers.StaleLocationResponse'
+        type: array
+      suggestions:
+        items:
+          $ref: '#/definitions/handlers.RelatedContactResponse'
+        type: array
+    type: object
+  handlers.HouseholdSearchResponse:
+    properties:
+      contacts:
+        items:
+          $ref: '#/definitions/handlers.ContactHouseholdMatchResponse'
+        type: array
+      households:
+        items:
+          $ref: '#/definitions/handlers.HouseholdMatchResponse'
+        type: array
+    type: object
   handlers.ImportCandidateResponse:
     properties:
       account_id:
@@ -1052,6 +1270,27 @@ definitions:
     required:
     - crm_contact_id
     type: object
+  handlers.MailingAddress:
+    properties:
+      address_1:
+        maxLength: 255
+        type: string
+      address_2:
+        maxLength: 255
+        type: string
+      city:
+        maxLength: 255
+        type: string
+      country:
+        maxLength: 100
+        type: string
+      state:
+        maxLength: 100
+        type: string
+      zip:
+        maxLength: 50
+        type: string
+    type: object
   handlers.MeetingNoteContentResponse:
     properties:
       channel:
@@ -1362,6 +1601,19 @@ definitions:
         type: boolean
       updated_at:
         example: "2024-01-15T10:30:00Z"
+        type: string
+    type: object
+  handlers.RelatedContactResponse:
+    properties:
+      contact_id:
+        type: string
+      full_name:
+        type: string
+      member_id:
+        type: string
+      member_name:
+        type: string
+      relation:
         type: string
     type: object
   handlers.RematchJobMethod:
@@ -1727,6 +1979,15 @@ definitions:
     required:
     - original_value
     - type
+    type: object
+  handlers.StaleLocationResponse:
+    properties:
+      contact_id:
+        type: string
+      full_name:
+        type: string
+      location:
+        type: string
     type: object
   handlers.SuggestedMatch:
     properties:
@@ -3299,6 +3560,38 @@ paths:
       summary: List upcoming calendar events for a contact
       tags:
       - calendar
+  /contacts/{id}/household:
+    get:
+      parameters:
+      - description: Contact ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.ContactHouseholdResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Get a contact's household
+      tags:
+      - households
   /contacts/{id}/identities:
     get:
       description: Get all external identities linked to a contact
@@ -3421,6 +3714,57 @@ paths:
       summary: Create interaction
       tags:
       - interactions
+  /contacts/{id}/mailing-address:
+    put:
+      consumes:
+      - application/json
+      description: Writes the address of the contact's household. A contact in no
+        household gets a one-person household named for the contact.
+      parameters:
+      - description: Contact ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Address
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.MailingAddress'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.ContactHouseholdResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Set a contact's mailing address
+      tags:
+      - households
   /contacts/{id}/merge:
     post:
       consumes:
@@ -4081,6 +4425,398 @@ paths:
       summary: List upcoming calendar events with CRM contacts
       tags:
       - calendar
+  /holiday-cards/{year}:
+    get:
+      parameters:
+      - description: Year
+        in: path
+        name: year
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HolidayCardYearResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Holiday card list for a year
+      tags:
+      - holiday-cards
+  /holiday-cards/{year}/export:
+    get:
+      parameters:
+      - description: Year
+        in: path
+        name: year
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HolidayCardExportResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Export the year's mailing list
+      tags:
+      - holiday-cards
+  /holiday-cards/{year}/households/{id}:
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Year
+        in: path
+        name: year
+        required: true
+        type: integer
+      - description: Household ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Fields to change
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.HolidayCardPatchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HolidayCardStateResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+        "409":
+          description: Conflict
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Set a household's holiday card state
+      tags:
+      - holiday-cards
+  /holiday-cards/{year}/mark-all-sent:
+    post:
+      parameters:
+      - description: Year
+        in: path
+        name: year
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HolidayCardMarkAllSentResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Mark every addressed Sending household sent
+      tags:
+      - holiday-cards
+  /holiday-cards/{year}/received:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Year
+        in: path
+        name: year
+        required: true
+        type: integer
+      - description: Household or contact
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.HolidayCardLogReceivedRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HolidayCardLogReceivedResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Log a card someone sent
+      tags:
+      - holiday-cards
+  /households:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Household
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.HouseholdRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HouseholdResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Create a household
+      tags:
+      - households
+  /households/{id}:
+    get:
+      parameters:
+      - description: Household ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HouseholdResponse'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Get a household
+      tags:
+      - households
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Household ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Household
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.HouseholdRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HouseholdResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Update a household
+      tags:
+      - households
+  /households/{id}/members/{contactId}/location:
+    put:
+      parameters:
+      - description: Household ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Contact ID
+        in: path
+        name: contactId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HouseholdResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+      summary: Set a member's Location to the household's city
+      tags:
+      - households
+  /households/search:
+    get:
+      parameters:
+      - description: Name or part of one
+        in: query
+        name: q
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/handlers.HouseholdSearchResponse'
+              type: object
+      summary: Search households and contacts
+      tags:
+      - households
   /identities/{id}:
     delete:
       description: Delete an external identity
