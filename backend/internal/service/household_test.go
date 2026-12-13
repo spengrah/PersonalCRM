@@ -21,10 +21,13 @@ func TestStaleLocations(t *testing.T) {
 		assert.Equal(t, "Denver, CO", stale[0].Location)
 	})
 
-	t.Run("a Location naming the city in any part is not stale", func(t *testing.T) {
-		// spec: OCC-011.city-matches-any-location-part
-		for _, location := range []string{"Taos", "taos, NM", "  Taos ,New Mexico", "1418 Alder St, Taos, NM 87571"} {
+	t.Run("only the Location's city part is compared", func(t *testing.T) {
+		// spec: OCC-011.city-is-first-location-part
+		for _, location := range []string{"Taos", "taos, NM", "  Taos ,New Mexico"} {
 			assert.Empty(t, staleLocations("Taos", []HouseholdMember{member(location)}), location)
+		}
+		for _, location := range []string{"Albany, New York", "New York City, NY", "1418 Alder St, Taos, NM"} {
+			assert.Len(t, staleLocations("New York", []HouseholdMember{member(location)}), 1, location)
 		}
 	})
 

@@ -121,10 +121,10 @@ type StaleLocation struct {
 	Location  string
 }
 
-// staleLocations lists the members whose Location does not name the address's
-// city. A Location names the city when one of its comma-separated parts equals
-// the city, ignoring case and surrounding space, so "Taos, NM" names Taos and
-// a full street address in Location names its own city. A member with no
+// staleLocations lists the members whose Location's city differs from the
+// address's city. A Location's city is its first comma-separated part, so
+// "Taos, NM" names Taos and a matching state never hides a different city.
+// Cities compare ignoring case and surrounding space. A member with no
 // Location, or an address with no city, is never stale.
 func staleLocations(city string, members []HouseholdMember) []StaleLocation {
 	city = strings.TrimSpace(city)
@@ -133,21 +133,14 @@ func staleLocations(city string, members []HouseholdMember) []StaleLocation {
 	}
 	var stale []StaleLocation
 	for _, m := range members {
-		if strings.TrimSpace(m.Location) == "" || locationNamesCity(m.Location, city) {
+		locationCity, _, _ := strings.Cut(m.Location, ",")
+		locationCity = strings.TrimSpace(locationCity)
+		if locationCity == "" || strings.EqualFold(locationCity, city) {
 			continue
 		}
 		stale = append(stale, StaleLocation(m))
 	}
 	return stale
-}
-
-func locationNamesCity(location, city string) bool {
-	for _, part := range strings.Split(location, ",") {
-		if strings.EqualFold(strings.TrimSpace(part), city) {
-			return true
-		}
-	}
-	return false
 }
 
 // RelatedContact is a contact outside a household related to one of its
@@ -159,6 +152,9 @@ type RelatedContact struct {
 	Relation   string
 	MemberID   uuid.UUID
 	MemberName string
+	// HouseholdEnvelopeName names the household the contact belongs to now,
+	// which adding it here moves it out of; nil when it belongs to none.
+	HouseholdEnvelopeName *string
 }
 
 // CardYear is a household's effective card state for one year.
@@ -375,40 +371,20 @@ func (s *HouseholdService) SetCard(ctx context.Context, householdID uuid.UUID, y
 }
 
 // setCardTx is SetCard's write, for a caller that already holds a transaction
-// and has checked the year.
+// and has checked the year. The patch lands in one statement; marking I sent
+// on a household that is not Sending then rolls the transaction back.
 func setCardTx(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, year int, patch CardPatch) (CardYear, error) {
-	if err := repo.Lock(ctx, householdID); err != nil {
+	if err := repo.PatchCard(ctx, householdID, int32(year), patch.Sending, patch.Sent, patch.Received); err != nil {
 		return CardYear{}, err
 	}
 	card, _, err := repo.GetCard(ctx, householdID, int32(year))
 	if err != nil {
 		return CardYear{}, err
 	}
-	choice, sending, sent, received := card.SendingChoice, card.Sending, card.Sent, card.Received
-	if patch.Sending != nil {
-		v := *patch.Sending
-		choice, sending = &v, v
-		if !v {
-			sent = false
-		}
+	if patch.Sent != nil && *patch.Sent && !card.Planned {
+		return CardYear{}, ErrHolidayCardNotSending
 	}
-	if patch.Sent != nil {
-		if *patch.Sent && !sending {
-			return CardYear{}, ErrHolidayCardNotSending
-		}
-		sent = *patch.Sent
-		if sent {
-			t := true
-			choice = &t
-		}
-	}
-	if patch.Received != nil {
-		received = *patch.Received
-	}
-	if err := repo.UpsertCard(ctx, householdID, int32(year), choice, sent, received); err != nil {
-		return CardYear{}, fmt.Errorf("upsert holiday card: %w", err)
-	}
-	return CardYear{Year: year, Sending: sending, Sent: sent, Received: received}, nil
+	return CardYear{Year: year, Sending: card.Sending, Sent: card.Sent, Received: card.Received}, nil
 }
 
 // MarkAllSent marks I sent on every household that is Sending for the year
@@ -417,13 +393,7 @@ func (s *HouseholdService) MarkAllSent(ctx context.Context, year int) (int64, er
 	if err := s.checkYear(year); err != nil {
 		return 0, err
 	}
-	var marked int64
-	err := s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
-		var err error
-		marked, err = repo.MarkAllSent(ctx, int32(year))
-		return err
-	})
-	return marked, err
+	return s.reader().MarkAllSent(ctx, int32(year))
 }
 
 // LogReceived marks They sent for the year on a household, or on a contact's
@@ -457,25 +427,19 @@ func (s *HouseholdService) LogReceived(ctx context.Context, year int, householdI
 	return target, nil
 }
 
-// householdForContact returns the contact's household, creating a one-person
-// household named for the contact when it has none. It locks the contact
-// first, so two first writes for one contact cannot each create a household.
+// householdForContact returns a live contact's household, creating a
+// one-person household named for the contact when it has none. It locks the
+// contact first, so two first writes for one contact make one household.
 func householdForContact(ctx context.Context, repo *repository.HouseholdRepository, contactID uuid.UUID) (*db.Household, error) {
-	locked, err := repo.LockLiveContacts(ctx, []uuid.UUID{contactID})
+	contact, err := repo.LockLiveContact(ctx, contactID)
 	if err != nil {
 		return nil, err
 	}
-	if len(locked) == 0 {
-		return nil, db.ErrNotFound
-	}
 	h, err := repo.GetForContact(ctx, contactID)
-	if err == nil {
-		return h, nil
-	}
 	if !errors.Is(err, db.ErrNotFound) {
-		return nil, err
+		return h, err
 	}
-	h, err = repo.Create(ctx, repository.HouseholdFields{EnvelopeName: locked[0].FullName})
+	h, err = repo.Create(ctx, repository.HouseholdFields{EnvelopeName: contact.FullName})
 	if err != nil {
 		return nil, fmt.Errorf("create household: %w", err)
 	}
@@ -599,7 +563,10 @@ func (s *HouseholdService) detail(ctx context.Context, h *db.Household) (*Househ
 		d.LocationLabel = addr.cityLabel()
 	}
 	for _, r := range related {
-		d.Suggestions = append(d.Suggestions, RelatedContact{ContactID: r.ContactID, FullName: r.FullName, Relation: r.Relation, MemberID: r.MemberID, MemberName: r.MemberName})
+		d.Suggestions = append(d.Suggestions, RelatedContact{
+			ContactID: r.ContactID, FullName: r.FullName, Relation: r.Relation, MemberID: r.MemberID, MemberName: r.MemberName,
+			HouseholdEnvelopeName: r.OtherEnvelopeName,
+		})
 	}
 	for _, c := range history {
 		d.History = append(d.History, CardYear{Year: int(c.Year), Sending: c.Sending, Sent: c.Sent, Received: c.Received})
@@ -631,36 +598,16 @@ func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
 	return out
 }
 
-// lockMembers locks the contacts a membership write names, together with
-// the household's current members (none for a new household), in id order,
-// and refuses a named contact that is not live. Every transaction that locks
-// both a contact and a household locks the contact first, as soft delete,
-// merge and card logging do, so a member being removed is held too.
-func lockMembers(ctx context.Context, repo *repository.HouseholdRepository, householdID *uuid.UUID, contactIDs []uuid.UUID) ([]uuid.UUID, error) {
+// liveMembers returns the distinct contact ids, refusing any that does not
+// name a live contact.
+func liveMembers(ctx context.Context, repo *repository.HouseholdRepository, contactIDs []uuid.UUID) ([]uuid.UUID, error) {
 	ids := uniqueIDs(contactIDs)
-	all := ids
-	if householdID != nil {
-		current, err := repo.ListMembers(ctx, []uuid.UUID{*householdID})
-		if err != nil {
-			return nil, fmt.Errorf("list household members: %w", err)
-		}
-		for _, m := range current {
-			all = append(all, m.ContactID)
-		}
-		all = uniqueIDs(all)
-	}
-	live, err := repo.LockLiveContacts(ctx, all)
+	live, err := repo.CountLiveContacts(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	locked := make(map[uuid.UUID]bool, len(live))
-	for _, c := range live {
-		locked[c.ID] = true
-	}
-	for _, id := range ids {
-		if !locked[id] {
-			return nil, ErrHouseholdUnknownContacts
-		}
+	if live != int64(len(ids)) {
+		return nil, ErrHouseholdUnknownContacts
 	}
 	return ids, nil
 }
@@ -684,7 +631,7 @@ func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInpu
 			return fmt.Errorf("create household: %w", err)
 		}
 		created = h
-		ids, err := lockMembers(ctx, repo, nil, in.ContactIDs)
+		ids, err := liveMembers(ctx, repo, in.ContactIDs)
 		if err != nil {
 			return err
 		}
@@ -713,11 +660,8 @@ func (s *HouseholdService) UpdateHousehold(ctx context.Context, id uuid.UUID, in
 		return nil, err
 	}
 	err = s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
-		ids, err := lockMembers(ctx, repo, &id, in.ContactIDs)
+		ids, err := liveMembers(ctx, repo, in.ContactIDs)
 		if err != nil {
-			return err
-		}
-		if err := repo.Lock(ctx, id); err != nil {
 			return err
 		}
 		if _, err := repo.Update(ctx, id, f); err != nil {
@@ -753,32 +697,21 @@ func (s *HouseholdService) GetContactHousehold(ctx context.Context, contactID uu
 // is written and the result is nil.
 func (s *HouseholdService) SetContactMailingAddress(ctx context.Context, contactID uuid.UUID, addr Address) (*HouseholdDetail, error) {
 	a := addr.trimmed()
-	if _, err := repository.NewContactRepository(s.database.Queries).GetContact(ctx, contactID); err != nil {
-		return nil, err
-	}
 	var householdID uuid.UUID
 	err := s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
-		// The contact's lock keeps its membership still until the write commits.
-		locked, err := repo.LockLiveContacts(ctx, []uuid.UUID{contactID})
-		if err != nil {
-			return err
-		}
-		if len(locked) == 0 {
-			return db.ErrNotFound
-		}
-		h, err := repo.GetForContact(ctx, contactID)
-		switch {
-		case errors.Is(err, db.ErrNotFound) && a.isEmpty():
-			return nil
-		case errors.Is(err, db.ErrNotFound):
-			h, err = householdForContact(ctx, repo, contactID)
-			if err != nil {
+		var h *db.Household
+		var err error
+		if a.isEmpty() {
+			h, err = repo.GetForContact(ctx, contactID)
+			if errors.Is(err, db.ErrNotFound) {
+				// No household and nothing to store: only check the contact.
+				_, err = repository.NewContactRepository(s.database.Queries).GetContact(ctx, contactID)
 				return err
 			}
-		case err != nil:
-			return err
+		} else {
+			h, err = householdForContact(ctx, repo, contactID)
 		}
-		if err := repo.Lock(ctx, h.ID); err != nil {
+		if err != nil {
 			return err
 		}
 		if _, err := repo.UpdateAddress(ctx, h.ID, repository.HouseholdFields{

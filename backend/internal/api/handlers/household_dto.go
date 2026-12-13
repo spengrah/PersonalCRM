@@ -37,6 +37,9 @@ type RelatedContactResponse struct {
 	Relation   string `json:"relation" tstype:"'partner_of' | 'parent_of' | 'child_of'"`
 	MemberID   string `json:"member_id"`
 	MemberName string `json:"member_name"`
+	// EnvelopeName names the household the contact belongs to now, which
+	// adding it moves it out of; null when it belongs to none.
+	EnvelopeName *string `json:"envelope_name"`
 }
 
 // HolidayCardStateResponse is a household's card state for one year.

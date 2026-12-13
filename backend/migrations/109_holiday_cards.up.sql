@@ -43,6 +43,8 @@ CREATE TABLE household_member (
 
 CREATE INDEX idx_household_member_household ON household_member (household_id);
 
+-- sending is the user's Sending switch for the year: NULL when the user has
+-- not touched it. sent and received are I sent and They sent.
 CREATE TABLE holiday_card (
     household_id UUID NOT NULL REFERENCES household(id) ON DELETE CASCADE,
     year INTEGER NOT NULL CHECK (year BETWEEN 1900 AND 9999),
@@ -50,19 +52,22 @@ CREATE TABLE holiday_card (
     sent BOOLEAN NOT NULL DEFAULT FALSE,
     received BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (household_id, year),
-    CONSTRAINT holiday_card_sent_implies_sending CHECK (NOT sent OR sending IS TRUE)
+    PRIMARY KEY (household_id, year)
 );
 
 -- One row per household and year that is on that year's list: the household
 -- has a holiday_card row for the year, or was sent a card the year before.
--- sending is the explicit choice when there is one, else whether the household
--- was sent a card the year before. Every reader of Sending reads it here.
+-- planned is the Sending switch when the user set it, else whether the
+-- household was sent a card the year before. sending is planned or I sent, so
+-- a household marked I sent always reads as Sending, and unmarking it returns
+-- Sending to the switch or the default. Every reader of Sending reads it here.
 CREATE VIEW holiday_card_effective AS
 SELECT
     y.household_id,
     y.year,
-    COALESCE(cur.sending, prev.sent, FALSE) AS sending,
+    -- I sent, else planned: NULLIF turns an unmarked I sent into "no answer".
+    COALESCE(NULLIF(cur.sent, FALSE), cur.sending, prev.sent, FALSE) AS sending,
+    COALESCE(cur.sending, prev.sent, FALSE) AS planned,
     cur.sending AS sending_choice,
     COALESCE(cur.sent, FALSE) AS sent,
     COALESCE(cur.received, FALSE) AS received

@@ -34,10 +34,6 @@ RETURNING *;
 -- name: GetHousehold :one
 SELECT * FROM household WHERE id = sqlc.arg(id);
 
--- name: LockHousehold :one
--- Serializes writers of one household's card rows and membership.
-SELECT id FROM household WHERE id = sqlc.arg(id) FOR UPDATE;
-
 -- name: GetHouseholdForContact :one
 -- The household a live contact belongs to.
 SELECT h.* FROM household h
@@ -53,22 +49,16 @@ JOIN live_contact c ON c.id = m.contact_id
 WHERE m.household_id = ANY(sqlc.arg(household_ids)::uuid[])
 ORDER BY m.household_id, lower(c.full_name), c.id;
 
--- name: LockLiveContacts :many
--- Locks the live contacts among the given ids, in id order, and returns them.
--- A membership write holds these locks, so a soft delete or merge of one of
--- the contacts waits for it, or has committed and leaves the contact out.
-SELECT id, full_name FROM contact
-WHERE id = ANY(sqlc.arg(contact_ids)::uuid[]) AND deleted_at IS NULL
-ORDER BY id
-FOR UPDATE;
+-- name: CountLiveContacts :one
+-- How many of the given ids name live contacts; the caller compares it with
+-- the number it asked about.
+SELECT COUNT(*) FROM live_contact WHERE id = ANY(sqlc.arg(contact_ids)::uuid[]);
 
--- name: LockHolidayCardYearHouseholds :many
--- Locks, in id order, every household with card state for the year or the
--- year before: the households Mark all sent can change. SetCard takes the
--- same household lock, so the two never overwrite each other.
-SELECT id FROM household
-WHERE id IN (SELECT household_id FROM holiday_card WHERE year IN (sqlc.arg(year)::int, sqlc.arg(year)::int - 1))
-ORDER BY id
+-- name: LockLiveContact :one
+-- Locks a live contact and returns its name. Creating a contact's first
+-- household holds it, so two first writes for one contact make one household.
+SELECT id, full_name FROM contact
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL
 FOR UPDATE;
 
 -- name: AddHouseholdMembers :exec
@@ -119,7 +109,9 @@ LIMIT sqlc.arg(row_limit);
 -- Live contacts outside the household that a member is related to by a
 -- current accepted partner_of, parent_of or child_of edge. relation names what
 -- the related contact is to the member. child_of is stored as parent_of with
--- the ends swapped, so both orientations of parent_of are read.
+-- the ends swapped, so both orientations of parent_of are read. The related
+-- contact's own household, when it has one, comes with it: adding the contact
+-- moves it out of that household.
 SELECT DISTINCT
     member.id AS member_id,
     member.full_name AS member_name,
@@ -131,11 +123,15 @@ SELECT DISTINCT
         WHEN a.predicate_key = 'parent_of' THEN 'parent_of'
         WHEN a.predicate_key = 'child_of' AND a.subject_node_id = member.id THEN 'parent_of'
         ELSE 'child_of'
-    END)::text AS relation
+    END)::text AS relation,
+    other_household.id AS other_household_id,
+    other_household.envelope_name AS other_envelope_name
 FROM household_member m
 JOIN live_contact member ON member.id = m.contact_id
 JOIN assertion a ON (a.subject_node_id = member.id OR a.object_node_id = member.id)
 JOIN live_contact other ON other.id = (CASE WHEN a.subject_node_id = member.id THEN a.object_node_id ELSE a.subject_node_id END)
+LEFT JOIN household_member other_member ON other_member.contact_id = other.id
+LEFT JOIN household other_household ON other_household.id = other_member.household_id
 WHERE m.household_id = sqlc.arg(household_id)
   AND a.predicate_key IN ('partner_of', 'parent_of', 'child_of')
   AND a.status = 'accepted'
@@ -173,22 +169,28 @@ SELECT * FROM holiday_card_effective
 WHERE household_id = sqlc.arg(household_id) AND year <= sqlc.arg(through_year)
 ORDER BY year DESC;
 
--- name: UpsertHolidayCard :exec
-INSERT INTO holiday_card (household_id, year, sending, sent, received)
-VALUES (sqlc.arg(household_id), sqlc.arg(year), sqlc.narg(sending), sqlc.arg(sent), sqlc.arg(received))
+-- name: PatchHolidayCard :exec
+-- Applies a patch to a household's card row for a year in one statement; a
+-- NULL field leaves that field as it is. Turning Sending off clears I sent.
+INSERT INTO holiday_card AS hc (household_id, year, sending, sent, received)
+VALUES (
+    sqlc.arg(household_id), sqlc.arg(year), sqlc.narg(sending)::boolean,
+    COALESCE(sqlc.narg(sent)::boolean, FALSE) AND sqlc.narg(sending)::boolean IS DISTINCT FROM FALSE,
+    COALESCE(sqlc.narg(received)::boolean, FALSE)
+)
 ON CONFLICT (household_id, year) DO UPDATE SET
-    sending = EXCLUDED.sending,
-    sent = EXCLUDED.sent,
-    received = EXCLUDED.received,
+    sending = COALESCE(sqlc.narg(sending)::boolean, hc.sending),
+    sent = CASE WHEN sqlc.narg(sending)::boolean IS FALSE THEN FALSE
+                ELSE COALESCE(sqlc.narg(sent)::boolean, hc.sent) END,
+    received = COALESCE(sqlc.narg(received)::boolean, hc.received),
     updated_at = NOW();
 
 -- name: MarkAllHolidayCardsSent :execrows
--- Marks I sent on every household among the given ids that is Sending for
--- the year and has an address. The caller passes the households it locked.
-INSERT INTO holiday_card (household_id, year, sending, sent)
-SELECT e.household_id, e.year, TRUE, TRUE
+-- Marks I sent on every household that is Sending for the year, has an
+-- address and is not yet marked. It records no Sending choice.
+INSERT INTO holiday_card (household_id, year, sent)
+SELECT e.household_id, e.year, TRUE
 FROM holiday_card_effective e
 JOIN household h ON h.id = e.household_id
 WHERE e.year = sqlc.arg(year) AND e.sending AND h.has_address AND NOT e.sent
-  AND e.household_id = ANY(sqlc.arg(household_ids)::uuid[])
-ON CONFLICT (household_id, year) DO UPDATE SET sending = TRUE, sent = TRUE, updated_at = NOW();
+ON CONFLICT (household_id, year) DO UPDATE SET sent = TRUE, updated_at = NOW();

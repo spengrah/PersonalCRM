@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"fmt"
 	"context"
 	"errors"
 	"time"
@@ -9,7 +8,9 @@ import (
 	"personal-crm/backend/internal/db"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // HouseholdRepository reads and writes households, their members, and their
@@ -74,12 +75,6 @@ func (r *HouseholdRepository) Get(ctx context.Context, id uuid.UUID) (*db.Househ
 	return h, noRowsAsNotFound(err)
 }
 
-// Lock takes the household's row lock for the rest of the transaction.
-func (r *HouseholdRepository) Lock(ctx context.Context, id uuid.UUID) error {
-	_, err := r.queries.LockHousehold(ctx, id)
-	return noRowsAsNotFound(err)
-}
-
 // GetForContact reads the household a live contact belongs to, or
 // db.ErrNotFound when it belongs to none.
 func (r *HouseholdRepository) GetForContact(ctx context.Context, contactID uuid.UUID) (*db.Household, error) {
@@ -92,10 +87,16 @@ func (r *HouseholdRepository) ListMembers(ctx context.Context, householdIDs []uu
 	return r.queries.ListHouseholdMembers(ctx, householdIDs)
 }
 
-// LockLiveContacts locks the live contacts among the ids, in id order, and
-// returns them. Hold it in the transaction that writes their membership.
-func (r *HouseholdRepository) LockLiveContacts(ctx context.Context, contactIDs []uuid.UUID) ([]*db.LockLiveContactsRow, error) {
-	return r.queries.LockLiveContacts(ctx, contactIDs)
+// CountLiveContacts counts how many of the ids name live contacts.
+func (r *HouseholdRepository) CountLiveContacts(ctx context.Context, contactIDs []uuid.UUID) (int64, error) {
+	return r.queries.CountLiveContacts(ctx, contactIDs)
+}
+
+// LockLiveContact locks a live contact for the rest of the transaction and
+// returns it, or db.ErrNotFound when it is not live.
+func (r *HouseholdRepository) LockLiveContact(ctx context.Context, contactID uuid.UUID) (*db.LockLiveContactRow, error) {
+	c, err := r.queries.LockLiveContact(ctx, contactID)
+	return c, noRowsAsNotFound(err)
 }
 
 // SetMembers makes contactIDs the household's whole membership. A listed
@@ -151,25 +152,24 @@ func (r *HouseholdRepository) ListHistory(ctx context.Context, householdID uuid.
 	return r.queries.ListHouseholdCardHistory(ctx, db.ListHouseholdCardHistoryParams{HouseholdID: householdID, ThroughYear: throughYear})
 }
 
-// UpsertCard writes a household's card row for a year. A nil sending stores no
-// explicit choice.
-func (r *HouseholdRepository) UpsertCard(ctx context.Context, householdID uuid.UUID, year int32, sending *bool, sent, received bool) error {
-	return r.queries.UpsertHolidayCard(ctx, db.UpsertHolidayCardParams{
+// PatchCard applies a patch to a household's card row for a year in one
+// statement. A nil field is left as it is; turning Sending off clears I sent.
+// It returns db.ErrNotFound when the household does not exist.
+func (r *HouseholdRepository) PatchCard(ctx context.Context, householdID uuid.UUID, year int32, sending, sent, received *bool) error {
+	err := r.queries.PatchHolidayCard(ctx, db.PatchHolidayCardParams{
 		HouseholdID: householdID, Year: year, Sending: sending, Sent: sent, Received: received,
 	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.ForeignKeyViolation {
+		return db.ErrNotFound
+	}
+	return err
 }
 
-// MarkAllSent marks I sent on every Sending household with an address. It
-// first locks every household Mark all sent can change, the lock SetCard
-// takes, so run it in a transaction.
+// MarkAllSent marks I sent on every Sending household with an address and
+// returns how many it marked.
 func (r *HouseholdRepository) MarkAllSent(ctx context.Context, year int32) (int64, error) {
-	locked, err := r.queries.LockHolidayCardYearHouseholds(ctx, year)
-	if err != nil {
-		return 0, fmt.Errorf("lock households: %w", err)
-	}
-	// Only the locked households: one that became Sending after the lock waits
-	// for the next Mark all sent rather than being written without its lock.
-	return r.queries.MarkAllHolidayCardsSent(ctx, db.MarkAllHolidayCardsSentParams{Year: year, HouseholdIds: locked})
+	return r.queries.MarkAllHolidayCardsSent(ctx, year)
 }
 
 // TransferMembershipForMerge carries a merge source's membership to the

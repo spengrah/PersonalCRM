@@ -109,13 +109,12 @@ func TestHouseholds_Integration(t *testing.T) {
 	t.Run("I sent implies Sending", func(t *testing.T) {
 		year := cur - 40
 		d := create(t, "implies", taos)
-		err := households.UpsertCard(ctx, d.ID, int32(year), nil, true, false)
-		// spec: OCC-004.schema-refuses-sent-without-sending
-		require.Error(t, err, "the schema refuses I sent without Sending")
 
 		// spec: OCC-004.sent-refused-when-not-sending
-		_, err = svc.SetCard(ctx, d.ID, year, service.CardPatch{Sent: &yes})
+		_, err := svc.SetCard(ctx, d.ID, year, service.CardPatch{Sent: &yes})
 		require.ErrorIs(t, err, service.ErrHolidayCardNotSending)
+		_, ok := rowFor(t, year, d.ID)
+		assert.False(t, ok, "a refused mark writes nothing")
 
 		_, err = svc.SetCard(ctx, d.ID, year, service.CardPatch{Sending: &yes})
 		require.NoError(t, err)
@@ -128,6 +127,41 @@ func TestHouseholds_Integration(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, state.Sending)
 		assert.False(t, state.Sent)
+	})
+
+	t.Run("marking I sent records no Sending choice", func(t *testing.T) {
+		year := cur - 45
+		d := create(t, "undo-sent", taos)
+		_, err := svc.SetCard(ctx, d.ID, year-1, service.CardPatch{Sending: &yes, Sent: &yes})
+		require.NoError(t, err)
+		row, ok := rowFor(t, year, d.ID)
+		require.True(t, ok)
+		require.True(t, row.Sending, "last year's I sent makes this year Sending by default")
+
+		marked, err := svc.MarkAllSent(ctx, year)
+		require.NoError(t, err)
+		require.Positive(t, marked)
+		// Last year's I sent is corrected away, so only this year's mark keeps Sending on.
+		_, err = svc.SetCard(ctx, d.ID, year-1, service.CardPatch{Sent: &no})
+		require.NoError(t, err)
+		// spec: OCC-004.sent-reads-as-sending
+		row, ok = rowFor(t, year, d.ID)
+		require.True(t, ok)
+		assert.True(t, row.Sending)
+		assert.True(t, row.Sent)
+
+		// spec: OCC-004.unmarking-sent-restores-sending
+		state, err := svc.SetCard(ctx, d.ID, year, service.CardPatch{Sent: &no})
+		require.NoError(t, err)
+		assert.False(t, state.Sending, "with no switch choice, Sending returns to the default, now off")
+
+		_, err = svc.SetCard(ctx, d.ID, year, service.CardPatch{Sending: &yes})
+		require.NoError(t, err)
+		_, err = svc.SetCard(ctx, d.ID, year, service.CardPatch{Sent: &yes})
+		require.NoError(t, err)
+		state, err = svc.SetCard(ctx, d.ID, year, service.CardPatch{Sent: &no})
+		require.NoError(t, err)
+		assert.True(t, state.Sending, "the user's switch survives unmarking I sent")
 	})
 
 	t.Run("Sending defaults to last year's I sent and an explicit choice overrides it", func(t *testing.T) {

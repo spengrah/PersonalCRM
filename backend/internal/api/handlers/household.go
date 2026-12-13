@@ -97,6 +97,7 @@ func householdToResponse(d *service.HouseholdDetail) *HouseholdResponse {
 	for _, s := range d.Suggestions {
 		out.Suggestions = append(out.Suggestions, RelatedContactResponse{
 			ContactID: s.ContactID.String(), FullName: s.FullName, Relation: s.Relation, MemberID: s.MemberID.String(), MemberName: s.MemberName,
+			EnvelopeName: s.HouseholdEnvelopeName,
 		})
 	}
 	for _, y := range d.History {

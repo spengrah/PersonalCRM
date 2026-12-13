@@ -9924,6 +9924,10 @@ const docTemplate = `{
                 "contact_id": {
                     "type": "string"
                 },
+                "envelope_name": {
+                    "description": "EnvelopeName names the household the contact belongs to now, which\nadding it moves it out of; null when it belongs to none.",
+                    "type": "string"
+                },
                 "full_name": {
                     "type": "string"
                 },

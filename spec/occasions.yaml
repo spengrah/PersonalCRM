@@ -56,13 +56,15 @@ behaviors:
     given: a household and a year
     when: the card state for that year changes
     then:
-      - key: schema-refuses-sent-without-sending
-        text: the schema refuses a card row marked I sent that is not marked Sending
+      - key: sent-reads-as-sending
+        text: a household marked I sent for a year reads as Sending for that year, whatever its Sending switch or default says
       - key: sent-refused-when-not-sending
         text: marking I sent on a household that is not Sending for the year is refused
       - key: sending-off-clears-sent
         text: turning Sending off clears I sent
-    provenance: [holiday_card_sent_implies_sending, HouseholdService.SetCard]
+      - key: unmarking-sent-restores-sending
+        text: marking I sent, alone or through Mark all sent, records no Sending choice, so unmarking it returns Sending to the user's switch, or to the default when the user never set it
+    provenance: [holiday_card_effective, HouseholdService.SetCard, HouseholdService.MarkAllSent]
 
   - id: OCC-005
     title: Sending defaults to last year's I sent and an explicit choice overrides it
@@ -168,8 +170,8 @@ behaviors:
     then:
       - key: stale-when-location-names-other-city
         text: the address is stale for a member whose Location names a city other than the address's
-      - key: city-matches-any-location-part
-        text: a Location names the address's city when any comma-separated part of it equals the city, ignoring case and surrounding space
+      - key: city-is-first-location-part
+        text: a Location's city is its first comma-separated part, compared with the address's city ignoring case and surrounding space, so a state that matches the address's city never hides a different city
       - key: no-location-or-city-never-stale
         text: a member with no Location, or an address with no city, is never stale
     provenance: [staleLocations]
@@ -265,9 +267,9 @@ behaviors:
     when: the Holiday Cards tab renders
     then:
       - key: year-picker-current-year
-        text: the year picker opens on the current year, or on the past year ?year= names, and cannot move past the current year
+        text: the year picker opens on the server's current year, or on the past year ?year= names, and cannot move past the server's current year whatever the browser's clock says
       - key: totals
-        text: totals show Sending, Addressed (of Sending), Sent and They sent
+        text: totals show Sending, Addressed (of Sending), Sent and They sent, counted from the same rows as the filter counts, and a change the server refuses is undone on screen
       - key: filters-with-counts
         text: All, Sending, Not sending, Needs address (Sending with no or a stale address) and They sent, I'm not filters each show a count and narrow the rows
       - key: row-shows-household
@@ -277,7 +279,7 @@ behaviors:
       - key: controls-save
         text: the Sending switch and the I sent and They sent checkboxes save the year's state
       - key: mark-all-sent-confirms-count
-        text: Mark all sent asks for confirmation stating how many households it marks, then marks I sent on every Sending household with an address
+        text: Mark all sent asks for confirmation stating how many households it marks, then marks I sent on every Sending household with an address; it is disabled while no household is left to mark
     serves: [OCC-001]
     provenance: [components/occasions/holiday-cards-tab.tsx]
 
@@ -292,6 +294,13 @@ behaviors:
         text: the search matches households by envelope name and contact name, and contacts in no household
       - key: logging-marks-they-sent
         text: logging a card on a match marks They sent for the year, creating a one-person household for a contact in none
+      - key: confirmation-belongs-to-year
+        text: the confirmation of a logged card disappears when the user moves to another year
+      - key: finds-new-contacts
+        text: a contact created or imported after an earlier search is found by the next search
+    waivers:
+      - then: finds-new-contacts
+        reason: E2E runs with a zero staleTime, so the stale search this item guards against cannot occur in the browser; the invalidation registry test in frontend/src/lib/__tests__/query-invalidation.test.ts proves contact:created and import:imported refresh household searches
     serves: [OCC-001]
     provenance: [components/occasions/log-card-search.tsx]
 
@@ -319,32 +328,34 @@ behaviors:
       - key: edits-name-contacts-address
         text: the drawer edits the envelope name, the linked contacts (added by search, removed by chip) and the address fields, prefilling the envelope name from the contacts while the user has not typed one
       - key: suggests-related-contacts
-        text: related contacts are suggested and can be added
+        text: related contacts are suggested and can be added, and a suggestion that belongs to another household says which household adding it moves it out of
       - key: offers-location-update
-        text: when the saved address's city differs from a linked contact's Location, the drawer offers to set that Location to the address's city and changes it only on that choice
+        text: when a save leaves a linked contact's Location naming another city than the saved address's, where it did not before, the drawer stays open on an offer to set that Location to the address's city, and changes it only on that choice; the form then holds the values as the server stored them
       - key: shows-history
         text: the drawer shows the household's I sent and They sent history by year
       - key: adds-existing-household
         text: from Add household, a search that matches an existing household offers to put that household on the viewed year's list as Sending instead of creating another
+      - key: drawer-is-modal
+        text: while the drawer is open it is modal; focus stays inside it, Escape closes only the drawer, and the page behind it ignores its own keyboard shortcuts
     serves: [OCC-001]
     provenance: [components/occasions/household-drawer.tsx]
 
   - id: OCC-022
-    title: At phone width the list is stacked cards
+    title: At phone width the list is stacked cards and every control is 44 px tall
     type: ux
     status: current
     surface: ui
     given: a phone-width viewport
-    when: the Holiday Cards tab renders
+    when: the Occasions page, the household drawer or the contact page's mailing address renders
     then:
       - key: rows-become-cards
         text: each household is a stacked card in place of a table row
       - key: controls-44px
-        text: every control on a card is at least 44 px tall
+        text: every control this feature adds is at least 44 px tall, including the Occasions tabs, the card controls and links, Create one from a contact, the drawer's Remove buttons and the contact page's shared household link
       - key: filters-scroll-horizontally
         text: the filters scroll horizontally in one row
     serves: [OCC-001]
-    provenance: [components/occasions/holiday-cards-tab.tsx]
+    provenance: [components/occasions/holiday-cards-tab.tsx, app/occasions/page.tsx, components/occasions/household-drawer.tsx, components/contacts/mailing-address.tsx]
 
   - id: OCC-023
     title: The contact page shows and edits the mailing address

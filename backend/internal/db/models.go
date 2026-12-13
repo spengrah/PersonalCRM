@@ -459,6 +459,7 @@ type HolidayCardEffective struct {
 	HouseholdID   uuid.UUID `json:"household_id"`
 	Year          int32     `json:"year"`
 	Sending       bool      `json:"sending"`
+	Planned       bool      `json:"planned"`
 	SendingChoice *bool     `json:"sending_choice"`
 	Sent          bool      `json:"sent"`
 	Received      bool      `json:"received"`

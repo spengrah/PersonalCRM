@@ -32,6 +32,19 @@ func (q *Queries) AddHouseholdMembers(ctx context.Context, arg AddHouseholdMembe
 	return err
 }
 
+const CountLiveContacts = `-- name: CountLiveContacts :one
+SELECT COUNT(*) FROM live_contact WHERE id = ANY($1::uuid[])
+`
+
+// How many of the given ids name live contacts; the caller compares it with
+// the number it asked about.
+func (q *Queries) CountLiveContacts(ctx context.Context, contactIds []uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, CountLiveContacts, contactIds)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const CreateHousehold = `-- name: CreateHousehold :one
 
 INSERT INTO household (envelope_name, address_1, address_2, city, state, zip, country)
@@ -79,7 +92,7 @@ func (q *Queries) CreateHousehold(ctx context.Context, arg CreateHouseholdParams
 }
 
 const GetHolidayCardEffective = `-- name: GetHolidayCardEffective :one
-SELECT household_id, year, sending, sending_choice, sent, received FROM holiday_card_effective
+SELECT household_id, year, sending, planned, sending_choice, sent, received FROM holiday_card_effective
 WHERE household_id = $1 AND year = $2
 `
 
@@ -97,6 +110,7 @@ func (q *Queries) GetHolidayCardEffective(ctx context.Context, arg GetHolidayCar
 		&i.HouseholdID,
 		&i.Year,
 		&i.Sending,
+		&i.Planned,
 		&i.SendingChoice,
 		&i.Sent,
 		&i.Received,
@@ -221,7 +235,7 @@ func (q *Queries) ListHolidayCardYear(ctx context.Context, year int32) ([]*ListH
 }
 
 const ListHouseholdCardHistory = `-- name: ListHouseholdCardHistory :many
-SELECT household_id, year, sending, sending_choice, sent, received FROM holiday_card_effective
+SELECT household_id, year, sending, planned, sending_choice, sent, received FROM holiday_card_effective
 WHERE household_id = $1 AND year <= $2
 ORDER BY year DESC
 `
@@ -245,6 +259,7 @@ func (q *Queries) ListHouseholdCardHistory(ctx context.Context, arg ListHousehol
 			&i.HouseholdID,
 			&i.Year,
 			&i.Sending,
+			&i.Planned,
 			&i.SendingChoice,
 			&i.Sent,
 			&i.Received,
@@ -312,11 +327,15 @@ SELECT DISTINCT
         WHEN a.predicate_key = 'parent_of' THEN 'parent_of'
         WHEN a.predicate_key = 'child_of' AND a.subject_node_id = member.id THEN 'parent_of'
         ELSE 'child_of'
-    END)::text AS relation
+    END)::text AS relation,
+    other_household.id AS other_household_id,
+    other_household.envelope_name AS other_envelope_name
 FROM household_member m
 JOIN live_contact member ON member.id = m.contact_id
 JOIN assertion a ON (a.subject_node_id = member.id OR a.object_node_id = member.id)
 JOIN live_contact other ON other.id = (CASE WHEN a.subject_node_id = member.id THEN a.object_node_id ELSE a.subject_node_id END)
+LEFT JOIN household_member other_member ON other_member.contact_id = other.id
+LEFT JOIN household other_household ON other_household.id = other_member.household_id
 WHERE m.household_id = $1
   AND a.predicate_key IN ('partner_of', 'parent_of', 'child_of')
   AND a.status = 'accepted'
@@ -336,17 +355,21 @@ type ListRelatedContactsForHouseholdParams struct {
 }
 
 type ListRelatedContactsForHouseholdRow struct {
-	MemberID   uuid.UUID `json:"member_id"`
-	MemberName string    `json:"member_name"`
-	ContactID  uuid.UUID `json:"contact_id"`
-	FullName   string    `json:"full_name"`
-	Relation   string    `json:"relation"`
+	MemberID          uuid.UUID  `json:"member_id"`
+	MemberName        string     `json:"member_name"`
+	ContactID         uuid.UUID  `json:"contact_id"`
+	FullName          string     `json:"full_name"`
+	Relation          string     `json:"relation"`
+	OtherHouseholdID  *uuid.UUID `json:"other_household_id"`
+	OtherEnvelopeName *string    `json:"other_envelope_name"`
 }
 
 // Live contacts outside the household that a member is related to by a
 // current accepted partner_of, parent_of or child_of edge. relation names what
 // the related contact is to the member. child_of is stored as parent_of with
-// the ends swapped, so both orientations of parent_of are read.
+// the ends swapped, so both orientations of parent_of are read. The related
+// contact's own household, when it has one, comes with it: adding the contact
+// moves it out of that household.
 func (q *Queries) ListRelatedContactsForHousehold(ctx context.Context, arg ListRelatedContactsForHouseholdParams) ([]*ListRelatedContactsForHouseholdRow, error) {
 	rows, err := q.db.Query(ctx, ListRelatedContactsForHousehold, arg.HouseholdID, arg.Now)
 	if err != nil {
@@ -362,6 +385,8 @@ func (q *Queries) ListRelatedContactsForHousehold(ctx context.Context, arg ListR
 			&i.ContactID,
 			&i.FullName,
 			&i.Relation,
+			&i.OtherHouseholdID,
+			&i.OtherEnvelopeName,
 		); err != nil {
 			return nil, err
 		}
@@ -373,105 +398,79 @@ func (q *Queries) ListRelatedContactsForHousehold(ctx context.Context, arg ListR
 	return items, nil
 }
 
-const LockHolidayCardYearHouseholds = `-- name: LockHolidayCardYearHouseholds :many
-SELECT id FROM household
-WHERE id IN (SELECT household_id FROM holiday_card WHERE year IN ($1::int, $1::int - 1))
-ORDER BY id
-FOR UPDATE
-`
-
-// Locks, in id order, every household with card state for the year or the
-// year before: the households Mark all sent can change. SetCard takes the
-// same household lock, so the two never overwrite each other.
-func (q *Queries) LockHolidayCardYearHouseholds(ctx context.Context, year int32) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, LockHolidayCardYearHouseholds, year)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const LockHousehold = `-- name: LockHousehold :one
-SELECT id FROM household WHERE id = $1 FOR UPDATE
-`
-
-// Serializes writers of one household's card rows and membership.
-func (q *Queries) LockHousehold(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, LockHousehold, id)
-	err := row.Scan(&id)
-	return id, err
-}
-
-const LockLiveContacts = `-- name: LockLiveContacts :many
+const LockLiveContact = `-- name: LockLiveContact :one
 SELECT id, full_name FROM contact
-WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
-ORDER BY id
+WHERE id = $1 AND deleted_at IS NULL
 FOR UPDATE
 `
 
-type LockLiveContactsRow struct {
+type LockLiveContactRow struct {
 	ID       uuid.UUID `json:"id"`
 	FullName string    `json:"full_name"`
 }
 
-// Locks the live contacts among the given ids, in id order, and returns them.
-// A membership write holds these locks, so a soft delete or merge of one of
-// the contacts waits for it, or has committed and leaves the contact out.
-func (q *Queries) LockLiveContacts(ctx context.Context, contactIds []uuid.UUID) ([]*LockLiveContactsRow, error) {
-	rows, err := q.db.Query(ctx, LockLiveContacts, contactIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []*LockLiveContactsRow{}
-	for rows.Next() {
-		var i LockLiveContactsRow
-		if err := rows.Scan(&i.ID, &i.FullName); err != nil {
-			return nil, err
-		}
-		items = append(items, &i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// Locks a live contact and returns its name. Creating a contact's first
+// household holds it, so two first writes for one contact make one household.
+func (q *Queries) LockLiveContact(ctx context.Context, id uuid.UUID) (*LockLiveContactRow, error) {
+	row := q.db.QueryRow(ctx, LockLiveContact, id)
+	var i LockLiveContactRow
+	err := row.Scan(&i.ID, &i.FullName)
+	return &i, err
 }
 
 const MarkAllHolidayCardsSent = `-- name: MarkAllHolidayCardsSent :execrows
-INSERT INTO holiday_card (household_id, year, sending, sent)
-SELECT e.household_id, e.year, TRUE, TRUE
+INSERT INTO holiday_card (household_id, year, sent)
+SELECT e.household_id, e.year, TRUE
 FROM holiday_card_effective e
 JOIN household h ON h.id = e.household_id
 WHERE e.year = $1 AND e.sending AND h.has_address AND NOT e.sent
-  AND e.household_id = ANY($2::uuid[])
-ON CONFLICT (household_id, year) DO UPDATE SET sending = TRUE, sent = TRUE, updated_at = NOW()
+ON CONFLICT (household_id, year) DO UPDATE SET sent = TRUE, updated_at = NOW()
 `
 
-type MarkAllHolidayCardsSentParams struct {
-	Year         int32       `json:"year"`
-	HouseholdIds []uuid.UUID `json:"household_ids"`
-}
-
-// Marks I sent on every household among the given ids that is Sending for
-// the year and has an address. The caller passes the households it locked.
-func (q *Queries) MarkAllHolidayCardsSent(ctx context.Context, arg MarkAllHolidayCardsSentParams) (int64, error) {
-	result, err := q.db.Exec(ctx, MarkAllHolidayCardsSent, arg.Year, arg.HouseholdIds)
+// Marks I sent on every household that is Sending for the year, has an
+// address and is not yet marked. It records no Sending choice.
+func (q *Queries) MarkAllHolidayCardsSent(ctx context.Context, year int32) (int64, error) {
+	result, err := q.db.Exec(ctx, MarkAllHolidayCardsSent, year)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const PatchHolidayCard = `-- name: PatchHolidayCard :exec
+INSERT INTO holiday_card AS hc (household_id, year, sending, sent, received)
+VALUES (
+    $1, $2, $3::boolean,
+    COALESCE($4::boolean, FALSE) AND $3::boolean IS DISTINCT FROM FALSE,
+    COALESCE($5::boolean, FALSE)
+)
+ON CONFLICT (household_id, year) DO UPDATE SET
+    sending = COALESCE($3::boolean, hc.sending),
+    sent = CASE WHEN $3::boolean IS FALSE THEN FALSE
+                ELSE COALESCE($4::boolean, hc.sent) END,
+    received = COALESCE($5::boolean, hc.received),
+    updated_at = NOW()
+`
+
+type PatchHolidayCardParams struct {
+	HouseholdID uuid.UUID `json:"household_id"`
+	Year        int32     `json:"year"`
+	Sending     *bool     `json:"sending"`
+	Sent        *bool     `json:"sent"`
+	Received    *bool     `json:"received"`
+}
+
+// Applies a patch to a household's card row for a year in one statement; a
+// NULL field leaves that field as it is. Turning Sending off clears I sent.
+func (q *Queries) PatchHolidayCard(ctx context.Context, arg PatchHolidayCardParams) error {
+	_, err := q.db.Exec(ctx, PatchHolidayCard,
+		arg.HouseholdID,
+		arg.Year,
+		arg.Sending,
+		arg.Sent,
+		arg.Received,
+	)
+	return err
 }
 
 const RemoveHouseholdMembersNotIn = `-- name: RemoveHouseholdMembersNotIn :exec
@@ -702,33 +701,4 @@ func (q *Queries) UpdateHouseholdAddress(ctx context.Context, arg UpdateHousehol
 		&i.UpdatedAt,
 	)
 	return &i, err
-}
-
-const UpsertHolidayCard = `-- name: UpsertHolidayCard :exec
-INSERT INTO holiday_card (household_id, year, sending, sent, received)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (household_id, year) DO UPDATE SET
-    sending = EXCLUDED.sending,
-    sent = EXCLUDED.sent,
-    received = EXCLUDED.received,
-    updated_at = NOW()
-`
-
-type UpsertHolidayCardParams struct {
-	HouseholdID uuid.UUID `json:"household_id"`
-	Year        int32     `json:"year"`
-	Sending     *bool     `json:"sending"`
-	Sent        bool      `json:"sent"`
-	Received    bool      `json:"received"`
-}
-
-func (q *Queries) UpsertHolidayCard(ctx context.Context, arg UpsertHolidayCardParams) error {
-	_, err := q.db.Exec(ctx, UpsertHolidayCard,
-		arg.HouseholdID,
-		arg.Year,
-		arg.Sending,
-		arg.Sent,
-		arg.Received,
-	)
-	return err
 }

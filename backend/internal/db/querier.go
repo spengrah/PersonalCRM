@@ -326,6 +326,9 @@ type Querier interface {
 	// end-to-end test to verify Stage 3 created the row the staging
 	// table's interaction_id points to.
 	CountInteractionsByIDContactAndSource(ctx context.Context, arg CountInteractionsByIDContactAndSourceParams) (int64, error)
+	// How many of the given ids name live contacts; the caller compares it with
+	// the number it asked about.
+	CountLiveContacts(ctx context.Context, contactIds []uuid.UUID) (int64, error)
 	// Reports whether the message is ALREADY staged against a contact, so the
 	// unmatched insert path can decline rather than mint the duplicate pair with
 	// nothing to tombstone it. O(1) on idx_comms_message_dedup.
@@ -1743,7 +1746,9 @@ type Querier interface {
 	// Live contacts outside the household that a member is related to by a
 	// current accepted partner_of, parent_of or child_of edge. relation names what
 	// the related contact is to the member. child_of is stored as parent_of with
-	// the ends swapped, so both orientations of parent_of are read.
+	// the ends swapped, so both orientations of parent_of are read. The related
+	// contact's own household, when it has one, comes with it: adding the contact
+	// moves it out of that household.
 	ListRelatedContactsForHousehold(ctx context.Context, arg ListRelatedContactsForHouseholdParams) ([]*ListRelatedContactsForHouseholdRow, error)
 	// Every live review with the reviewed outcome's judgment, for the export.
 	ListReviewRecords(ctx context.Context, arg ListReviewRecordsParams) ([]*ListReviewRecordsRow, error)
@@ -1914,25 +1919,18 @@ type Querier interface {
 	// committed interaction would be missed. Returns db.ErrNotFound (pgx.ErrNoRows)
 	// when the contact was soft-deleted.
 	LockContactForDateRecompute(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	// Locks, in id order, every household with card state for the year or the
-	// year before: the households Mark all sent can change. SetCard takes the
-	// same household lock, so the two never overwrite each other.
-	LockHolidayCardYearHouseholds(ctx context.Context, year int32) ([]uuid.UUID, error)
-	// Serializes writers of one household's card rows and membership.
-	LockHousehold(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	// Locks the live contacts among the given ids, in id order, and returns them.
-	// A membership write holds these locks, so a soft delete or merge of one of
-	// the contacts waits for it, or has committed and leaves the contact out.
-	LockLiveContacts(ctx context.Context, contactIds []uuid.UUID) ([]*LockLiveContactsRow, error)
+	// Locks a live contact and returns its name. Creating a contact's first
+	// household holds it, so two first writes for one contact make one household.
+	LockLiveContact(ctx context.Context, id uuid.UUID) (*LockLiveContactRow, error)
 	// Returns the owning contact_id for a method id, regardless of which contact
 	// owns it. This is what separates "this id belongs to another contact" (404 --
 	// a method id is not a capability) from "this id does not exist at all"
 	// (a removal succeeds as a no-op, so a retried removal is idempotent). Those
 	// two cases are indistinguishable from one contact's pre-state alone.
 	LookupContactMethodOwner(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
-	// Marks I sent on every household among the given ids that is Sending for
-	// the year and has an address. The caller passes the households it locked.
-	MarkAllHolidayCardsSent(ctx context.Context, arg MarkAllHolidayCardsSentParams) (int64, error)
+	// Marks I sent on every household that is Sending for the year, has an
+	// address and is not yet marked. It records no Sending choice.
+	MarkAllHolidayCardsSent(ctx context.Context, year int32) (int64, error)
 	// Single-statement batch mark for the action=ignore ("Not a person")
 	// resolve path: every live unmatched sibling for the token flips to
 	// 'ignored'. No crm_contact_id is set. Same predicate as the other two
@@ -2096,6 +2094,9 @@ type Querier interface {
 	// generated return is interface{}; the repository type-asserts time.Time and
 	// maps NULL/nil to a nil *time.Time ("no due jobs").
 	OldestDueRiverJobScheduledAt(ctx context.Context, now time.Time) (interface{}, error)
+	// Applies a patch to a household's card row for a year in one statement; a
+	// NULL field leaves that field as it is. Turning Sending off clears I sent.
+	PatchHolidayCard(ctx context.Context, arg PatchHolidayCardParams) error
 	// Sets is_primary on one named row of one contact. Added rather than reusing
 	// SetContactMethodPrimary, which matches by method id alone and is used by
 	// enrichment — changing it would move enrichment behavior.
@@ -3646,7 +3647,6 @@ type Querier interface {
 	// Application-layer regex enforces lowercase 64-char hex on write;
 	// this query stores the value verbatim.
 	UpsertExternalContact(ctx context.Context, arg UpsertExternalContactParams) (*ExternalContact, error)
-	UpsertHolidayCard(ctx context.Context, arg UpsertHolidayCardParams) error
 	UpsertIdentity(ctx context.Context, arg UpsertIdentityParams) (*ExternalIdentity, error)
 	// Records the user's label of a clearing decision (a commitment's message of a
 	// thread at a cut-off), replacing the decision's earlier label.
