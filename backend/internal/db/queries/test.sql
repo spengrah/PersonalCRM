@@ -4,6 +4,11 @@
 -- name: DeleteContactsByNamePrefix :execrows
 DELETE FROM contact WHERE full_name LIKE sqlc.arg(prefix)::text || '%';
 
+-- name: DeleteHouseholdsByEnvelopePrefix :execrows
+-- Households a test created carry its prefix in the envelope name; deleting
+-- one cascades its members and card rows.
+DELETE FROM household WHERE envelope_name LIKE sqlc.arg(prefix)::text || '%';
+
 -- name: DeleteExternalContactsByDisplayNamePrefix :execrows
 DELETE FROM external_contact WHERE display_name LIKE sqlc.arg(prefix)::text || '%';
 
@@ -1055,6 +1060,9 @@ TRUNCATE TABLE
     external_identity,
     external_sync_log,
     external_sync_state,
+    holiday_card,
+    household,
+    household_member,
     interaction,
     interaction_node,
     job_exec_sample,

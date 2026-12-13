@@ -661,24 +661,24 @@ func TestMergeAssertions_Integration(t *testing.T) {
 		loser := h.seedPerson(t, ctx, gen.Prefix(), "loser")
 		winner := h.seedPerson(t, ctx, gen.Prefix(), "winner")
 
-		// Winner: an ACCEPTED home_address("Y") AND a PROPOSED home_address("X")
+		// Winner: an ACCEPTED job_title("Y") AND a PROPOSED job_title("X")
 		// (ForceConfirm routes X to proposed; proposed does not supersede accepted, so
 		// both coexist on the single-card slot). The merge must end with exactly ONE
 		// current accepted value, NOT both X and Y accepted.
-		winAcceptedY, err := h.svc.Assert(ctx, textFactReq(winner, "home_address", gen.Prefix()+"Y", gen.Prefix(), "wy"))
+		winAcceptedY, err := h.svc.Assert(ctx, textFactReq(winner, "job_title", gen.Prefix()+"Y", gen.Prefix(), "wy"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, winAcceptedY.ID)
 		require.Equal(t, repository.AssertionStatusAccepted, winAcceptedY.Status)
-		winReq := textFactReq(winner, "home_address", gen.Prefix()+"X", gen.Prefix(), "wx")
+		winReq := textFactReq(winner, "job_title", gen.Prefix()+"X", gen.Prefix(), "wx")
 		winReq.ForceConfirm = true
 		winProposed, err := h.svc.Assert(ctx, winReq)
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, winProposed.ID)
 		require.Equal(t, repository.AssertionStatusProposed, winProposed.Status)
 
-		// Loser: an ACCEPTED home_address("X") (same value + year bucket as winner's
+		// Loser: an ACCEPTED job_title("X") (same value + year bucket as winner's
 		// proposed X → same proposition key).
-		loserAccepted, err := h.svc.Assert(ctx, textFactReq(loser, "home_address", gen.Prefix()+"X", gen.Prefix(), "l"))
+		loserAccepted, err := h.svc.Assert(ctx, textFactReq(loser, "job_title", gen.Prefix()+"X", gen.Prefix(), "l"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, loserAccepted.ID)
 		require.Equal(t, repository.AssertionStatusAccepted, loserAccepted.Status)
@@ -698,7 +698,7 @@ func TestMergeAssertions_Integration(t *testing.T) {
 		priorY, err := h.assertionRepo.GetAssertion(ctx, winAcceptedY.ID)
 		require.NoError(t, err)
 		assert.Equal(t, repository.AssertionStatusSuperseded, priorY.Status, "the winner's other accepted Y is superseded")
-		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, winner, "home_address", nowMicro())
+		cur, err := h.assertionRepo.GetCurrentAccepted(ctx, winner, "job_title", nowMicro())
 		require.NoError(t, err)
 		assert.Equal(t, loserAccepted.ID, cur.ID, "exactly one current accepted value: the X survivor")
 	})
@@ -770,7 +770,7 @@ func TestMergeAssertions_Integration(t *testing.T) {
 		c := h.seedPerson(t, ctx, gen.Prefix(), "C")
 
 		// A fact on A, so the subject moves A→B→C (a fact has no object to canonicalize).
-		fact, err := h.svc.Assert(ctx, textFactReq(a, "home_address", gen.Prefix()+"addr", gen.Prefix(), "addr"))
+		fact, err := h.svc.Assert(ctx, textFactReq(a, "job_title", gen.Prefix()+"addr", gen.Prefix(), "addr"))
 		require.NoError(t, err)
 		h.cleanupAssertionEvents(t, ctx, fact.ID)
 

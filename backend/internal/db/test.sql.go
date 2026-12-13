@@ -350,6 +350,20 @@ func (q *Queries) DeleteExternalIdentitiesBySourceID(ctx context.Context, source
 	return result.RowsAffected(), nil
 }
 
+const DeleteHouseholdsByEnvelopePrefix = `-- name: DeleteHouseholdsByEnvelopePrefix :execrows
+DELETE FROM household WHERE envelope_name LIKE $1::text || '%'
+`
+
+// Households a test created carry its prefix in the envelope name; deleting
+// one cascades its members and card rows.
+func (q *Queries) DeleteHouseholdsByEnvelopePrefix(ctx context.Context, prefix string) (int64, error) {
+	result, err := q.db.Exec(ctx, DeleteHouseholdsByEnvelopePrefix, prefix)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const DeleteInteractionsByContactAndSource = `-- name: DeleteInteractionsByContactAndSource :execrows
 DELETE FROM interaction WHERE contact_id = $1 AND source = $2
 `
@@ -623,6 +637,9 @@ TRUNCATE TABLE
     external_identity,
     external_sync_log,
     external_sync_state,
+    holiday_card,
+    household,
+    household_member,
     interaction,
     interaction_node,
     job_exec_sample,

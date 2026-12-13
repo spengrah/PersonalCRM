@@ -49,6 +49,9 @@ type Querier interface {
 	// commit/rollback.
 	AcquireVenueContainerLock(ctx context.Context, lockKey string) error
 	AddContactTag(ctx context.Context, arg AddContactTagParams) error
+	// Puts each listed live contact in the household, moving it out of any other
+	// household it belonged to.
+	AddHouseholdMembers(ctx context.Context, arg AddHouseholdMembersParams) error
 	// Token-fenced AND predecessor-fenced. The phase = @from predicate is what
 	// stops a mistaken or future caller skipping the download or the receipt: only
 	// the five legal edges (recorded -> downloaded -> projected -> acked ->
@@ -317,6 +320,9 @@ type Querier interface {
 	// end-to-end test to verify Stage 3 created the row the staging
 	// table's interaction_id points to.
 	CountInteractionsByIDContactAndSource(ctx context.Context, arg CountInteractionsByIDContactAndSourceParams) (int64, error)
+	// How many of the given ids name live contacts; the caller compares it with
+	// the number it asked about.
+	CountLiveContacts(ctx context.Context, contactIds []uuid.UUID) (int64, error)
 	// Reports whether the message is ALREADY staged against a contact, so the
 	// unmatched insert path can decline rather than mint the duplicate pair with
 	// nothing to tombstone it. O(1) on idx_comms_message_dedup.
@@ -441,6 +447,8 @@ type Querier interface {
 	// reads join node and filter node.deleted_at IS NULL; an entity whose node has
 	// been merged/soft-deleted drops from these reads.
 	CreateEntity(ctx context.Context, arg CreateEntityParams) (*Entity, error)
+	// Households, their members, and per-year holiday card state (migration 109).
+	CreateHousehold(ctx context.Context, arg CreateHouseholdParams) (*Household, error)
 	CreateInteraction(ctx context.Context, arg CreateInteractionParams) (*Interaction, error)
 	CreateJudgment(ctx context.Context, arg CreateJudgmentParams) error
 	CreateJudgmentAppearance(ctx context.Context, arg CreateJudgmentAppearanceParams) (int64, error)
@@ -560,6 +568,9 @@ type Querier interface {
 	// runs.
 	DeleteExternalIdentitiesBySource(ctx context.Context, source string) (int64, error)
 	DeleteExternalIdentitiesBySourceID(ctx context.Context, sourceID *string) (int64, error)
+	// Households a test created carry its prefix in the envelope name; deleting
+	// one cascades its members and card rows.
+	DeleteHouseholdsByEnvelopePrefix(ctx context.Context, prefix string) (int64, error)
 	DeleteIdentitiesForContact(ctx context.Context, contactID *uuid.UUID) error
 	DeleteIdentity(ctx context.Context, id uuid.UUID) error
 	// Test teardown — drops interactions seeded by a test under the given
@@ -950,6 +961,12 @@ type Querier interface {
 	GetExternalContactForUpdate(ctx context.Context, id uuid.UUID) (*ExternalContact, error)
 	GetFlagClearingFloor(ctx context.Context, methodKey string) (float64, error)
 	GetFlagDisplayThreshold(ctx context.Context, arg GetFlagDisplayThresholdParams) (float64, error)
+	// One household's effective card state for a year. No row means the household
+	// is not on that year's list.
+	GetHolidayCardEffective(ctx context.Context, arg GetHolidayCardEffectiveParams) (*HolidayCardEffective, error)
+	GetHousehold(ctx context.Context, id uuid.UUID) (*Household, error)
+	// The household a live contact belongs to.
+	GetHouseholdForContact(ctx context.Context, contactID uuid.UUID) (*Household, error)
 	// External identity queries for cross-platform contact identity matching
 	GetIdentityByID(ctx context.Context, id uuid.UUID) (*ExternalIdentity, error)
 	GetIdentityByIdentifier(ctx context.Context, arg GetIdentityByIdentifierParams) (*ExternalIdentity, error)
@@ -1533,6 +1550,12 @@ type Querier interface {
 	// Each group-chat message key with every observation holding a copy of it: a
 	// group message is stored once per member contact.
 	ListGroupChatMessageCopies(ctx context.Context) ([]*ListGroupChatMessageCopiesRow, error)
+	// The households on one year's list, with last year's card state.
+	ListHolidayCardYear(ctx context.Context, year int32) ([]*ListHolidayCardYearRow, error)
+	// One household's card state for every year up to the given one, newest first.
+	ListHouseholdCardHistory(ctx context.Context, arg ListHouseholdCardHistoryParams) ([]*HolidayCardEffective, error)
+	// The live contacts of the given households, ordered by name.
+	ListHouseholdMembers(ctx context.Context, householdIds []uuid.UUID) ([]*ListHouseholdMembersRow, error)
 	ListIdentitiesBySource(ctx context.Context, arg ListIdentitiesBySourceParams) ([]*ExternalIdentity, error)
 	ListIdentitiesForContact(ctx context.Context, contactID *uuid.UUID) ([]*ExternalIdentity, error)
 	// Every node of the alias tree that holds node_id, each with its own alias
@@ -1711,6 +1734,11 @@ type Querier interface {
 	// locators that referenced it).
 	ListProvenanceBySource(ctx context.Context, arg ListProvenanceBySourceParams) ([]*AssertionProvenance, error)
 	ListRecentSyncLogs(ctx context.Context, limit int32) ([]*ExternalSyncLog, error)
+	// Live contacts outside the household that a member is related to by a
+	// current accepted partner_of, parent_of or child_of edge. relation names what
+	// the related contact is to the member. child_of is stored as parent_of with
+	// the ends swapped, so both orientations of parent_of are read.
+	ListRelatedContactsForHousehold(ctx context.Context, arg ListRelatedContactsForHouseholdParams) ([]*ListRelatedContactsForHouseholdRow, error)
 	// Every live review with the reviewed outcome's judgment, for the export.
 	ListReviewRecords(ctx context.Context, arg ListReviewRecordsParams) ([]*ListReviewRecordsRow, error)
 	// The historical and scheduled runs of the given methods, newest first.
@@ -1880,12 +1908,17 @@ type Querier interface {
 	// committed interaction would be missed. Returns db.ErrNotFound (pgx.ErrNoRows)
 	// when the contact was soft-deleted.
 	LockContactForDateRecompute(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Serializes writers of one household's card rows and membership.
+	LockHousehold(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Returns the owning contact_id for a method id, regardless of which contact
 	// owns it. This is what separates "this id belongs to another contact" (404 --
 	// a method id is not a capability) from "this id does not exist at all"
 	// (a removal succeeds as a no-op, so a retried removal is idempotent). Those
 	// two cases are indistinguishable from one contact's pre-state alone.
 	LookupContactMethodOwner(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Marks I sent on every household that is Sending for the year and has an
+	// address.
+	MarkAllHolidayCardsSent(ctx context.Context, year int32) (int64, error)
 	// Single-statement batch mark for the action=ignore ("Not a person")
 	// resolve path: every live unmatched sibling for the token flips to
 	// 'ignored'. No crm_contact_id is set. Same predicate as the other two
@@ -2076,6 +2109,7 @@ type Querier interface {
 	// @notification MUST already have InitialHistBootstrapInlinePayload nil'd.
 	RecordWhatsAppHistoryNotification(ctx context.Context, arg RecordWhatsAppHistoryNotificationParams) (uuid.UUID, error)
 	RemoveContactTag(ctx context.Context, arg RemoveContactTagParams) error
+	RemoveHouseholdMembersNotIn(ctx context.Context, arg RemoveHouseholdMembersNotInParams) error
 	// Replace source contact ID with target contact ID in calendar event matched_contact_ids array
 	// Uses array_replace for efficient in-place replacement
 	ReplaceContactInCalendarEvents(ctx context.Context, arg ReplaceContactInCalendarEventsParams) error
@@ -2209,6 +2243,11 @@ type Querier interface {
 	// Token-fenced. Zero rows means the lease moved on and the caller must abandon
 	// the chunk without writing further state.
 	SaveWhatsAppHistoryCheckpoint(ctx context.Context, arg SaveWhatsAppHistoryCheckpointParams) (int64, error)
+	// Live contacts whose name contains the term, with the household each
+	// belongs to, if any.
+	SearchContactsWithHousehold(ctx context.Context, arg SearchContactsWithHouseholdParams) ([]*SearchContactsWithHouseholdRow, error)
+	// Households whose envelope name or a live member's name contains the term.
+	SearchHouseholds(ctx context.Context, arg SearchHouseholdsParams) ([]*SearchHouseholdsRow, error)
 	// Seeds an external_sync_state row at caller-supplied next_sync_at.
 	// Used by scheduler-exclusion tests to plant a push-strategy row whose
 	// next_sync_at is due, then assert ListDueAccounts skips it.
@@ -3339,6 +3378,10 @@ type Querier interface {
 	// These queries support merging one contact (source) into another (target)
 	// Transfer contact methods from source to target contact
 	TransferContactMethods(ctx context.Context, arg TransferContactMethodsParams) error
+	// A merge carries the source's membership to the target when the target has
+	// none. Otherwise the target keeps its own, and the source's row goes when the
+	// source is soft-deleted.
+	TransferHouseholdMembershipForMerge(ctx context.Context, arg TransferHouseholdMembershipForMergeParams) error
 	// Transfer interactions from source to target contact (includes soft-deleted for audit trail)
 	TransferInteractions(ctx context.Context, arg TransferInteractionsParams) error
 	// Transfer notes from source to target contact
@@ -3434,6 +3477,8 @@ type Querier interface {
 	// match state mutated. A tombstoned row is invisible to every read
 	// path; writes should be invisible too.
 	UpdateExternalContactMatch(ctx context.Context, arg UpdateExternalContactMatchParams) (*ExternalContact, error)
+	UpdateHousehold(ctx context.Context, arg UpdateHouseholdParams) (*Household, error)
+	UpdateHouseholdAddress(ctx context.Context, arg UpdateHouseholdAddressParams) (*Household, error)
 	UpdateIdentityMessageCount(ctx context.Context, arg UpdateIdentityMessageCountParams) (*ExternalIdentity, error)
 	// Promote an outbound interaction to mutual when a reply arrives (in-place update)
 	UpdateInteractionDirection(ctx context.Context, arg UpdateInteractionDirectionParams) (*Interaction, error)
@@ -3587,6 +3632,7 @@ type Querier interface {
 	// Application-layer regex enforces lowercase 64-char hex on write;
 	// this query stores the value verbatim.
 	UpsertExternalContact(ctx context.Context, arg UpsertExternalContactParams) (*ExternalContact, error)
+	UpsertHolidayCard(ctx context.Context, arg UpsertHolidayCardParams) error
 	UpsertIdentity(ctx context.Context, arg UpsertIdentityParams) (*ExternalIdentity, error)
 	// Records the user's label of a clearing decision (a commitment's message of a
 	// thread at a cut-off), replacing the decision's earlier label.

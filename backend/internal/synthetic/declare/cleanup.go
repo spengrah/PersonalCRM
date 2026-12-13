@@ -654,6 +654,11 @@ func runLadder(
 	step("contacts", func() (int64, error) {
 		return support.DeleteContactsByIds(ctx, contactIDs)
 	})
+	// A household created through the product from a namespace contact carries
+	// the namespace prefix in its envelope name.
+	step("households", func() (int64, error) {
+		return support.DeleteHouseholdsByEnvelopePrefix(ctx, prefix)
+	})
 	// The assertion→node FK is RESTRICT, so assertions go before the nodes.
 	step("assertions", func() (int64, error) {
 		var total int64

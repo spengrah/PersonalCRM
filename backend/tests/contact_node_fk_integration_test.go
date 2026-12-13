@@ -153,7 +153,7 @@ func TestHardDeleteContact_LeavesNoOrphanNode(t *testing.T) {
 		value := "pinned"
 		_, err = assertionRepo.InsertAssertion(ctx, repository.InsertAssertionParams{
 			SubjectNodeID:  contact.ID,
-			PredicateKey:   "home_address",
+			PredicateKey:   "job_title",
 			ValueText:      &value,
 			KnowledgeFrom:  accelerated.GetCurrentTime().UTC(),
 			Confidence:     80,

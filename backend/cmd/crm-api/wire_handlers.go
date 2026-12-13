@@ -1,6 +1,7 @@
 package main
 
 import (
+	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/api/handlers"
 	"personal-crm/backend/internal/config"
 	"personal-crm/backend/internal/db"
@@ -25,6 +26,7 @@ type coreHandlers struct {
 	System            *handlers.SystemHandler
 	Rematch           *handlers.RematchHandler
 	ContactMethod     *handlers.ContactMethodHandler
+	Household         *handlers.HouseholdHandler
 }
 
 // buildCoreHandlers constructs the contact / note / interaction / interaction
@@ -91,5 +93,6 @@ func buildCoreHandlers(
 		System:            handlers.NewSystemHandler(contactRepo, cfg.Runtime),
 		Rematch:           handlers.NewRematchHandler(rematchService, contactService),
 		ContactMethod:     handlers.NewContactMethodHandler(contactMethodService),
+		Household:         handlers.NewHouseholdHandler(service.NewHouseholdService(database, contactService, accelerated.GetCurrentTime)),
 	}
 }

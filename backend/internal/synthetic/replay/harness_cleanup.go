@@ -282,6 +282,12 @@ func (h *Harness) cleanup(ctx context.Context) error {
 		_, err := h.support.DeleteContactsByIds(ctx, c.contactIDs)
 		return err
 	})
+	// 13-post. households a test created from namespace contacts, by envelope
+	// prefix; members and card rows cascade.
+	step("household", func() error {
+		_, err := h.support.DeleteHouseholdsByEnvelopePrefix(ctx, prefix)
+		return err
+	})
 	// 13a-pre2. relationship_signal on the seeded nodes: relationship_signal has no
 	// deleted_at and its subject_node_id → node FK is NO ACTION, so any signal a
 	// profile seeded MUST be deleted BEFORE the person/entity node deletes below.

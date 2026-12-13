@@ -792,7 +792,17 @@ func (r *SyntheticSupportRepository) CleanupByPrefix(ctx context.Context, escape
 	}
 	res.DeletedContacts = deletedContacts
 
+	if _, err := r.queries.DeleteHouseholdsByEnvelopePrefix(ctx, escapedPrefix); err != nil {
+		return res, err
+	}
+
 	return res, nil
+}
+
+// DeleteHouseholdsByEnvelopePrefix removes the households whose envelope name
+// carries the prefix, with their members and card rows.
+func (r *SyntheticSupportRepository) DeleteHouseholdsByEnvelopePrefix(ctx context.Context, prefix string) (int64, error) {
+	return r.queries.DeleteHouseholdsByEnvelopePrefix(ctx, prefix)
 }
 
 // --- reset integration test support (clone DB only) ------------------------

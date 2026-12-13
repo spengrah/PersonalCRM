@@ -49,7 +49,6 @@ type expectedCuratedPredicate struct {
 // row's full field set matches.
 var expectedCuratedCatalog = map[string]expectedCuratedPredicate{
 	"lives_in":         {"edge", "person", "place", "", "single", false, "", "mutable", i32p(2190), nil, 60, "auto-if-confident", "year"},
-	"home_address":     {"fact", "person", "", "text", "single", false, "", "mutable", i32p(2190), nil, 45, "auto-if-confident", "year"},
 	"works_at":         {"edge", "person", "organization", "", "single", false, "", "mutable", i32p(1460), nil, 60, "auto-if-confident", "year"},
 	"job_title":        {"fact", "person", "", "text", "single", false, "", "mutable", i32p(1095), nil, 45, "auto-if-confident", "year"},
 	"birthday":         {"fact", "person", "", "date", "single", false, "", "permanent", nil, nil, 85, "auto-if-confident", "none"},

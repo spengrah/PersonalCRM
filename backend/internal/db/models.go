@@ -446,6 +446,44 @@ type GcalOrphanNode struct {
 	NodeID    uuid.UUID `json:"node_id"`
 }
 
+type HolidayCard struct {
+	HouseholdID uuid.UUID `json:"household_id"`
+	Year        int32     `json:"year"`
+	Sending     *bool     `json:"sending"`
+	Sent        bool      `json:"sent"`
+	Received    bool      `json:"received"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type HolidayCardEffective struct {
+	HouseholdID   uuid.UUID `json:"household_id"`
+	Year          int32     `json:"year"`
+	Sending       bool      `json:"sending"`
+	SendingChoice *bool     `json:"sending_choice"`
+	Sent          bool      `json:"sent"`
+	Received      bool      `json:"received"`
+}
+
+type Household struct {
+	ID           uuid.UUID `json:"id"`
+	EnvelopeName string    `json:"envelope_name"`
+	Address1     string    `json:"address_1"`
+	Address2     string    `json:"address_2"`
+	City         string    `json:"city"`
+	State        string    `json:"state"`
+	Zip          string    `json:"zip"`
+	Country      string    `json:"country"`
+	HasAddress   bool      `json:"has_address"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type HouseholdMember struct {
+	ContactID   uuid.UUID `json:"contact_id"`
+	HouseholdID uuid.UUID `json:"household_id"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type Interaction struct {
 	ID                uuid.UUID  `json:"id"`
 	ContactID         uuid.UUID  `json:"contact_id"`

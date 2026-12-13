@@ -429,6 +429,7 @@ func run() int {
 		Judgments:                judgments,
 		NoteHandler:              noteHandler,
 		ContactMethodHandler:     handlersCore.ContactMethod,
+		HouseholdHandler:         handlersCore.Household,
 		RematchHandler:           rematchHandler,
 		StalenessHandler:         stalenessHandler,
 		SystemHandler:            systemHandler,
