@@ -80,6 +80,8 @@ behaviors:
         text: the default is derived when read; nothing copies rows into a new year
       - key: list-membership
         text: the year's list holds every household with card state for Y or marked I sent in Y-1
+      - key: create-with-year-sending
+        text: a household created for a year is Sending for that year, written in the transaction that creates it
     provenance: [holiday_card_effective, ListHolidayCardYear]
 
   - id: OCC-006
@@ -181,6 +183,8 @@ behaviors:
         text: saving a household address never changes a contact's Location
       - key: adopt-sets-location-to-city
         text: adopting the address's city sets the member's Location to "City, State" (or City alone) through the contact knowledge write path
+      - key: offer-must-match-city
+        text: adopting names the Location the user was offered, and writes nothing when that is no longer the address's city
     provenance: [HouseholdService.AdoptAddressCity, ContactService.SetLocation]
 
   - id: OCC-013
@@ -244,6 +248,8 @@ behaviors:
         text: logging a received card that names neither or both of a household and a contact is a validation error
       - key: location-offer-member-only
         text: adopting the address's city for a contact outside the household is not found
+      - key: stale-location-offer-conflicts
+        text: adopting a Location that is no longer the address's city is a conflict
     provenance: [HouseholdHandler, respondHouseholdError]
 
   # --- Holiday Cards tab ---
@@ -316,6 +322,8 @@ behaviors:
         text: when the saved address's city differs from a linked contact's Location, the drawer offers to set that Location to the address's city and changes it only on that choice
       - key: shows-history
         text: the drawer shows the household's I sent and They sent history by year
+      - key: adds-existing-household
+        text: from Add household, a search that matches an existing household offers to put that household on the viewed year's list as Sending instead of creating another
     serves: [OCC-001]
     provenance: [components/occasions/household-drawer.tsx]
 

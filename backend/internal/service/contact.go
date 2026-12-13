@@ -650,6 +650,11 @@ func (s *ContactService) SetLocation(ctx context.Context, id uuid.UUID, location
 		return errors.New("set location: knowledge writer not wired (pass assertSvc+knowledgeCache to NewContactService)")
 	}
 	return pgx.BeginTxFunc(ctx, s.database.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		// The contact lock comes before the assertion's slot lock, in the order
+		// a profile edit takes them, so the two cannot deadlock.
+		if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
+			return err
+		}
 		existing, err := repository.NewContactRepository(db.New(tx)).GetContact(ctx, id)
 		if err != nil {
 			return err

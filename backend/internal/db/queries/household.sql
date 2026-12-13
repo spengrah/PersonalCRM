@@ -53,10 +53,23 @@ JOIN live_contact c ON c.id = m.contact_id
 WHERE m.household_id = ANY(sqlc.arg(household_ids)::uuid[])
 ORDER BY m.household_id, lower(c.full_name), c.id;
 
--- name: CountLiveContacts :one
--- How many of the given ids name live contacts; the caller compares it with
--- the number it asked about.
-SELECT COUNT(*) FROM live_contact WHERE id = ANY(sqlc.arg(contact_ids)::uuid[]);
+-- name: LockLiveContacts :many
+-- Locks the live contacts among the given ids, in id order, and returns them.
+-- A membership write holds these locks, so a soft delete or merge of one of
+-- the contacts waits for it, or has committed and leaves the contact out.
+SELECT id, full_name FROM contact
+WHERE id = ANY(sqlc.arg(contact_ids)::uuid[]) AND deleted_at IS NULL
+ORDER BY id
+FOR UPDATE;
+
+-- name: LockHolidayCardYearHouseholds :many
+-- Locks, in id order, every household with card state for the year or the
+-- year before: the households Mark all sent can change. SetCard takes the
+-- same household lock, so the two never overwrite each other.
+SELECT id FROM household
+WHERE id IN (SELECT household_id FROM holiday_card WHERE year IN (sqlc.arg(year)::int, sqlc.arg(year)::int - 1))
+ORDER BY id
+FOR UPDATE;
 
 -- name: AddHouseholdMembers :exec
 -- Puts each listed live contact in the household, moving it out of any other

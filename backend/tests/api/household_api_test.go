@@ -173,9 +173,14 @@ func TestHouseholdAPI(t *testing.T) {
 		assert.Equal(t, loner.FullName, created["envelope_name"])
 
 		// spec: OCC-017.location-offer-member-only
-		code, _ = a.do(http.MethodPut, "/api/v1/households/"+householdID+"/members/"+loner.ID.String()+"/location", nil)
+		offer := map[string]any{"location": "Taos, NM"}
+		code, _ = a.do(http.MethodPut, "/api/v1/households/"+householdID+"/members/"+loner.ID.String()+"/location", offer)
 		assert.Equal(t, http.StatusNotFound, code)
-		code, env = a.do(http.MethodPut, "/api/v1/households/"+householdID+"/members/"+contact.ID.String()+"/location", nil)
+		// spec: OCC-017.stale-location-offer-conflicts
+		code, env = a.do(http.MethodPut, "/api/v1/households/"+householdID+"/members/"+contact.ID.String()+"/location", map[string]any{"location": "Santa Fe, NM"})
+		assert.Equal(t, http.StatusConflict, code)
+		assert.Equal(t, api.ErrCodeConflict, errorCode(env))
+		code, env = a.do(http.MethodPut, "/api/v1/households/"+householdID+"/members/"+contact.ID.String()+"/location", offer)
 		require.Equal(t, http.StatusOK, code)
 		assert.Empty(t, data(env)["stale"])
 	})

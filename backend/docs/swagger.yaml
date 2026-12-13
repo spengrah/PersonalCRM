@@ -53,6 +53,14 @@ definitions:
       total:
         type: integer
     type: object
+  handlers.AdoptLocationRequest:
+    properties:
+      location:
+        maxLength: 255
+        type: string
+    required:
+    - location
+    type: object
   handlers.AllInteractionItemResponse:
     properties:
       context_contact_id:
@@ -895,6 +903,11 @@ definitions:
       envelope_name:
         maxLength: 255
         type: string
+      sending_year:
+        description: |-
+          SendingYear, on create only, puts the new household on that year's list
+          as Sending in the same transaction that creates it.
+        type: integer
     required:
     - envelope_name
     type: object
@@ -4750,6 +4763,8 @@ paths:
       - households
   /households/{id}/members/{contactId}/location:
     put:
+      consumes:
+      - application/json
       parameters:
       - description: Household ID
         in: path
@@ -4761,6 +4776,12 @@ paths:
         name: contactId
         required: true
         type: string
+      - description: The Location the editor offered
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.AdoptLocationRequest'
       produces:
       - application/json
       responses:
@@ -4784,6 +4805,15 @@ paths:
               type: object
         "404":
           description: Not Found
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.APIResponse'
+            - properties:
+                error:
+                  $ref: '#/definitions/api.APIError'
+              type: object
+        "409":
+          description: Conflict
           schema:
             allOf:
             - $ref: '#/definitions/api.APIResponse'

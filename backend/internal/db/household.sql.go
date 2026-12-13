@@ -32,19 +32,6 @@ func (q *Queries) AddHouseholdMembers(ctx context.Context, arg AddHouseholdMembe
 	return err
 }
 
-const CountLiveContacts = `-- name: CountLiveContacts :one
-SELECT COUNT(*) FROM live_contact WHERE id = ANY($1::uuid[])
-`
-
-// How many of the given ids name live contacts; the caller compares it with
-// the number it asked about.
-func (q *Queries) CountLiveContacts(ctx context.Context, contactIds []uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, CountLiveContacts, contactIds)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const CreateHousehold = `-- name: CreateHousehold :one
 
 INSERT INTO household (envelope_name, address_1, address_2, city, state, zip, country)
@@ -386,6 +373,36 @@ func (q *Queries) ListRelatedContactsForHousehold(ctx context.Context, arg ListR
 	return items, nil
 }
 
+const LockHolidayCardYearHouseholds = `-- name: LockHolidayCardYearHouseholds :many
+SELECT id FROM household
+WHERE id IN (SELECT household_id FROM holiday_card WHERE year IN ($1::int, $1::int - 1))
+ORDER BY id
+FOR UPDATE
+`
+
+// Locks, in id order, every household with card state for the year or the
+// year before: the households Mark all sent can change. SetCard takes the
+// same household lock, so the two never overwrite each other.
+func (q *Queries) LockHolidayCardYearHouseholds(ctx context.Context, year int32) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, LockHolidayCardYearHouseholds, year)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const LockHousehold = `-- name: LockHousehold :one
 SELECT id FROM household WHERE id = $1 FOR UPDATE
 `
@@ -395,6 +412,41 @@ func (q *Queries) LockHousehold(ctx context.Context, id uuid.UUID) (uuid.UUID, e
 	row := q.db.QueryRow(ctx, LockHousehold, id)
 	err := row.Scan(&id)
 	return id, err
+}
+
+const LockLiveContacts = `-- name: LockLiveContacts :many
+SELECT id, full_name FROM contact
+WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+ORDER BY id
+FOR UPDATE
+`
+
+type LockLiveContactsRow struct {
+	ID       uuid.UUID `json:"id"`
+	FullName string    `json:"full_name"`
+}
+
+// Locks the live contacts among the given ids, in id order, and returns them.
+// A membership write holds these locks, so a soft delete or merge of one of
+// the contacts waits for it, or has committed and leaves the contact out.
+func (q *Queries) LockLiveContacts(ctx context.Context, contactIds []uuid.UUID) ([]*LockLiveContactsRow, error) {
+	rows, err := q.db.Query(ctx, LockLiveContacts, contactIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*LockLiveContactsRow{}
+	for rows.Next() {
+		var i LockLiveContactsRow
+		if err := rows.Scan(&i.ID, &i.FullName); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const MarkAllHolidayCardsSent = `-- name: MarkAllHolidayCardsSent :execrows

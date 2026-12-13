@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"fmt"
 	"context"
 	"errors"
 	"time"
@@ -91,9 +92,10 @@ func (r *HouseholdRepository) ListMembers(ctx context.Context, householdIDs []uu
 	return r.queries.ListHouseholdMembers(ctx, householdIDs)
 }
 
-// CountLiveContacts counts how many of the ids name live contacts.
-func (r *HouseholdRepository) CountLiveContacts(ctx context.Context, contactIDs []uuid.UUID) (int64, error) {
-	return r.queries.CountLiveContacts(ctx, contactIDs)
+// LockLiveContacts locks the live contacts among the ids, in id order, and
+// returns them. Hold it in the transaction that writes their membership.
+func (r *HouseholdRepository) LockLiveContacts(ctx context.Context, contactIDs []uuid.UUID) ([]*db.LockLiveContactsRow, error) {
+	return r.queries.LockLiveContacts(ctx, contactIDs)
 }
 
 // SetMembers makes contactIDs the household's whole membership. A listed
@@ -157,8 +159,13 @@ func (r *HouseholdRepository) UpsertCard(ctx context.Context, householdID uuid.U
 	})
 }
 
-// MarkAllSent marks I sent on every Sending household with an address.
+// MarkAllSent marks I sent on every Sending household with an address. It
+// first locks every household Mark all sent can change, the lock SetCard
+// takes, so run it in a transaction.
 func (r *HouseholdRepository) MarkAllSent(ctx context.Context, year int32) (int64, error) {
+	if _, err := r.queries.LockHolidayCardYearHouseholds(ctx, year); err != nil {
+		return 0, fmt.Errorf("lock households: %w", err)
+	}
 	return r.queries.MarkAllHolidayCardsSent(ctx, year)
 }
 

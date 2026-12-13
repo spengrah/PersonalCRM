@@ -158,6 +158,16 @@ func TestHouseholds_Integration(t *testing.T) {
 		row, ok = rowFor(t, year, sentLastYear.ID)
 		require.True(t, ok)
 		assert.False(t, row.Sending)
+
+		// spec: OCC-005.create-with-year-sending
+		created, err := svc.CreateHousehold(ctx, service.HouseholdInput{EnvelopeName: envelope("new-on-list"), SendingYear: &year})
+		require.NoError(t, err)
+		row, ok = rowFor(t, year, created.ID)
+		require.True(t, ok, "a household created for a year is on that year's list")
+		assert.True(t, row.Sending)
+		future := cur + 1
+		_, err = svc.CreateHousehold(ctx, service.HouseholdInput{EnvelopeName: envelope("future"), SendingYear: &future})
+		require.ErrorIs(t, err, service.ErrHolidayCardYearOutOfRange)
 	})
 
 	t.Run("years after the current one do not open", func(t *testing.T) {
@@ -291,8 +301,15 @@ func TestHouseholds_Integration(t *testing.T) {
 		require.NotNil(t, got.Location)
 		assert.Equal(t, "Denver, CO", *got.Location)
 
+		// spec: OCC-012.offer-must-match-city
+		_, err = svc.AdoptAddressCity(ctx, d.ID, c.ID, "Santa Fe, NM")
+		require.ErrorIs(t, err, service.ErrLocationOfferChanged)
+		got, err = contacts.GetContact(ctx, c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "Denver, CO", *got.Location, "a stale offer writes nothing")
+
 		// spec: OCC-012.adopt-sets-location-to-city
-		after, err := svc.AdoptAddressCity(ctx, d.ID, c.ID)
+		after, err := svc.AdoptAddressCity(ctx, d.ID, c.ID, "Taos, NM")
 		require.NoError(t, err)
 		assert.Empty(t, after.Stale)
 		got, err = contacts.GetContact(ctx, c.ID)
@@ -301,7 +318,7 @@ func TestHouseholds_Integration(t *testing.T) {
 		assert.Equal(t, "Taos, NM", *got.Location)
 
 		outsider := seed(t)
-		_, err = svc.AdoptAddressCity(ctx, d.ID, outsider.ID)
+		_, err = svc.AdoptAddressCity(ctx, d.ID, outsider.ID, "Taos, NM")
 		require.ErrorIs(t, err, service.ErrNotHouseholdMember)
 	})
 

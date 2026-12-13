@@ -68,6 +68,15 @@ type HouseholdRequest struct {
 	EnvelopeName string         `json:"envelope_name" validate:"required,max=255"`
 	Address      MailingAddress `json:"address"`
 	ContactIDs   []string       `json:"contact_ids" validate:"max=50,dive,uuid"`
+	// SendingYear, on create only, puts the new household on that year's list
+	// as Sending in the same transaction that creates it.
+	SendingYear *int `json:"sending_year,omitempty"`
+}
+
+// AdoptLocationRequest names the Location the editor offered. The server sets
+// it only while it is still the household address's city.
+type AdoptLocationRequest struct {
+	Location string `json:"location" validate:"required,max=255"`
 }
 
 // ContactHouseholdResponse is the household a contact belongs to, null when

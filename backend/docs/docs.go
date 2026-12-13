@@ -3514,6 +3514,9 @@ const docTemplate = `{
         },
         "/households/{id}/members/{contactId}/location": {
             "put": {
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -3535,6 +3538,15 @@ const docTemplate = `{
                         "name": "contactId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "The Location the editor offered",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.AdoptLocationRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -3576,6 +3588,24 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/api.APIResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "$ref": "#/definitions/api.APIError"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "allOf": [
                                 {
@@ -7650,6 +7680,18 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.AdoptLocationRequest": {
+            "type": "object",
+            "required": [
+                "location"
+            ],
+            "properties": {
+                "location": {
+                    "type": "string",
+                    "maxLength": 255
+                }
+            }
+        },
         "handlers.AllInteractionItemResponse": {
             "type": "object",
             "properties": {
@@ -8862,6 +8904,10 @@ const docTemplate = `{
                 "envelope_name": {
                     "type": "string",
                     "maxLength": 255
+                },
+                "sending_year": {
+                    "description": "SendingYear, on create only, puts the new household on that year's list\nas Sending in the same transaction that creates it.",
+                    "type": "integer"
                 }
             }
         },

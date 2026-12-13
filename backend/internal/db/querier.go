@@ -326,9 +326,6 @@ type Querier interface {
 	// end-to-end test to verify Stage 3 created the row the staging
 	// table's interaction_id points to.
 	CountInteractionsByIDContactAndSource(ctx context.Context, arg CountInteractionsByIDContactAndSourceParams) (int64, error)
-	// How many of the given ids name live contacts; the caller compares it with
-	// the number it asked about.
-	CountLiveContacts(ctx context.Context, contactIds []uuid.UUID) (int64, error)
 	// Reports whether the message is ALREADY staged against a contact, so the
 	// unmatched insert path can decline rather than mint the duplicate pair with
 	// nothing to tombstone it. O(1) on idx_comms_message_dedup.
@@ -1917,8 +1914,16 @@ type Querier interface {
 	// committed interaction would be missed. Returns db.ErrNotFound (pgx.ErrNoRows)
 	// when the contact was soft-deleted.
 	LockContactForDateRecompute(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Locks, in id order, every household with card state for the year or the
+	// year before: the households Mark all sent can change. SetCard takes the
+	// same household lock, so the two never overwrite each other.
+	LockHolidayCardYearHouseholds(ctx context.Context, year int32) ([]uuid.UUID, error)
 	// Serializes writers of one household's card rows and membership.
 	LockHousehold(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Locks the live contacts among the given ids, in id order, and returns them.
+	// A membership write holds these locks, so a soft delete or merge of one of
+	// the contacts waits for it, or has committed and leaves the contact out.
+	LockLiveContacts(ctx context.Context, contactIds []uuid.UUID) ([]*LockLiveContactsRow, error)
 	// Returns the owning contact_id for a method id, regardless of which contact
 	// owns it. This is what separates "this id belongs to another contact" (404 --
 	// a method id is not a capability) from "this id does not exist at all"

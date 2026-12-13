@@ -96,6 +96,7 @@ DELETE FROM assertion_provenance WHERE assertion_id IN (
 UPDATE assertion SET superseded_by = NULL WHERE superseded_by IN (
     SELECT id FROM assertion WHERE predicate_key = 'home_address');
 DELETE FROM assertion WHERE predicate_key = 'home_address';
+UPDATE predicate SET inverse_predicate = NULL WHERE inverse_predicate = 'home_address';
 DELETE FROM predicate WHERE key = 'home_address';
 
 COMMIT;

@@ -34,6 +34,9 @@ var (
 	ErrHouseholdNoCity = errors.New("household address has no city")
 	// ErrNotHouseholdMember: the contact is not a member of the household.
 	ErrNotHouseholdMember = errors.New("contact is not a member of the household")
+	// ErrLocationOfferChanged: the Location the editor offered is no longer
+	// the household address's city.
+	ErrLocationOfferChanged = errors.New("the household address's city changed since the Location was offered")
 	// ErrLogCardTarget: a logged card names neither or both of a household
 	// and a contact.
 	ErrLogCardTarget = errors.New("name exactly one of household_id or contact_id")
@@ -185,6 +188,9 @@ type HouseholdInput struct {
 	EnvelopeName string
 	Address      Address
 	ContactIDs   []uuid.UUID
+	// SendingYear, read by CreateHousehold only, makes the new household
+	// Sending for that year in the transaction that creates it.
+	SendingYear *int
 }
 
 // HolidayCardRow is one household on a year's list.
@@ -361,41 +367,48 @@ func (s *HouseholdService) SetCard(ctx context.Context, householdID uuid.UUID, y
 	}
 	var result CardYear
 	err := s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
-		if err := repo.Lock(ctx, householdID); err != nil {
-			return err
-		}
-		card, _, err := repo.GetCard(ctx, householdID, int32(year))
-		if err != nil {
-			return err
-		}
-		choice, sending, sent, received := card.SendingChoice, card.Sending, card.Sent, card.Received
-		if patch.Sending != nil {
-			v := *patch.Sending
-			choice, sending = &v, v
-			if !v {
-				sent = false
-			}
-		}
-		if patch.Sent != nil {
-			if *patch.Sent && !sending {
-				return ErrHolidayCardNotSending
-			}
-			sent = *patch.Sent
-			if sent {
-				t := true
-				choice = &t
-			}
-		}
-		if patch.Received != nil {
-			received = *patch.Received
-		}
-		if err := repo.UpsertCard(ctx, householdID, int32(year), choice, sent, received); err != nil {
-			return fmt.Errorf("upsert holiday card: %w", err)
-		}
-		result = CardYear{Year: year, Sending: sending, Sent: sent, Received: received}
-		return nil
+		var err error
+		result, err = setCardTx(ctx, repo, householdID, year, patch)
+		return err
 	})
 	return result, err
+}
+
+// setCardTx is SetCard's write, for a caller that already holds a transaction
+// and has checked the year.
+func setCardTx(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, year int, patch CardPatch) (CardYear, error) {
+	if err := repo.Lock(ctx, householdID); err != nil {
+		return CardYear{}, err
+	}
+	card, _, err := repo.GetCard(ctx, householdID, int32(year))
+	if err != nil {
+		return CardYear{}, err
+	}
+	choice, sending, sent, received := card.SendingChoice, card.Sending, card.Sent, card.Received
+	if patch.Sending != nil {
+		v := *patch.Sending
+		choice, sending = &v, v
+		if !v {
+			sent = false
+		}
+	}
+	if patch.Sent != nil {
+		if *patch.Sent && !sending {
+			return CardYear{}, ErrHolidayCardNotSending
+		}
+		sent = *patch.Sent
+		if sent {
+			t := true
+			choice = &t
+		}
+	}
+	if patch.Received != nil {
+		received = *patch.Received
+	}
+	if err := repo.UpsertCard(ctx, householdID, int32(year), choice, sent, received); err != nil {
+		return CardYear{}, fmt.Errorf("upsert holiday card: %w", err)
+	}
+	return CardYear{Year: year, Sending: sending, Sent: sent, Received: received}, nil
 }
 
 // MarkAllSent marks I sent on every household that is Sending for the year
@@ -404,7 +417,13 @@ func (s *HouseholdService) MarkAllSent(ctx context.Context, year int) (int64, er
 	if err := s.checkYear(year); err != nil {
 		return 0, err
 	}
-	return s.reader().MarkAllSent(ctx, int32(year))
+	var marked int64
+	err := s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
+		var err error
+		marked, err = repo.MarkAllSent(ctx, int32(year))
+		return err
+	})
+	return marked, err
 }
 
 // LogReceived marks They sent for the year on a household, or on a contact's
@@ -418,31 +437,37 @@ func (s *HouseholdService) LogReceived(ctx context.Context, year int, householdI
 		return uuid.Nil, err
 	}
 	target := uuid.Nil
-	if householdID != nil {
-		target = *householdID
-	} else {
-		err := s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
-			h, err := s.householdForContact(ctx, repo, *contactID)
+	t := true
+	err := s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
+		if householdID != nil {
+			target = *householdID
+		} else {
+			h, err := householdForContact(ctx, repo, *contactID)
 			if err != nil {
 				return err
 			}
 			target = h.ID
-			return nil
-		})
-		if err != nil {
-			return uuid.Nil, err
 		}
-	}
-	t := true
-	if _, err := s.SetCard(ctx, target, year, CardPatch{Received: &t}); err != nil {
+		_, err := setCardTx(ctx, repo, target, year, CardPatch{Received: &t})
+		return err
+	})
+	if err != nil {
 		return uuid.Nil, err
 	}
 	return target, nil
 }
 
 // householdForContact returns the contact's household, creating a one-person
-// household named for the contact when it has none.
-func (s *HouseholdService) householdForContact(ctx context.Context, repo *repository.HouseholdRepository, contactID uuid.UUID) (*db.Household, error) {
+// household named for the contact when it has none. It locks the contact
+// first, so two first writes for one contact cannot each create a household.
+func householdForContact(ctx context.Context, repo *repository.HouseholdRepository, contactID uuid.UUID) (*db.Household, error) {
+	locked, err := repo.LockLiveContacts(ctx, []uuid.UUID{contactID})
+	if err != nil {
+		return nil, err
+	}
+	if len(locked) == 0 {
+		return nil, db.ErrNotFound
+	}
 	h, err := repo.GetForContact(ctx, contactID)
 	if err == nil {
 		return h, nil
@@ -450,11 +475,7 @@ func (s *HouseholdService) householdForContact(ctx context.Context, repo *reposi
 	if !errors.Is(err, db.ErrNotFound) {
 		return nil, err
 	}
-	contact, err := repository.NewContactRepository(s.database.Queries).GetContact(ctx, contactID)
-	if err != nil {
-		return nil, err
-	}
-	h, err = repo.Create(ctx, repository.HouseholdFields{EnvelopeName: contact.FullName})
+	h, err = repo.Create(ctx, repository.HouseholdFields{EnvelopeName: locked[0].FullName})
 	if err != nil {
 		return nil, fmt.Errorf("create household: %w", err)
 	}
@@ -612,11 +633,11 @@ func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
 
 func setMembersChecked(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, contactIDs []uuid.UUID) error {
 	ids := uniqueIDs(contactIDs)
-	live, err := repo.CountLiveContacts(ctx, ids)
+	live, err := repo.LockLiveContacts(ctx, ids)
 	if err != nil {
 		return err
 	}
-	if live != int64(len(ids)) {
+	if len(live) != len(ids) {
 		return ErrHouseholdUnknownContacts
 	}
 	return repo.SetMembers(ctx, householdID, ids)
@@ -629,6 +650,11 @@ func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInpu
 	if err != nil {
 		return nil, err
 	}
+	if in.SendingYear != nil {
+		if err := s.checkYear(*in.SendingYear); err != nil {
+			return nil, err
+		}
+	}
 	var created *db.Household
 	err = s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
 		h, err := repo.Create(ctx, f)
@@ -636,7 +662,15 @@ func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInpu
 			return fmt.Errorf("create household: %w", err)
 		}
 		created = h
-		return setMembersChecked(ctx, repo, h.ID, in.ContactIDs)
+		if err := setMembersChecked(ctx, repo, h.ID, in.ContactIDs); err != nil {
+			return err
+		}
+		if in.SendingYear == nil {
+			return nil
+		}
+		t := true
+		_, err = setCardTx(ctx, repo, h.ID, *in.SendingYear, CardPatch{Sending: &t})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -694,12 +728,20 @@ func (s *HouseholdService) SetContactMailingAddress(ctx context.Context, contact
 	}
 	var householdID uuid.UUID
 	err := s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
+		// The contact's lock keeps its membership still until the write commits.
+		locked, err := repo.LockLiveContacts(ctx, []uuid.UUID{contactID})
+		if err != nil {
+			return err
+		}
+		if len(locked) == 0 {
+			return db.ErrNotFound
+		}
 		h, err := repo.GetForContact(ctx, contactID)
 		switch {
 		case errors.Is(err, db.ErrNotFound) && a.isEmpty():
 			return nil
 		case errors.Is(err, db.ErrNotFound):
-			h, err = s.householdForContact(ctx, repo, contactID)
+			h, err = householdForContact(ctx, repo, contactID)
 			if err != nil {
 				return err
 			}
@@ -725,8 +767,10 @@ func (s *HouseholdService) SetContactMailingAddress(ctx context.Context, contact
 
 // AdoptAddressCity sets a member's Location to the household address's city
 // ("City, State"), through the contact knowledge write path. It is the only
-// way this feature changes a Location, and only when the user asks.
-func (s *HouseholdService) AdoptAddressCity(ctx context.Context, householdID, contactID uuid.UUID) (*HouseholdDetail, error) {
+// way this feature changes a Location, and only when the user asks. offered
+// is the Location the user was shown; when the address's city has changed
+// since, nothing is written.
+func (s *HouseholdService) AdoptAddressCity(ctx context.Context, householdID, contactID uuid.UUID, offered string) (*HouseholdDetail, error) {
 	d, err := s.GetHousehold(ctx, householdID)
 	if err != nil {
 		return nil, err
@@ -740,6 +784,9 @@ func (s *HouseholdService) AdoptAddressCity(ctx context.Context, householdID, co
 	}
 	if !member {
 		return nil, ErrNotHouseholdMember
+	}
+	if d.LocationLabel != offered {
+		return nil, ErrLocationOfferChanged
 	}
 	if err := s.locations.SetLocation(ctx, contactID, d.LocationLabel); err != nil {
 		return nil, fmt.Errorf("set contact location: %w", err)

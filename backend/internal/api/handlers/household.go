@@ -39,7 +39,8 @@ func respondHouseholdError(c *gin.Context, err error, resource string) {
 		errors.Is(err, service.ErrHouseholdNoCity),
 		errors.Is(err, service.ErrLogCardTarget):
 		api.SendValidationError(c, "Validation failed", err.Error())
-	case errors.Is(err, service.ErrHolidayCardNotSending):
+	case errors.Is(err, service.ErrHolidayCardNotSending),
+		errors.Is(err, service.ErrLocationOfferChanged):
 		api.SendConflict(c, err.Error())
 	case errors.Is(err, service.ErrNotHouseholdMember):
 		api.SendNotFound(c, "Household member")
@@ -113,7 +114,7 @@ func householdInput(req HouseholdRequest) (service.HouseholdInput, error) {
 		}
 		ids = append(ids, id)
 	}
-	return service.HouseholdInput{EnvelopeName: req.EnvelopeName, Address: addressFromRequest(req.Address), ContactIDs: ids}, nil
+	return service.HouseholdInput{EnvelopeName: req.EnvelopeName, Address: addressFromRequest(req.Address), ContactIDs: ids, SendingYear: req.SendingYear}, nil
 }
 
 // GetYear returns one year's holiday card list.
@@ -389,10 +390,13 @@ func (h *HouseholdHandler) UpdateHousehold(c *gin.Context) {
 // @Tags households
 // @Produce json
 // @Param id path string true "Household ID"
+// @Accept json
 // @Param contactId path string true "Contact ID"
+// @Param request body AdoptLocationRequest true "The Location the editor offered"
 // @Success 200 {object} api.APIResponse{data=HouseholdResponse}
 // @Failure 400 {object} api.APIResponse{error=api.APIError}
 // @Failure 404 {object} api.APIResponse{error=api.APIError}
+// @Failure 409 {object} api.APIResponse{error=api.APIError}
 // @Router /households/{id}/members/{contactId}/location [put]
 func (h *HouseholdHandler) AdoptAddressCity(c *gin.Context) {
 	id, ok := api.ParseUUIDParam(c, "id", "household")
@@ -403,7 +407,11 @@ func (h *HouseholdHandler) AdoptAddressCity(c *gin.Context) {
 	if !ok {
 		return
 	}
-	d, err := h.households.AdoptAddressCity(c.Request.Context(), id, contactID)
+	var req AdoptLocationRequest
+	if !bindValid(c, h, &req) {
+		return
+	}
+	d, err := h.households.AdoptAddressCity(c.Request.Context(), id, contactID, req.Location)
 	if err != nil {
 		respondHouseholdError(c, err, "Household")
 		return

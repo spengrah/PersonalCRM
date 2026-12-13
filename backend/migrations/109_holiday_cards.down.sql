@@ -1,7 +1,18 @@
 -- Reverses 109. The home_address catalog row comes back as migration 066
--- seeded it; assertions the up migration deleted do not.
+-- seeded it; assertions the up migration deleted do not. Dropping the tables
+-- would lose every household's address and card history, so the down
+-- migration refuses while any household exists.
 
 BEGIN;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM household) THEN
+        RAISE EXCEPTION 'refusing to drop households: % household rows hold mailing addresses and card history; export or delete them first',
+            (SELECT count(*) FROM household);
+    END IF;
+END
+$$;
 
 DROP TRIGGER contact_soft_delete_drops_household_member ON contact;
 DROP FUNCTION drop_household_member_on_contact_soft_delete();
