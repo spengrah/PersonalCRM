@@ -273,6 +273,11 @@ export interface RelatedContactResponse {
   relation: 'partner_of' | 'parent_of' | 'child_of';
   member_id: string;
   member_name: string;
+  /**
+   * EnvelopeName names the household the contact belongs to now, which
+   * adding it moves it out of; null when it belongs to none.
+   */
+  envelope_name?: string;
 }
 /**
  * HolidayCardStateResponse is a household's card state for one year.

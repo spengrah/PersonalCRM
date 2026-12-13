@@ -30,12 +30,15 @@ describe('query-invalidation', () => {
 
   describe('invalidateFor', () => {
     describe('contact events', () => {
-      it('invalidates contact lists on contact:created', () => {
+      it('invalidates contact lists and household searches on contact:created', () => {
         invalidateFor('contact:created')
 
-        expect(mockInvalidateQueries).toHaveBeenCalledTimes(1)
+        expect(mockInvalidateQueries).toHaveBeenCalledTimes(2)
         expect(mockInvalidateQueries).toHaveBeenCalledWith({
           queryKey: contactKeys.lists(),
+        })
+        expect(mockInvalidateQueries).toHaveBeenCalledWith({
+          queryKey: householdKeys.searches(),
         })
       })
 
@@ -115,10 +118,13 @@ describe('query-invalidation', () => {
     })
 
     describe('import events', () => {
-      it('invalidates import, suggestions, and contact lists on import:imported', () => {
+      it('invalidates import, suggestions, contact lists and household searches on import:imported', () => {
         invalidateFor('import:imported')
 
-        expect(mockInvalidateQueries).toHaveBeenCalledTimes(3)
+        expect(mockInvalidateQueries).toHaveBeenCalledTimes(4)
+        expect(mockInvalidateQueries).toHaveBeenCalledWith({
+          queryKey: householdKeys.searches(),
+        })
         expect(mockInvalidateQueries).toHaveBeenCalledWith({
           queryKey: importKeys.lists(),
         })

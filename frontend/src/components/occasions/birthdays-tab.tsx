@@ -118,7 +118,7 @@ function BirthdayCard({ birthdayInfo }: { birthdayInfo: BirthdayInfo }) {
         <div className="flex items-center space-x-3">
           <div
             className={`
-            p-2 rounded-full 
+            p-2 rounded-full
             ${isToday ? 'bg-pink-100 text-pink-600' : ''}
             ${isThisWeek ? 'bg-yellow-100 text-yellow-600' : ''}
             ${isPastDue ? 'bg-gray-100 text-gray-500' : ''}

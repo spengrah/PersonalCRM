@@ -100,7 +100,7 @@ export function LogCardSearch({ year, onCreateFromContact }: LogCardSearchProps)
             No household?{' '}
             <button
               type="button"
-              className="text-blue-700 hover:underline"
+              className="inline-flex min-h-11 items-center text-blue-700 hover:underline sm:inline sm:min-h-0"
               onClick={onCreateFromContact}
             >
               Create one from a contact

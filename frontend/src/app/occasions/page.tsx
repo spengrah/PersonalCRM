@@ -37,7 +37,7 @@ function OccasionsPageContent() {
               aria-selected={tab === key}
               href={href}
               className={clsx(
-                '-mb-px border-b-2 px-4 py-2 text-sm font-medium',
+                '-mb-px inline-flex min-h-11 items-center border-b-2 px-4 text-sm font-medium sm:min-h-0 sm:py-2',
                 tab === key
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-gray-500 hover:text-gray-700'

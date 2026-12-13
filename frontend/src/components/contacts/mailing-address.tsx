@@ -17,15 +17,22 @@ import type { MailingAddress as Address } from '@/types/generated/contact'
 interface MailingAddressProps {
   contactId: string
   contactName: string
+  /** The household drawer's open state, owned by the page so its keyboard handling can stand down. */
+  drawerOpen: boolean
+  onDrawerOpenChange: (open: boolean) => void
 }
 
 /** The contact page's Mailing address row (OCC-023): the household's address, shared by its members. */
-export function MailingAddress({ contactId, contactName }: MailingAddressProps) {
+export function MailingAddress({
+  contactId,
+  contactName,
+  drawerOpen,
+  onDrawerOpenChange,
+}: MailingAddressProps) {
   const { currentTime } = useAcceleratedTime()
   const { data, isLoading, error } = useContactHousehold(contactId)
   const save = useSetContactMailingAddress(contactId)
   const [draft, setDraft] = useState<Address | null>(null)
-  const [drawerOpen, setDrawerOpen] = useState(false)
   const household = data?.household
   const others = household?.contacts.filter(c => c.contact_id !== contactId) ?? []
 
@@ -57,8 +64,8 @@ export function MailingAddress({ contactId, contactName }: MailingAddressProps) 
                 Shared with {others.map(c => c.full_name).join(', ')} in household{' '}
                 <button
                   type="button"
-                  className="text-blue-600 hover:text-blue-500 hover:underline"
-                  onClick={() => setDrawerOpen(true)}
+                  className="inline-flex min-h-11 items-center text-blue-600 hover:text-blue-500 hover:underline sm:inline sm:min-h-0"
+                  onClick={() => onDrawerOpenChange(true)}
                 >
                   {household.envelope_name}
                 </button>
@@ -121,7 +128,7 @@ export function MailingAddress({ contactId, contactName }: MailingAddressProps) 
             householdId={household.id}
             currentYear={currentTime.getFullYear()}
             showHistory={false}
-            onClose={() => setDrawerOpen(false)}
+            onClose={() => onDrawerOpenChange(false)}
           />
         )}
       </dd>

@@ -78,7 +78,8 @@ type InvalidationKey = readonly unknown[] | ((contactId: string) => readonly unk
 
 const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // Contact events
-  'contact:created': [contactKeys.lists()],
+  // A new contact must be findable by the household and log-a-card searches.
+  'contact:created': [contactKeys.lists(), householdKeys.searches()],
   // A profile edit can change a Location, which decides a household's stale warning.
   'contact:updated': [contactKeys.lists(), householdKeys.all],
   // Deleting or merging a contact changes household membership (OCC-007, OCC-008).
@@ -144,7 +145,12 @@ const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // Importing creates a new contact, so invalidate both imports and contacts.
   // The suggestions surface composes the same candidate list, so it must
   // refresh too.
-  'import:imported': [importKeys.lists(), importKeys.suggestionsLists(), contactKeys.lists()],
+  'import:imported': [
+    importKeys.lists(),
+    importKeys.suggestionsLists(),
+    contactKeys.lists(),
+    householdKeys.searches(),
+  ],
   // Linking enriches an existing contact — a link can add methods to it — so
   // the contact's detail key is invalidated via the factory pattern alongside
   // the lists. Without it, a detail view already in cache keeps serving the

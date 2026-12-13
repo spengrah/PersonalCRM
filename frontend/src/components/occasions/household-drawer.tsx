@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -56,67 +56,74 @@ export function HouseholdDrawer({
   // from a cached household another page may have changed since.
   const fresh = household && isFetchedAfterMount && !error ? household : null
 
+  // A modal <dialog> makes the page behind it inert, keeps focus inside it,
+  // and returns focus to the opener when it closes. The parent decides whether
+  // the drawer is mounted, so Escape and a backdrop click ask it to close.
+  const dialogRef = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+    const dialog = dialogRef.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [])
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/30"
-      onClick={e => {
-        if (e.target === e.currentTarget) onClose()
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={e => {
+        e.preventDefault()
+        onClose()
       }}
+      className="m-0 h-full max-h-none w-full max-w-none bg-transparent p-0 backdrop:bg-black/30"
     >
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="flex h-full w-full max-w-md flex-col bg-white shadow-xl"
+        className="flex h-full justify-end"
+        onClick={e => {
+          if (e.target === e.currentTarget) onClose()
+        }}
       >
-        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-          <h2 id={titleId} className="text-lg font-semibold text-gray-900">
-            {id ? 'Edit household' : 'Add household'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="flex h-11 w-11 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100"
-          >
-            <X className="h-5 w-5" />
-          </button>
+        <div className="flex h-full w-full max-w-md flex-col bg-white shadow-xl">
+          <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+            <h2 id={titleId} className="text-lg font-semibold text-gray-900">
+              {id ? 'Edit household' : 'Add household'}
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="flex h-11 w-11 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          {id && !fresh && !error && (
+            <p className="px-5 py-4 text-sm text-gray-600">Loading household…</p>
+          )}
+          {id && error && (
+            <p role="alert" className="px-5 py-4 text-sm text-red-700">
+              Failed to load the household.
+            </p>
+          )}
+          {(!id || fresh) && (
+            <HouseholdForm
+              key={id ?? 'new'}
+              initial={fresh}
+              currentYear={currentYear}
+              sendingYear={sendingYear}
+              onPickExisting={onPickExisting}
+              showHistory={showHistory}
+              onClose={onClose}
+              onCreated={created => setId(created.id)}
+            />
+          )}
         </div>
-        {id && !fresh && !error && (
-          <p className="px-5 py-4 text-sm text-gray-600">Loading household…</p>
-        )}
-        {id && error && (
-          <p role="alert" className="px-5 py-4 text-sm text-red-700">
-            Failed to load the household.
-          </p>
-        )}
-        {(!id || fresh) && (
-          <HouseholdForm
-            key={id ?? 'new'}
-            saved={fresh}
-            currentYear={currentYear}
-            sendingYear={sendingYear}
-            onPickExisting={onPickExisting}
-            showHistory={showHistory}
-            onClose={onClose}
-            onCreated={created => setId(created.id)}
-          />
-        )}
       </div>
-    </div>
+    </dialog>
   )
 }
 
 interface HouseholdFormProps {
-  saved: HouseholdResponse | null
+  initial: HouseholdResponse | null
   currentYear: number
   sendingYear?: number
   onPickExisting?: (householdId: string) => void
@@ -126,7 +133,7 @@ interface HouseholdFormProps {
 }
 
 function HouseholdForm({
-  saved,
+  initial,
   currentYear,
   sendingYear,
   onPickExisting,
@@ -135,12 +142,13 @@ function HouseholdForm({
   onCreated,
 }: HouseholdFormProps) {
   const envelopeId = useId()
-  const [members, setMembers] = useState<Member[]>(
-    saved ? saved.contacts.map(c => ({ contact_id: c.contact_id, full_name: c.full_name })) : []
-  )
+  // The household as the server last returned it: the read the drawer opened
+  // with, then each save's or adoption's response.
+  const [saved, setSaved] = useState(initial)
+  const [members, setMembers] = useState<Member[]>(initial ? membersOf(initial) : [])
   // A new household's envelope name follows its contacts until the user types one.
-  const [envelope, setEnvelope] = useState<string | null>(saved ? saved.envelope_name : null)
-  const [address, setAddress] = useState<MailingAddress>(saved ? saved.address : EMPTY_ADDRESS)
+  const [envelope, setEnvelope] = useState<string | null>(initial ? initial.envelope_name : null)
+  const [address, setAddress] = useState<MailingAddress>(initial ? initial.address : EMPTY_ADDRESS)
   const [query, setQuery] = useState('')
   const [keptLocations, setKeptLocations] = useState<string[]>([])
   const [showLocationOffer, setShowLocationOffer] = useState(true)
@@ -169,8 +177,7 @@ function HouseholdForm({
   }
 
   function handleSave() {
-    const cityChanged =
-      !saved || saved.address.city !== address.city || saved.address.state !== address.state
+    const staleBefore = new Set(saved?.stale.map(s => s.contact_id) ?? [])
     save.mutate(
       {
         id: saved?.id ?? null,
@@ -183,10 +190,15 @@ function HouseholdForm({
       },
       {
         onSuccess: result => {
+          // The form now holds what the server stored, trimmed as it was stored.
+          setSaved(result)
+          setMembers(membersOf(result))
+          setEnvelope(result.envelope_name)
+          setAddress(result.address)
           if (!saved) onCreated(result)
-          // A saved address that contradicts a member's Location keeps the
-          // drawer open on the offer; anything else is done.
-          if (cityChanged && result.stale.length > 0) {
+          // A save that leaves a member's Location contradicting the address,
+          // where it did not before, keeps the drawer open on the offer.
+          if (result.stale.some(s => !staleBefore.has(s.contact_id))) {
             setKeptLocations([])
             setShowLocationOffer(true)
             return
@@ -224,7 +236,7 @@ function HouseholdForm({
                   type="button"
                   aria-label={`Remove ${m.full_name}`}
                   onClick={() => setMembers(members.filter(x => x.contact_id !== m.contact_id))}
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-gray-500 hover:bg-gray-200"
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-gray-500 hover:bg-gray-200 sm:h-8 sm:w-8"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -298,6 +310,9 @@ function HouseholdForm({
             >
               <span>
                 Suggested: <b>{s.full_name}</b>, {relationText(s)}
+                {s.envelope_name && (
+                  <span className="text-gray-500"> · moves from {s.envelope_name}</span>
+                )}
               </span>
               <Button
                 variant="ghost"
@@ -329,11 +344,14 @@ function HouseholdForm({
                     className="min-h-11 sm:min-h-0"
                     loading={adopt.isPending && adopt.variables?.contactId === s.contact_id}
                     onClick={() =>
-                      adopt.mutate({
-                        householdId: saved.id,
-                        contactId: s.contact_id,
-                        location: saved.location_label,
-                      })
+                      adopt.mutate(
+                        {
+                          householdId: saved.id,
+                          contactId: s.contact_id,
+                          location: saved.location_label,
+                        },
+                        { onSuccess: setSaved }
+                      )
                     }
                   >
                     Set Location to {saved.location_label}
@@ -428,4 +446,8 @@ function sentText(h: HolidayCardStateResponse): string {
 function receivedText(h: HolidayCardStateResponse, currentYear: number): string {
   if (h.received) return 'Yes'
   return h.year === currentYear ? '—' : 'No'
+}
+
+function membersOf(household: HouseholdResponse): Member[] {
+  return household.contacts.map(c => ({ contact_id: c.contact_id, full_name: c.full_name }))
 }

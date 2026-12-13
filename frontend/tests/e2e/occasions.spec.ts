@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
+import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import {
   API_BASE_URL,
   API_HEADERS,
@@ -241,6 +241,29 @@ test.describe('Occasions @area:occasions', () => {
       })
       .toBe(true)
 
+    // A change the server refuses is undone on screen, and the totals never
+    // show it.
+    await page.route(
+      `**/api/v1/holiday-cards/${year}/households/${couple.id}`,
+      route =>
+        route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: false,
+            error: { code: 'CONFLICT', message: 'Simulated refusal' },
+          }),
+        }),
+      { times: 1 }
+    )
+    const coupleReceived = coupleRow.getByRole('checkbox', {
+      name: `Card from ${couple.envelope_name}`,
+    })
+    await coupleReceived.click()
+    await expect(page.getByRole('alert').filter({ hasText: 'Simulated refusal' })).toBeVisible()
+    await expect(coupleReceived).not.toBeChecked()
+    await expect(totals.getByText('They sent', { exact: true }).locator('..')).toContainText('1')
+
     // Mark all sent states its count: couple and marcus are Sending with an address.
     page.once('dialog', dialog => {
       expect(dialog.message()).toBe(`Mark 2 households as sent for ${year}?`)
@@ -256,6 +279,8 @@ test.describe('Occasions @area:occasions', () => {
     await expect(
       priyaRow.getByRole('checkbox', { name: `Sent to ${priya.envelope_name}` })
     ).not.toBeChecked()
+    // Nothing is left to mark: Priya is Sending but has no address.
+    await expect(page.getByRole('button', { name: 'Mark all sent' })).toBeDisabled()
 
     // The current year is as far as the picker goes.
     await page.goto('/occasions?tab=holiday-cards')
@@ -266,7 +291,7 @@ test.describe('Occasions @area:occasions', () => {
   })
 
   test('a card someone sent is logged by searching for them', async ({ page, request }) => {
-    // spec: OCC-019.matches-households-and-contacts, OCC-019.logging-marks-they-sent
+    // spec: OCC-019.matches-households-and-contacts, OCC-019.logging-marks-they-sent, OCC-019.confirmation-belongs-to-year
     const seeded = await testApi.seedBehavior('OCC-019')
     const prefix = declaredWorldNamePrefix(seeded)
     const solo = entity(seeded, 'solo')
@@ -295,6 +320,15 @@ test.describe('Occasions @area:occasions', () => {
         name: `Card from ${household.envelope_name}`,
       })
     ).toBeChecked()
+    const confirmation = page.getByText(`Logged a card from ${household.envelope_name}.`, {
+      exact: true,
+    })
+    await expect(confirmation).toBeVisible()
+
+    // The confirmation belongs to the year it was logged in.
+    await page.getByRole('button', { name: 'Previous year' }).click()
+    await expect(page.getByText(String(year - 1), { exact: true })).toBeVisible()
+    await expect(confirmation).toHaveCount(0)
   })
 
   test('export downloads the mailing list and reports what it left out', async ({
@@ -436,15 +470,15 @@ test.describe('Occasions @area:occasions', () => {
       const seeded = await testApi.seedBehavior('OCC-022')
       const prefix = declaredWorldNamePrefix(seeded)
       const year = isolatedYear(1962)
+      const theo = entity(seeded, 'theo')
+      const priya = entity(seeded, 'priya')
       const addressed = await createHousehold(
         request,
         `${prefix}Addressed`,
-        [entity(seeded, 'theo').id],
+        [theo.id, priya.id],
         TAOS(prefix)
       )
-      const unaddressed = await createHousehold(request, `${prefix}Unaddressed`, [
-        entity(seeded, 'priya').id,
-      ])
+      const unaddressed = await createHousehold(request, `${prefix}Unaddressed`, [])
       await setCard(request, year, addressed.id, { sending: true })
       await setCard(request, year, unaddressed.id, { sending: true })
 
@@ -454,9 +488,17 @@ test.describe('Occasions @area:occasions', () => {
       await expect(card).toBeVisible()
       await expect(page.getByText('Sending 2 · Addressed 1 · Sent 0 · They sent 0')).toBeVisible()
 
+      const atLeast44 = async (control: Locator) => {
+        const box = await control.boundingBox()
+        expect(box?.height ?? 0, (await control.textContent()) ?? '').toBeGreaterThanOrEqual(44)
+      }
       const controls = [
+        page.getByRole('tablist', { name: 'Occasions' }).getByRole('tab', { name: 'Birthdays' }),
+        page
+          .getByRole('tablist', { name: 'Occasions' })
+          .getByRole('tab', { name: 'Holiday Cards' }),
         card.getByRole('button', { name: addressed.envelope_name, exact: true }),
-        card.getByRole('link', { name: entity(seeded, 'theo').name, exact: true }),
+        card.getByRole('link', { name: theo.name, exact: true }),
         card.getByRole('switch', { name: `Sending a card to ${addressed.envelope_name}` }),
         card.getByText('I sent', { exact: true }),
         card.getByText('They sent', { exact: true }),
@@ -466,10 +508,12 @@ test.describe('Occasions @area:occasions', () => {
           .getByRole('button', { name: 'Missing: add address' }),
         page.getByRole('button', { name: 'Export CSV' }),
       ]
-      for (const control of controls) {
-        const box = await control.boundingBox()
-        expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
-      }
+      for (const control of controls) await atLeast44(control)
+
+      await page
+        .getByRole('searchbox', { name: 'Log a card someone sent you' })
+        .fill(`${prefix}nobody`)
+      await atLeast44(page.getByRole('button', { name: 'Create one from a contact' }))
 
       const filters = page.getByRole('tablist', { name: 'Filter households' })
       const tops = await filters
@@ -485,6 +529,16 @@ test.describe('Occasions @area:occasions', () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         viewport
       )
+
+      await card.getByRole('button', { name: addressed.envelope_name, exact: true }).click()
+      const editor = page.getByRole('dialog', { name: 'Edit household' })
+      await atLeast44(editor.getByRole('button', { name: `Remove ${theo.name}` }))
+      await editor.getByRole('button', { name: 'Close' }).click()
+
+      await page.goto(`/contacts/${theo.id}`)
+      await atLeast44(
+        mailingAddressRow(page).getByRole('button', { name: addressed.envelope_name, exact: true })
+      )
     })
   })
 
@@ -492,7 +546,7 @@ test.describe('Occasions @area:occasions', () => {
     page,
     request,
   }) => {
-    // spec: OCC-023.shows-address-and-sharing, OCC-023.edits-household-address, OCC-023.add-address-household-of-one, OCC-023.no-card-history
+    // spec: OCC-023.shows-address-and-sharing, OCC-023.edits-household-address, OCC-023.add-address-household-of-one, OCC-023.no-card-history, OCC-021.drawer-is-modal
     const seeded = await testApi.seedBehavior('OCC-023')
     const prefix = declaredWorldNamePrefix(seeded)
     const theo = entity(seeded, 'theo')
@@ -518,7 +572,15 @@ test.describe('Occasions @area:occasions', () => {
     const editor = page.getByRole('dialog', { name: 'Edit household' })
     await expect(editor.getByLabel('Name on envelope')).toHaveValue(household.envelope_name)
     await expect(editor.getByRole('table')).toHaveCount(0)
-    await editor.getByRole('button', { name: 'Close' }).click()
+
+    // The drawer is modal: Tab stays inside it, and Escape closes only the
+    // drawer instead of also taking the contact page back to the list.
+    for (let i = 0; i < 12; i++) await page.keyboard.press('Tab')
+    expect(await editor.evaluate(dialog => dialog.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(editor).toHaveCount(0)
+    await expect(page).toHaveURL(new RegExp(`/contacts/${theo.id}$`))
+    await expect(row).toContainText('PO Box 88')
 
     await row.getByRole('button', { name: 'Edit address' }).click()
     await row.getByLabel('Address 1').fill('77 Ridge Rd')

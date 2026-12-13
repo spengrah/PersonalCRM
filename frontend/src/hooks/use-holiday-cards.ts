@@ -75,9 +75,13 @@ export function useSetHolidayCard() {
       householdId: string
       patch: HolidayCardPatchRequest
     }) => holidayCardsApi.setCard(year, householdId, patch),
-    onMutate: ({ year, householdId, patch }) => {
+    onMutate: async ({ year, householdId, patch }) => {
+      const key = householdKeys.year(year)
+      // A refetch landing after this change would overwrite it with older rows.
+      await queryClient.cancelQueries({ queryKey: key })
+      const previous = queryClient.getQueryData<HolidayCardYearResponse>(key)
       queryClient.setQueryData<HolidayCardYearResponse>(
-        householdKeys.year(year),
+        key,
         old =>
           old && {
             ...old,
@@ -86,6 +90,11 @@ export function useSetHolidayCard() {
             ),
           }
       )
+      return { previous }
+    },
+    // A refused or failed write puts the rows back as they were.
+    onError: (_error, { year }, context) => {
+      queryClient.setQueryData(householdKeys.year(year), context?.previous)
     },
     onSettled: () => invalidateFor('household:changed'),
   })

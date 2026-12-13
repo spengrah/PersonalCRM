@@ -152,5 +152,6 @@ export const householdKeys = {
   year: (year: number) => [...householdKeys.all, 'year', year] as const,
   detail: (id: string) => [...householdKeys.all, 'detail', id] as const,
   forContact: (contactId: string) => [...householdKeys.all, 'contact', contactId] as const,
-  search: (q: string) => [...householdKeys.all, 'search', q] as const,
+  searches: () => [...householdKeys.all, 'search'] as const,
+  search: (q: string) => [...householdKeys.searches(), q] as const,
 }

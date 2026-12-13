@@ -56,23 +56,32 @@ function lastYearText(r: HolidayCardRowResponse): string {
 
 /** The Holiday Cards tab of the Occasions page (OCC-018 to OCC-022). */
 export function HolidayCardsTab() {
-  const { currentTime } = useAcceleratedTime()
-  const [filter, setFilter] = useState<FilterKey>('all')
-  const [drawer, setDrawer] = useState<DrawerState>({ kind: 'closed' })
-  const [exported, setExported] = useState<HolidayCardExportResponse | null>(null)
-
-  const router = useRouter()
+  const { currentTime, systemTime, isAccelerated } = useAcceleratedTime()
   const params = useSearchParams()
+  // The current year is the server's, read from its clock, so the list opens
+  // on the year the server writes and never asks for one it refuses (OCC-006).
+  // current_time carries the server's own offset, so its date prefix is the
+  // server's date.
+  if (!systemTime) return <p className="text-sm text-gray-600">Loading…</p>
+  const currentYear = isAccelerated
+    ? currentTime.getFullYear()
+    : Number.parseInt(systemTime.current_time.slice(0, 4), 10)
   // ?year= opens a past year. A missing or unreadable year, or one after the
-  // current year (OCC-006), opens the current year.
-  const currentYear = currentTime.getFullYear()
+  // current year, opens the current year.
   const requested = Number.parseInt(params.get('year') ?? '', 10)
   const year =
     Number.isInteger(requested) && requested >= 1900
       ? Math.min(requested, currentYear)
       : currentYear
+  return <HolidayCardsYear year={year} currentYear={currentYear} />
+}
+
+function HolidayCardsYear({ year, currentYear }: { year: number; currentYear: number }) {
+  const [filter, setFilter] = useState<FilterKey>('all')
+  const [drawer, setDrawer] = useState<DrawerState>({ kind: 'closed' })
+  const [exported, setExported] = useState<HolidayCardExportResponse | null>(null)
+  const router = useRouter()
   const { data, isLoading, isFetching, error } = useHolidayCardYear(year)
-  // The server's current year decides how far the picker goes, once known.
   const lastYear = data?.current_year ?? currentYear
   const goToYear = (next: number) => router.replace(`/occasions?tab=holiday-cards&year=${next}`)
   const setCard = useSetHolidayCard()
@@ -83,7 +92,10 @@ export function HolidayCardsTab() {
   const cardsPending = useIsMutating({ mutationKey: setHolidayCardMutationKey }) > 0 || isFetching
 
   const rows = data?.rows ?? []
-  const totals = data?.totals
+  // Totals come from the same rows the filters count, so the two always agree.
+  const totals = data && totalsOf(rows)
+  // Mark all sent marks every Sending household with an address not yet marked.
+  const markable = rows.filter(r => r.sending && r.has_address && !r.sent).length
   const activeFilter = FILTERS.find(f => f.key === filter) ?? FILTERS[0]
   const visible = rows.filter(activeFilter.test)
 
@@ -92,10 +104,7 @@ export function HolidayCardsTab() {
   }
 
   function handleMarkAll() {
-    // Mark all sent marks every Sending household with an address not yet marked.
-    const count = rows.filter(r => r.sending && r.has_address && !r.sent).length
-    if (count === 0) return
-    if (confirm(`Mark ${count} household${count === 1 ? '' : 's'} as sent for ${year}?`)) {
+    if (confirm(`Mark ${markable} household${markable === 1 ? '' : 's'} as sent for ${year}?`)) {
       markAll.mutate(year)
     }
   }
@@ -164,7 +173,7 @@ export function HolidayCardsTab() {
             variant="outline"
             className="min-h-11 flex-1 sm:min-h-10 sm:flex-none"
             loading={markAll.isPending}
-            disabled={cardsPending}
+            disabled={cardsPending || markable === 0}
             onClick={handleMarkAll}
           >
             Mark all sent
@@ -182,7 +191,11 @@ export function HolidayCardsTab() {
         </dl>
       )}
 
-      <LogCardSearch year={year} onCreateFromContact={() => setDrawer({ kind: 'new' })} />
+      <LogCardSearch
+        key={year}
+        year={year}
+        onCreateFromContact={() => setDrawer({ kind: 'new' })}
+      />
 
       {(markAll.error || setCard.error || exportYear.error) && (
         <p role="alert" className="text-sm text-red-700">
@@ -518,4 +531,14 @@ function CardCheckbox({
       className="h-5 w-5 accent-blue-600 disabled:opacity-40"
     />
   )
+}
+
+function totalsOf(rows: HolidayCardRowResponse[]) {
+  const sending = rows.filter(r => r.sending)
+  return {
+    sending: sending.length,
+    addressed: sending.filter(r => r.has_address).length,
+    sent: rows.filter(r => r.sent).length,
+    received: rows.filter(r => r.received).length,
+  }
 }
