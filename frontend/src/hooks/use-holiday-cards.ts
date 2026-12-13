@@ -23,6 +23,8 @@ export function useHousehold(id: string | null) {
     queryKey: householdKeys.detail(id ?? ''),
     queryFn: () => holidayCardsApi.getHousehold(id as string),
     enabled: !!id,
+    // The editor starts from a fresh read every time it opens.
+    refetchOnMount: 'always',
   })
 }
 

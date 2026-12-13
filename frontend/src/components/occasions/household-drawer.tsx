@@ -52,9 +52,9 @@ export function HouseholdDrawer({
   const titleId = useId()
   const [id, setId] = useState(householdId)
   const { data: household, error, isFetchedAfterMount } = useHousehold(id)
-  // The form starts from a read made after the drawer opened, never from a
-  // cached household another page may have changed since.
-  const fresh = household && isFetchedAfterMount ? household : null
+  // The form starts from a successful read made after the drawer opened, never
+  // from a cached household another page may have changed since.
+  const fresh = household && isFetchedAfterMount && !error ? household : null
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {

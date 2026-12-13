@@ -71,16 +71,16 @@ export function HolidayCardsTab() {
     Number.isInteger(requested) && requested >= 1900
       ? Math.min(requested, currentYear)
       : currentYear
-  const { data, isLoading, error } = useHolidayCardYear(year)
+  const { data, isLoading, isFetching, error } = useHolidayCardYear(year)
   // The server's current year decides how far the picker goes, once known.
   const lastYear = data?.current_year ?? currentYear
   const goToYear = (next: number) => router.replace(`/occasions?tab=holiday-cards&year=${next}`)
   const setCard = useSetHolidayCard()
   const markAll = useMarkAllHolidayCardsSent()
   const exportYear = useExportHolidayCards()
-  // Mark all sent and Export wait for row changes still in flight, so they act
-  // on the state the screen shows.
-  const cardsPending = useIsMutating({ mutationKey: setHolidayCardMutationKey }) > 0
+  // Mark all sent and Export wait for row changes still in flight and the
+  // refetch after them, so they act on the state the screen shows.
+  const cardsPending = useIsMutating({ mutationKey: setHolidayCardMutationKey }) > 0 || isFetching
 
   const rows = data?.rows ?? []
   const totals = data?.totals
@@ -164,6 +164,7 @@ export function HolidayCardsTab() {
             variant="outline"
             className="min-h-11 flex-1 sm:min-h-10 sm:flex-none"
             loading={markAll.isPending}
+            disabled={cardsPending}
             onClick={handleMarkAll}
           >
             Mark all sent

@@ -412,7 +412,7 @@ test.describe('Occasions @area:occasions', () => {
     // spec: OCC-021.adds-existing-household
     // An existing household found from Add household joins the year's list
     // rather than being created again.
-    const past = isolatedYear(1932)
+    const past = isolatedYear(1992)
     await openYear(page, past)
     await expect(householdRow(page, envelope)).toHaveCount(0)
     await page.getByRole('button', { name: 'Add household' }).click()
