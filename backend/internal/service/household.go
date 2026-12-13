@@ -631,16 +631,19 @@ func uniqueIDs(ids []uuid.UUID) []uuid.UUID {
 	return out
 }
 
-func setMembersChecked(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, contactIDs []uuid.UUID) error {
+// lockMembers locks the contacts a membership write names, refusing any that
+// is not a live contact. Every transaction that locks both a contact and a
+// household locks the contact first, as soft delete and merge do.
+func lockMembers(ctx context.Context, repo *repository.HouseholdRepository, contactIDs []uuid.UUID) ([]uuid.UUID, error) {
 	ids := uniqueIDs(contactIDs)
 	live, err := repo.LockLiveContacts(ctx, ids)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(live) != len(ids) {
-		return ErrHouseholdUnknownContacts
+		return nil, ErrHouseholdUnknownContacts
 	}
-	return repo.SetMembers(ctx, householdID, ids)
+	return ids, nil
 }
 
 // CreateHousehold creates a household with its members. A listed contact that
@@ -662,7 +665,11 @@ func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInpu
 			return fmt.Errorf("create household: %w", err)
 		}
 		created = h
-		if err := setMembersChecked(ctx, repo, h.ID, in.ContactIDs); err != nil {
+		ids, err := lockMembers(ctx, repo, in.ContactIDs)
+		if err != nil {
+			return err
+		}
+		if err := repo.SetMembers(ctx, h.ID, ids); err != nil {
 			return err
 		}
 		if in.SendingYear == nil {
@@ -687,13 +694,17 @@ func (s *HouseholdService) UpdateHousehold(ctx context.Context, id uuid.UUID, in
 		return nil, err
 	}
 	err = s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
+		ids, err := lockMembers(ctx, repo, in.ContactIDs)
+		if err != nil {
+			return err
+		}
 		if err := repo.Lock(ctx, id); err != nil {
 			return err
 		}
 		if _, err := repo.Update(ctx, id, f); err != nil {
 			return err
 		}
-		return setMembersChecked(ctx, repo, id, in.ContactIDs)
+		return repo.SetMembers(ctx, id, ids)
 	})
 	if err != nil {
 		return nil, err

@@ -154,6 +154,8 @@ behaviors:
         text: choosing a household, or a contact in one, marks They sent on that household for the year
       - key: contact-without-household-gets-one
         text: choosing a contact in no household first creates a one-person household whose envelope name is the contact's full name
+      - key: one-household-under-concurrent-logs
+        text: logs for one contact in no household that arrive together create one household and all mark it
     provenance: [HouseholdService.LogReceived]
 
   - id: OCC-011

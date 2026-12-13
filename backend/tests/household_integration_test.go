@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"personal-crm/backend/internal/accelerated"
@@ -287,6 +288,25 @@ func TestHouseholds_Integration(t *testing.T) {
 		row, ok = rowFor(t, year+2, householdID)
 		require.True(t, ok)
 		assert.True(t, row.Received)
+
+		// spec: OCC-010.one-household-under-concurrent-logs
+		racer := seed(t)
+		const writers = 6
+		got := make([]uuid.UUID, writers)
+		errs := make([]error, writers)
+		var wg sync.WaitGroup
+		for i := range writers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				got[i], errs[i] = svc.LogReceived(ctx, year+i, nil, &racer.ID)
+			}()
+		}
+		wg.Wait()
+		for i := range writers {
+			require.NoError(t, errs[i])
+			assert.Equal(t, got[0], got[i], "concurrent first logs share one household")
+		}
 	})
 
 	t.Run("saving an address never changes Location; adopting the city does", func(t *testing.T) {
