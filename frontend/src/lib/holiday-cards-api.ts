@@ -1,5 +1,6 @@
 import { apiClient } from './api-client'
 import type {
+  AdoptLocationRequest,
   ContactHouseholdResponse,
   HolidayCardExportResponse,
   HolidayCardLogReceivedRequest,
@@ -46,9 +47,10 @@ export const holidayCardsApi = {
   updateHousehold: (id: string, input: HouseholdRequest) =>
     apiClient.put<HouseholdResponse>(`/api/v1/households/${id}`, input),
 
-  adoptAddressCity: (householdId: string, contactId: string) =>
+  adoptAddressCity: (householdId: string, contactId: string, location: string) =>
     apiClient.put<HouseholdResponse>(
-      `/api/v1/households/${householdId}/members/${contactId}/location`
+      `/api/v1/households/${householdId}/members/${contactId}/location`,
+      { location } satisfies AdoptLocationRequest
     ),
 
   getContactHousehold: (contactId: string) =>

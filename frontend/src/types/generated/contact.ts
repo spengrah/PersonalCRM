@@ -307,6 +307,18 @@ export interface HouseholdRequest {
   envelope_name: string;
   address: MailingAddress;
   contact_ids: string[];
+  /**
+   * SendingYear, on create only, puts the new household on that year's list
+   * as Sending in the same transaction that creates it.
+   */
+  sending_year?: number /* int */;
+}
+/**
+ * AdoptLocationRequest names the Location the editor offered. The server sets
+ * it only while it is still the household address's city.
+ */
+export interface AdoptLocationRequest {
+  location: string;
 }
 /**
  * ContactHouseholdResponse is the household a contact belongs to, null when

@@ -39,12 +39,15 @@ describe('query-invalidation', () => {
         })
       })
 
-      it('invalidates contact lists on contact:updated', () => {
+      it('invalidates contact lists and households on contact:updated', () => {
         invalidateFor('contact:updated')
 
-        expect(mockInvalidateQueries).toHaveBeenCalledTimes(1)
+        expect(mockInvalidateQueries).toHaveBeenCalledTimes(2)
         expect(mockInvalidateQueries).toHaveBeenCalledWith({
           queryKey: contactKeys.lists(),
+        })
+        expect(mockInvalidateQueries).toHaveBeenCalledWith({
+          queryKey: householdKeys.all,
         })
       })
 

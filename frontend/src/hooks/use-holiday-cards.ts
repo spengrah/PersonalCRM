@@ -56,12 +56,24 @@ function applyCardPatch(
   return next
 }
 
-export function useSetHolidayCard(year: number) {
+// Card mutations take the year as a variable, not from the hook's caller, so a
+// retry writes to the year the user acted on even after the picker moved.
+export const setHolidayCardMutationKey = ['holiday-card', 'set'] as const
+
+export function useSetHolidayCard() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ householdId, patch }: { householdId: string; patch: HolidayCardPatchRequest }) =>
-      holidayCardsApi.setCard(year, householdId, patch),
-    onMutate: ({ householdId, patch }) => {
+    mutationKey: setHolidayCardMutationKey,
+    mutationFn: ({
+      year,
+      householdId,
+      patch,
+    }: {
+      year: number
+      householdId: string
+      patch: HolidayCardPatchRequest
+    }) => holidayCardsApi.setCard(year, householdId, patch),
+    onMutate: ({ year, householdId, patch }) => {
       queryClient.setQueryData<HolidayCardYearResponse>(
         householdKeys.year(year),
         old =>
@@ -77,37 +89,47 @@ export function useSetHolidayCard(year: number) {
   })
 }
 
-export function useMarkAllHolidayCardsSent(year: number) {
+export function useMarkAllHolidayCardsSent() {
   return useMutation({
-    mutationFn: () => holidayCardsApi.markAllSent(year),
+    mutationFn: (year: number) => holidayCardsApi.markAllSent(year),
     onSettled: () => invalidateFor('household:changed'),
   })
 }
 
-export function useLogReceivedCard(year: number) {
+export function useLogReceivedCard() {
   return useMutation({
-    mutationFn: (target: HolidayCardLogReceivedRequest) =>
+    mutationFn: ({ year, target }: { year: number; target: HolidayCardLogReceivedRequest }) =>
       holidayCardsApi.logReceived(year, target),
     onSettled: () => invalidateFor('household:changed'),
   })
 }
 
-export function useExportHolidayCards(year: number) {
-  return useMutation({ mutationFn: () => holidayCardsApi.exportYear(year) })
+export function useExportHolidayCards() {
+  return useMutation({ mutationFn: (year: number) => holidayCardsApi.exportYear(year) })
 }
 
 export function useSaveHousehold() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string | null; input: HouseholdRequest }) =>
       id ? holidayCardsApi.updateHousehold(id, input) : holidayCardsApi.createHousehold(input),
+    // A create is not idempotent: a retry after a lost response would make a
+    // second household and move the contacts into it.
+    retry: false,
     onSuccess: () => invalidateFor('household:changed'),
   })
 }
 
 export function useAdoptAddressCity() {
   return useMutation({
-    mutationFn: ({ householdId, contactId }: { householdId: string; contactId: string }) =>
-      holidayCardsApi.adoptAddressCity(householdId, contactId),
+    mutationFn: ({
+      householdId,
+      contactId,
+      location,
+    }: {
+      householdId: string
+      contactId: string
+      location: string
+    }) => holidayCardsApi.adoptAddressCity(householdId, contactId, location),
     onSuccess: (_household, { contactId }) =>
       invalidateFor('household:location-adopted', contactId),
   })

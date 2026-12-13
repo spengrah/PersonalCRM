@@ -79,7 +79,8 @@ type InvalidationKey = readonly unknown[] | ((contactId: string) => readonly unk
 const invalidationRules: Record<DomainEvent, InvalidationKey[]> = {
   // Contact events
   'contact:created': [contactKeys.lists()],
-  'contact:updated': [contactKeys.lists()],
+  // A profile edit can change a Location, which decides a household's stale warning.
+  'contact:updated': [contactKeys.lists(), householdKeys.all],
   // Deleting or merging a contact changes household membership (OCC-007, OCC-008).
   'contact:deleted': [contactKeys.lists(), householdKeys.all],
   'contact:touched': [contactKeys.lists(), contactKeys.overdue()],

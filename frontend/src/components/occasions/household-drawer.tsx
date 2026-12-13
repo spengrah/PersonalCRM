@@ -27,25 +27,34 @@ interface Member {
 interface HouseholdDrawerProps {
   /** The household to edit, or null to create one. */
   householdId: string | null
-  /** Contacts a new household starts with. */
-  initialMembers?: Member[]
   currentYear: number
   onClose: () => void
-  /** Called once after a household is created, with its id. */
-  onCreated?: (household: HouseholdResponse) => void
+  /**
+   * The year a household created here is Sending for. With onPickExisting, a
+   * search that finds an existing household offers it for that year instead
+   * of a new one.
+   */
+  sendingYear?: number
+  onPickExisting?: (householdId: string) => void
+  /** The contact page leaves card history out (OCC-023). */
+  showHistory?: boolean
 }
 
 /** The household editor (OCC-021): a drawer over the Holiday Cards tab. */
 export function HouseholdDrawer({
   householdId,
-  initialMembers = [],
   currentYear,
   onClose,
-  onCreated,
+  sendingYear,
+  onPickExisting,
+  showHistory = true,
 }: HouseholdDrawerProps) {
   const titleId = useId()
   const [id, setId] = useState(householdId)
-  const { data: household, isLoading, error } = useHousehold(id)
+  const { data: household, error, isFetchedAfterMount } = useHousehold(id)
+  // The form starts from a read made after the drawer opened, never from a
+  // cached household another page may have changed since.
+  const fresh = household && isFetchedAfterMount ? household : null
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -81,23 +90,24 @@ export function HouseholdDrawer({
             <X className="h-5 w-5" />
           </button>
         </div>
-        {id && isLoading && <p className="px-5 py-4 text-sm text-gray-600">Loading household…</p>}
+        {id && !fresh && !error && (
+          <p className="px-5 py-4 text-sm text-gray-600">Loading household…</p>
+        )}
         {id && error && (
           <p role="alert" className="px-5 py-4 text-sm text-red-700">
             Failed to load the household.
           </p>
         )}
-        {(!id || household) && (
+        {(!id || fresh) && (
           <HouseholdForm
             key={id ?? 'new'}
-            saved={household ?? null}
-            initialMembers={initialMembers}
+            saved={fresh}
             currentYear={currentYear}
+            sendingYear={sendingYear}
+            onPickExisting={onPickExisting}
+            showHistory={showHistory}
             onClose={onClose}
-            onCreated={created => {
-              setId(created.id)
-              onCreated?.(created)
-            }}
+            onCreated={created => setId(created.id)}
           />
         )}
       </div>
@@ -107,24 +117,26 @@ export function HouseholdDrawer({
 
 interface HouseholdFormProps {
   saved: HouseholdResponse | null
-  initialMembers: Member[]
   currentYear: number
+  sendingYear?: number
+  onPickExisting?: (householdId: string) => void
+  showHistory: boolean
   onClose: () => void
   onCreated: (household: HouseholdResponse) => void
 }
 
 function HouseholdForm({
   saved,
-  initialMembers,
   currentYear,
+  sendingYear,
+  onPickExisting,
+  showHistory,
   onClose,
   onCreated,
 }: HouseholdFormProps) {
   const envelopeId = useId()
   const [members, setMembers] = useState<Member[]>(
-    saved
-      ? saved.contacts.map(c => ({ contact_id: c.contact_id, full_name: c.full_name }))
-      : initialMembers
+    saved ? saved.contacts.map(c => ({ contact_id: c.contact_id, full_name: c.full_name })) : []
   )
   // A new household's envelope name follows its contacts until the user types one.
   const [envelope, setEnvelope] = useState<string | null>(saved ? saved.envelope_name : null)
@@ -166,6 +178,7 @@ function HouseholdForm({
           envelope_name: envelopeValue,
           address,
           contact_ids: members.map(m => m.contact_id),
+          ...(!saved && sendingYear !== undefined && { sending_year: sendingYear }),
         },
       },
       {
@@ -227,6 +240,28 @@ function HouseholdForm({
           />
           {query.trim() !== '' && search.data && (
             <ul className="divide-y divide-gray-100 rounded-md border border-gray-200">
+              {!saved &&
+                onPickExisting &&
+                sendingYear !== undefined &&
+                search.data.households.map(h => (
+                  <li
+                    key={h.id}
+                    className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm"
+                  >
+                    <span>
+                      {h.envelope_name} <span className="text-gray-500">· existing household</span>
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="min-h-11 shrink-0 sm:min-h-0"
+                      aria-label={`Send a card to ${h.envelope_name} in ${sendingYear}`}
+                      onClick={() => onPickExisting(h.id)}
+                    >
+                      Send in {sendingYear}
+                    </Button>
+                  </li>
+                ))}
               {search.data.contacts
                 .filter(c => !memberIds.has(c.id))
                 .map(c => (
@@ -293,7 +328,13 @@ function HouseholdForm({
                     size="sm"
                     className="min-h-11 sm:min-h-0"
                     loading={adopt.isPending && adopt.variables?.contactId === s.contact_id}
-                    onClick={() => adopt.mutate({ householdId: saved.id, contactId: s.contact_id })}
+                    onClick={() =>
+                      adopt.mutate({
+                        householdId: saved.id,
+                        contactId: s.contact_id,
+                        location: saved.location_label,
+                      })
+                    }
                   >
                     Set Location to {saved.location_label}
                   </Button>
@@ -308,9 +349,14 @@ function HouseholdForm({
                 </div>
               </div>
             ))}
+          {adopt.error && (
+            <p role="alert" className="text-sm text-red-700">
+              {adopt.error.message}
+            </p>
+          )}
         </MailingAddressFields>
 
-        {saved && saved.history.length > 0 && (
+        {showHistory && saved && saved.history.length > 0 && (
           <div>
             <p className="mb-2 text-sm font-semibold text-gray-900">History</p>
             <table className="w-full text-sm">

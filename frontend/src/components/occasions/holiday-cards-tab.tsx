@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { useIsMutating } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,7 @@ import {
   useHolidayCardYear,
   useMarkAllHolidayCardsSent,
   useSetHolidayCard,
+  setHolidayCardMutationKey,
 } from '@/hooks/use-holiday-cards'
 import type {
   HolidayCardExportResponse,
@@ -70,10 +72,15 @@ export function HolidayCardsTab() {
       ? Math.min(requested, currentYear)
       : currentYear
   const { data, isLoading, error } = useHolidayCardYear(year)
+  // The server's current year decides how far the picker goes, once known.
+  const lastYear = data?.current_year ?? currentYear
   const goToYear = (next: number) => router.replace(`/occasions?tab=holiday-cards&year=${next}`)
-  const setCard = useSetHolidayCard(year)
-  const markAll = useMarkAllHolidayCardsSent(year)
-  const exportYear = useExportHolidayCards(year)
+  const setCard = useSetHolidayCard()
+  const markAll = useMarkAllHolidayCardsSent()
+  const exportYear = useExportHolidayCards()
+  // Mark all sent and Export wait for row changes still in flight, so they act
+  // on the state the screen shows.
+  const cardsPending = useIsMutating({ mutationKey: setHolidayCardMutationKey }) > 0
 
   const rows = data?.rows ?? []
   const totals = data?.totals
@@ -81,7 +88,7 @@ export function HolidayCardsTab() {
   const visible = rows.filter(activeFilter.test)
 
   function patch(row: HolidayCardRowResponse, change: HolidayCardPatchRequest) {
-    setCard.mutate({ householdId: row.household_id, patch: change })
+    setCard.mutate({ year, householdId: row.household_id, patch: change })
   }
 
   function handleMarkAll() {
@@ -89,12 +96,12 @@ export function HolidayCardsTab() {
     const count = rows.filter(r => r.sending && r.has_address && !r.sent).length
     if (count === 0) return
     if (confirm(`Mark ${count} household${count === 1 ? '' : 's'} as sent for ${year}?`)) {
-      markAll.mutate()
+      markAll.mutate(year)
     }
   }
 
   function handleExport() {
-    exportYear.mutate(undefined, {
+    exportYear.mutate(year, {
       onSuccess: result => {
         downloadCsv(result)
         setExported(result)
@@ -103,7 +110,12 @@ export function HolidayCardsTab() {
   }
 
   const exportButton = (className: string) => (
-    <Button className={className} loading={exportYear.isPending} onClick={handleExport}>
+    <Button
+      className={className}
+      loading={exportYear.isPending}
+      disabled={cardsPending}
+      onClick={handleExport}
+    >
       Export CSV
     </Button>
   )
@@ -116,6 +128,7 @@ export function HolidayCardsTab() {
             type="button"
             aria-label="Previous year"
             className={YEAR_BUTTON}
+            disabled={year <= 1900}
             onClick={() => goToYear(year - 1)}
           >
             <ChevronLeft className="h-5 w-5" />
@@ -127,7 +140,7 @@ export function HolidayCardsTab() {
             type="button"
             aria-label="Next year"
             className={YEAR_BUTTON}
-            disabled={year >= currentYear}
+            disabled={year >= lastYear}
             onClick={() => goToYear(year + 1)}
           >
             <ChevronRight className="h-5 w-5" />
@@ -339,12 +352,15 @@ export function HolidayCardsTab() {
       {drawer.kind !== 'closed' && (
         <HouseholdDrawer
           householdId={drawer.kind === 'edit' ? drawer.id : null}
-          currentYear={currentYear}
+          currentYear={lastYear}
           onClose={() => setDrawer({ kind: 'closed' })}
-          // A household added from the tab goes on the viewed year's list.
-          onCreated={created =>
-            setCard.mutate({ householdId: created.id, patch: { sending: true } })
-          }
+          // A household added from the tab goes on the viewed year's list, and an
+          // existing one found by search joins it.
+          sendingYear={year}
+          onPickExisting={householdId => {
+            setCard.mutate({ year, householdId, patch: { sending: true } })
+            setDrawer({ kind: 'closed' })
+          }}
         />
       )}
       {exported && (
@@ -381,18 +397,18 @@ function HouseholdName({ row, onOpen }: { row: HolidayCardRowResponse; onOpen: (
       <button
         type="button"
         onClick={onOpen}
-        className="text-left font-semibold text-gray-900 hover:text-blue-700 hover:underline"
+        className="min-h-11 text-left font-semibold text-gray-900 hover:text-blue-700 hover:underline sm:min-h-0"
       >
         {row.envelope_name}
       </button>
       {row.contacts.length > 0 && (
-        <div className="mt-0.5 text-[13px] text-gray-500">
+        <div className="text-[13px] text-gray-500 sm:mt-0.5">
           {row.contacts.map((c, i) => (
             <span key={c.contact_id}>
               {i > 0 && ', '}
               <Link
                 href={`/contacts/${c.contact_id}`}
-                className="hover:text-blue-700 hover:underline"
+                className="inline-flex min-h-11 items-center hover:text-blue-700 hover:underline sm:inline sm:min-h-0"
               >
                 {c.full_name}
               </Link>

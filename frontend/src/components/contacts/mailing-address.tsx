@@ -22,7 +22,7 @@ interface MailingAddressProps {
 /** The contact page's Mailing address row (OCC-023): the household's address, shared by its members. */
 export function MailingAddress({ contactId, contactName }: MailingAddressProps) {
   const { currentTime } = useAcceleratedTime()
-  const { data, isLoading } = useContactHousehold(contactId)
+  const { data, isLoading, error } = useContactHousehold(contactId)
   const save = useSetContactMailingAddress(contactId)
   const [draft, setDraft] = useState<Address | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -34,7 +34,14 @@ export function MailingAddress({ contactId, contactName }: MailingAddressProps) 
       <dt className="text-sm font-medium text-gray-500">Mailing address</dt>
       <dd className="mt-1 space-y-2 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
         {isLoading && <p className="text-gray-500">Loading…</p>}
-        {!isLoading && draft === null && (
+        {/* Without the household read, "None" and Add address could create a
+            second household for a contact that has one. */}
+        {error && (
+          <p role="alert" className="text-red-700">
+            Failed to load the mailing address.
+          </p>
+        )}
+        {!isLoading && !error && draft === null && (
           <>
             {household?.has_address ? (
               <div>
@@ -113,6 +120,7 @@ export function MailingAddress({ contactId, contactName }: MailingAddressProps) 
           <HouseholdDrawer
             householdId={household.id}
             currentYear={currentTime.getFullYear()}
+            showHistory={false}
             onClose={() => setDrawerOpen(false)}
           />
         )}

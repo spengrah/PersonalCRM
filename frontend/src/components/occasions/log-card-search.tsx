@@ -16,17 +16,20 @@ export function LogCardSearch({ year, onCreateFromContact }: LogCardSearchProps)
   const [query, setQuery] = useState('')
   const [logged, setLogged] = useState<string | null>(null)
   const search = useHouseholdSearch(query)
-  const log = useLogReceivedCard(year)
+  const log = useLogReceivedCard()
   // A contact in a household is reached through its household's match.
   const loneContacts = search.data?.contacts.filter(c => !c.household_id) ?? []
 
   function logCard(target: { household_id?: string; contact_id?: string }, name: string) {
-    log.mutate(target, {
-      onSuccess: () => {
-        setLogged(name)
-        setQuery('')
-      },
-    })
+    log.mutate(
+      { year, target },
+      {
+        onSuccess: () => {
+          setLogged(name)
+          setQuery('')
+        },
+      }
+    )
   }
 
   return (

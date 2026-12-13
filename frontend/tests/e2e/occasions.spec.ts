@@ -31,8 +31,11 @@ const NO_ADDRESS: MailingAddress = {
   country: '',
 }
 
+// Each test that writes card state picks a random year in its own band, so
+// parallel runs rarely share a year. A band leaves a gap below it, since a
+// year's list also reads the year before.
 function isolatedYear(bandStart: number): number {
-  return bandStart + Math.floor(Math.random() * 30)
+  return bandStart + Math.floor(Math.random() * 25)
 }
 
 function entity(seeded: SeedBehaviorResult, handle: string) {
@@ -153,7 +156,7 @@ test.describe('Occasions @area:occasions', () => {
     // spec: OCC-018.year-picker-current-year, OCC-018.totals, OCC-018.filters-with-counts, OCC-018.row-shows-household, OCC-018.sent-disabled-when-not-sending, OCC-018.controls-save, OCC-018.mark-all-sent-confirms-count
     const seeded = await testApi.seedBehavior('OCC-018')
     const prefix = declaredWorldNamePrefix(seeded)
-    const year = isolatedYear(1900)
+    const year = isolatedYear(1902)
     const theo = entity(seeded, 'theo')
 
     const couple = await createHousehold(
@@ -301,7 +304,7 @@ test.describe('Occasions @area:occasions', () => {
     // spec: OCC-020.downloads-csv, OCC-020.dialog-reports-export
     const seeded = await testApi.seedBehavior('OCC-020')
     const prefix = declaredWorldNamePrefix(seeded)
-    const year = isolatedYear(1930)
+    const year = isolatedYear(1932)
     const addressed = await createHousehold(
       request,
       `${prefix}Addressed, "the" family`,
@@ -405,6 +408,21 @@ test.describe('Occasions @area:occasions', () => {
     const row = householdRow(page, envelope)
     await expect(row.getByRole('link', { name: sam.name, exact: true })).toBeVisible()
     await expect(row).not.toContainText('Location is now')
+
+    // spec: OCC-021.adds-existing-household
+    // An existing household found from Add household joins the year's list
+    // rather than being created again.
+    const past = isolatedYear(1932)
+    await openYear(page, past)
+    await expect(householdRow(page, envelope)).toHaveCount(0)
+    await page.getByRole('button', { name: 'Add household' }).click()
+    const adder = page.getByRole('dialog', { name: 'Add household' })
+    await adder.getByRole('textbox', { name: 'Add a contact' }).fill(envelope)
+    await adder.getByRole('button', { name: `Send a card to ${envelope} in ${past}` }).click()
+    await expect(adder).toHaveCount(0)
+    await expect(
+      householdRow(page, envelope).getByRole('switch', { name: `Sending a card to ${envelope}` })
+    ).toBeChecked({ timeout: SLOW_TIMEOUT_MS })
   })
 
   test.describe('at phone width', () => {
@@ -417,7 +435,7 @@ test.describe('Occasions @area:occasions', () => {
       // spec: OCC-022.rows-become-cards, OCC-022.controls-44px, OCC-022.filters-scroll-horizontally
       const seeded = await testApi.seedBehavior('OCC-022')
       const prefix = declaredWorldNamePrefix(seeded)
-      const year = isolatedYear(1960)
+      const year = isolatedYear(1962)
       const addressed = await createHousehold(
         request,
         `${prefix}Addressed`,
@@ -437,6 +455,8 @@ test.describe('Occasions @area:occasions', () => {
       await expect(page.getByText('Sending 2 · Addressed 1 · Sent 0 · They sent 0')).toBeVisible()
 
       const controls = [
+        card.getByRole('button', { name: addressed.envelope_name, exact: true }),
+        card.getByRole('link', { name: entity(seeded, 'theo').name, exact: true }),
         card.getByRole('switch', { name: `Sending a card to ${addressed.envelope_name}` }),
         card.getByText('I sent', { exact: true }),
         card.getByText('They sent', { exact: true }),
@@ -492,6 +512,13 @@ test.describe('Occasions @area:occasions', () => {
       `Shared with ${ana.name} in household ${household.envelope_name}`
     )
     await expect(page.getByText('I sent', { exact: true })).toHaveCount(0)
+    // The household editor opened from here leaves the card history out too.
+    await setCard(request, await currentYear(request), household.id, { sending: true, sent: true })
+    await row.getByRole('button', { name: household.envelope_name, exact: true }).click()
+    const editor = page.getByRole('dialog', { name: 'Edit household' })
+    await expect(editor.getByLabel('Name on envelope')).toHaveValue(household.envelope_name)
+    await expect(editor.getByRole('table')).toHaveCount(0)
+    await editor.getByRole('button', { name: 'Close' }).click()
 
     await row.getByRole('button', { name: 'Edit address' }).click()
     await row.getByLabel('Address 1').fill('77 Ridge Rd')
