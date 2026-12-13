@@ -25,6 +25,7 @@ import (
 // and envelope names carry the namespace prefix so the harness teardown
 // removes the households.
 func TestHouseholds_Integration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	h := synthetic.NewHarnessForNamespace(t, ctx, syntheticNS(t), factory.DefaultSeed)
 	database := h.Database()
@@ -32,6 +33,7 @@ func TestHouseholds_Integration(t *testing.T) {
 	svc := service.NewHouseholdService(database, h.ContactService(), accelerated.GetCurrentTime)
 	cur := accelerated.GetCurrentTime().Year()
 	contacts := repository.NewContactRepository(database.Queries)
+	households := repository.NewHouseholdRepository(database.Queries)
 
 	seed := func(t *testing.T, opts ...factory.ContactOption) *repository.Contact {
 		t.Helper()
@@ -71,7 +73,7 @@ func TestHouseholds_Integration(t *testing.T) {
 		// spec: OCC-003.one-household-per-contact
 		c := seed(t)
 		first := create(t, "first", service.Address{}, c.ID)
-		_, err := database.Pool.Exec(ctx, `INSERT INTO household_member (contact_id, household_id) VALUES ($1, $2)`, c.ID, first.ID)
+		err := database.Queries.InsertHouseholdMemberForTest(ctx, db.InsertHouseholdMemberForTestParams{ContactID: c.ID, HouseholdID: first.ID})
 		require.Error(t, err, "the schema refuses a second membership row for one contact")
 
 		second := create(t, "second", service.Address{}, c.ID)
@@ -85,7 +87,7 @@ func TestHouseholds_Integration(t *testing.T) {
 		// spec: OCC-003.envelope-name-required, OCC-003.household-may-be-empty
 		_, err := svc.CreateHousehold(ctx, service.HouseholdInput{EnvelopeName: "   "})
 		require.ErrorIs(t, err, service.ErrEnvelopeNameRequired)
-		_, err = database.Pool.Exec(ctx, `INSERT INTO household (envelope_name) VALUES ('  ')`)
+		_, err = households.Create(ctx, repository.HouseholdFields{EnvelopeName: "  "})
 		require.Error(t, err, "the schema refuses a blank envelope name")
 
 		empty := create(t, "nobody", service.Address{})
@@ -106,7 +108,7 @@ func TestHouseholds_Integration(t *testing.T) {
 	t.Run("I sent implies Sending", func(t *testing.T) {
 		year := cur - 40
 		d := create(t, "implies", taos)
-		_, err := database.Pool.Exec(ctx, `INSERT INTO holiday_card (household_id, year, sent) VALUES ($1, $2, TRUE)`, d.ID, year)
+		err := households.UpsertCard(ctx, d.ID, int32(year), nil, true, false)
 		// spec: OCC-004.schema-refuses-sent-without-sending
 		require.Error(t, err, "the schema refuses I sent without Sending")
 
@@ -141,8 +143,8 @@ func TestHouseholds_Integration(t *testing.T) {
 		require.True(t, ok, "a household sent a card last year is on this year's list")
 		assert.True(t, row.Sending)
 		assert.True(t, row.LastYearSent)
-		var rows int
-		require.NoError(t, database.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM holiday_card WHERE household_id = $1 AND year = $2`, sentLastYear.ID, year).Scan(&rows))
+		rows, err := database.Queries.CountHolidayCardRowsForTest(ctx, db.CountHolidayCardRowsForTestParams{HouseholdID: sentLastYear.ID, Year: int32(year)})
+		require.NoError(t, err)
 		// spec: OCC-005.derived-on-read
 		assert.Zero(t, rows, "the default is derived on read; no row is copied into the new year")
 
@@ -175,8 +177,8 @@ func TestHouseholds_Integration(t *testing.T) {
 		after, err := svc.GetHousehold(ctx, d.ID)
 		require.NoError(t, err)
 		assert.Equal(t, []uuid.UUID{b.ID}, memberIDs(after))
-		var rows int
-		require.NoError(t, database.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM household_member WHERE contact_id = $1`, a.ID).Scan(&rows))
+		rows, err := database.Queries.CountHouseholdMembershipsForTest(ctx, a.ID)
+		require.NoError(t, err)
 		assert.Zero(t, rows, "the deleted contact's membership row is gone")
 
 		require.NoError(t, h.SoftDeleteSeededContact(ctx, b.ID))
@@ -319,7 +321,6 @@ func TestHouseholds_Integration(t *testing.T) {
 		require.NotNil(t, d)
 		assert.Equal(t, c.FullName, d.EnvelopeName)
 		assert.Equal(t, []uuid.UUID{c.ID}, memberIDs(d))
-		t.Cleanup(func() { _, _ = database.Pool.Exec(ctx, `DELETE FROM household WHERE id = $1`, d.ID) })
 
 		// spec: OCC-013.edits-write-household-address
 		partner := seed(t)
@@ -374,9 +375,9 @@ func TestHouseholds_Integration(t *testing.T) {
 		require.True(t, ok)
 		assert.True(t, row.Sent, "Mark all sent marks a Sending household with an address")
 
-		var interactions int
-		require.NoError(t, database.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM interaction WHERE contact_id = $1`, c.ID).Scan(&interactions))
-		assert.Zero(t, interactions)
+		interactions, err := repository.NewInteractionRepository(database.Queries).ListEffectiveParticipation(ctx, c.ID)
+		require.NoError(t, err)
+		assert.Empty(t, interactions)
 		after, err := contacts.GetContact(ctx, c.ID)
 		require.NoError(t, err)
 		assert.Equal(t, before.LastContacted, after.LastContacted)

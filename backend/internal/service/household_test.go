@@ -5,9 +5,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestStaleLocations(t *testing.T) {
+	t.Parallel()
 	member := func(location string) HouseholdMember {
 		return HouseholdMember{ContactID: uuid.New(), FullName: "Contact A", Location: location}
 	}
@@ -15,7 +17,7 @@ func TestStaleLocations(t *testing.T) {
 	t.Run("a Location naming another city is stale", func(t *testing.T) {
 		// spec: OCC-011.stale-when-location-names-other-city
 		stale := staleLocations("Taos", []HouseholdMember{member("Denver, CO")})
-		assert.Len(t, stale, 1)
+		require.Len(t, stale, 1)
 		assert.Equal(t, "Denver, CO", stale[0].Location)
 	})
 
@@ -34,6 +36,7 @@ func TestStaleLocations(t *testing.T) {
 }
 
 func TestAddressCityLabel(t *testing.T) {
+	t.Parallel()
 	// spec: OCC-012.adopt-sets-location-to-city
 	assert.Equal(t, "Taos, NM", Address{City: "Taos", State: "NM"}.cityLabel())
 	assert.Equal(t, "Taos", Address{City: "Taos"}.cityLabel())

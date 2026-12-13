@@ -38,8 +38,7 @@ CREATE INDEX idx_household_envelope_name_lower ON household (lower(envelope_name
 
 CREATE TABLE household_member (
     contact_id UUID PRIMARY KEY REFERENCES contact(id) ON DELETE CASCADE,
-    household_id UUID NOT NULL REFERENCES household(id) ON DELETE CASCADE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    household_id UUID NOT NULL REFERENCES household(id) ON DELETE CASCADE
 );
 
 CREATE INDEX idx_household_member_household ON household_member (household_id);

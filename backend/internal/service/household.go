@@ -133,7 +133,7 @@ func staleLocations(city string, members []HouseholdMember) []StaleLocation {
 		if strings.TrimSpace(m.Location) == "" || locationNamesCity(m.Location, city) {
 			continue
 		}
-		stale = append(stale, StaleLocation{ContactID: m.ContactID, FullName: m.FullName, Location: m.Location})
+		stale = append(stale, StaleLocation(m))
 	}
 	return stale
 }

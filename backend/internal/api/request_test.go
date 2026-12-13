@@ -47,3 +47,30 @@ func TestParseUUIDParam_Invalid(t *testing.T) {
 	// The normalized 400 must not leak the raw parse error.
 	assert.NotContains(t, w.Body.String(), "invalid UUID")
 }
+
+func TestParseIntParam(t *testing.T) {
+	t.Parallel()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "year", Value: "2025"}}
+
+	got, ok := ParseIntParam(c, "year")
+
+	require.True(t, ok)
+	assert.Equal(t, 2025, got)
+	assert.Empty(t, w.Body.String())
+
+	w = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "year", Value: "twenty"}}
+
+	_, ok = ParseIntParam(c, "year")
+
+	require.False(t, ok)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	var resp APIResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.NotNil(t, resp.Error)
+	assert.Equal(t, ErrCodeValidation, resp.Error.Code)
+	assert.Equal(t, "Invalid year", resp.Error.Message)
+}

@@ -3,7 +3,6 @@ package handlers
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"personal-crm/backend/internal/api"
 	"personal-crm/backend/internal/db"
@@ -47,15 +46,6 @@ func respondHouseholdError(c *gin.Context, err error, resource string) {
 	default:
 		api.RespondInternal(c, err)
 	}
-}
-
-func parseYearParam(c *gin.Context) (int, bool) {
-	year, err := strconv.Atoi(c.Param("year"))
-	if err != nil {
-		api.SendValidationError(c, "Invalid year", "year must be a whole number")
-		return 0, false
-	}
-	return year, true
 }
 
 func bindValid(c *gin.Context, h *HouseholdHandler, req any) bool {
@@ -135,7 +125,7 @@ func householdInput(req HouseholdRequest) (service.HouseholdInput, error) {
 // @Failure 400 {object} api.APIResponse{error=api.APIError}
 // @Router /holiday-cards/{year} [get]
 func (h *HouseholdHandler) GetYear(c *gin.Context) {
-	year, ok := parseYearParam(c)
+	year, ok := api.ParseIntParam(c, "year")
 	if !ok {
 		return
 	}
@@ -174,7 +164,7 @@ func (h *HouseholdHandler) GetYear(c *gin.Context) {
 // @Failure 409 {object} api.APIResponse{error=api.APIError}
 // @Router /holiday-cards/{year}/households/{id} [put]
 func (h *HouseholdHandler) SetCard(c *gin.Context) {
-	year, ok := parseYearParam(c)
+	year, ok := api.ParseIntParam(c, "year")
 	if !ok {
 		return
 	}
@@ -203,7 +193,7 @@ func (h *HouseholdHandler) SetCard(c *gin.Context) {
 // @Failure 400 {object} api.APIResponse{error=api.APIError}
 // @Router /holiday-cards/{year}/mark-all-sent [post]
 func (h *HouseholdHandler) MarkAllSent(c *gin.Context) {
-	year, ok := parseYearParam(c)
+	year, ok := api.ParseIntParam(c, "year")
 	if !ok {
 		return
 	}
@@ -227,7 +217,7 @@ func (h *HouseholdHandler) MarkAllSent(c *gin.Context) {
 // @Failure 404 {object} api.APIResponse{error=api.APIError}
 // @Router /holiday-cards/{year}/received [post]
 func (h *HouseholdHandler) LogReceived(c *gin.Context) {
-	year, ok := parseYearParam(c)
+	year, ok := api.ParseIntParam(c, "year")
 	if !ok {
 		return
 	}
@@ -259,7 +249,7 @@ func (h *HouseholdHandler) LogReceived(c *gin.Context) {
 // @Failure 400 {object} api.APIResponse{error=api.APIError}
 // @Router /holiday-cards/{year}/export [get]
 func (h *HouseholdHandler) Export(c *gin.Context) {
-	year, ok := parseYearParam(c)
+	year, ok := api.ParseIntParam(c, "year")
 	if !ok {
 		return
 	}

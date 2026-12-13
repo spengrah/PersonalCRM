@@ -307,6 +307,12 @@ type Querier interface {
 	//     UI doesn't surface.
 	CountExternalContactsByHostAndSource(ctx context.Context, hostID *uuid.UUID) ([]*CountExternalContactsByHostAndSourceRow, error)
 	CountHiddenUnresolvedTelegramContacts(ctx context.Context, sourceFilter string) (int64, error)
+	// Stored card rows only, not the derived default, so a test can show the
+	// default is derived on read.
+	CountHolidayCardRowsForTest(ctx context.Context, arg CountHolidayCardRowsForTestParams) (int64, error)
+	// Membership rows for a contact whatever its deleted_at, so a test can show a
+	// soft delete removed the row rather than hid it.
+	CountHouseholdMembershipsForTest(ctx context.Context, contactID uuid.UUID) (int64, error)
 	CountIdentitiesBySource(ctx context.Context, source string) (int64, error)
 	// Counts river_job rows that represent an in-flight SyncProviderAccountJob
 	// for the given (source, account_id). Used by
@@ -1229,6 +1235,9 @@ type Querier interface {
 	// future explicit SELECT list that drops a column is caught by a non-zero read.
 	// Production code MUST NOT call this.
 	InsertFullTelegramMessageForTest(ctx context.Context, arg InsertFullTelegramMessageForTestParams) (*TelegramMessage, error)
+	// A plain membership insert with no conflict handling, so a test can show the
+	// schema refuses a second household for one contact.
+	InsertHouseholdMemberForTest(ctx context.Context, arg InsertHouseholdMemberForTestParams) error
 	// Queries over job_exec_sample (the River job-execution sampling table) plus
 	// the Tier-0 one-shot read over live river_job.
 	//

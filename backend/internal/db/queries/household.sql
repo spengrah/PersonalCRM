@@ -64,7 +64,7 @@ SELECT COUNT(*) FROM live_contact WHERE id = ANY(sqlc.arg(contact_ids)::uuid[]);
 INSERT INTO household_member (contact_id, household_id)
 SELECT c.id, sqlc.arg(household_id) FROM live_contact c
 WHERE c.id = ANY(sqlc.arg(contact_ids)::uuid[])
-ON CONFLICT (contact_id) DO UPDATE SET household_id = EXCLUDED.household_id, created_at = NOW()
+ON CONFLICT (contact_id) DO UPDATE SET household_id = EXCLUDED.household_id
 WHERE household_member.household_id <> EXCLUDED.household_id;
 
 -- name: RemoveHouseholdMembersNotIn :exec

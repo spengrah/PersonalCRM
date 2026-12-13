@@ -83,6 +83,37 @@ func (q *Queries) CountExternalContactsByDisplayNamePrefix(ctx context.Context, 
 	return count, err
 }
 
+const CountHolidayCardRowsForTest = `-- name: CountHolidayCardRowsForTest :one
+SELECT COUNT(*) FROM holiday_card WHERE household_id = $1 AND year = $2
+`
+
+type CountHolidayCardRowsForTestParams struct {
+	HouseholdID uuid.UUID `json:"household_id"`
+	Year        int32     `json:"year"`
+}
+
+// Stored card rows only, not the derived default, so a test can show the
+// default is derived on read.
+func (q *Queries) CountHolidayCardRowsForTest(ctx context.Context, arg CountHolidayCardRowsForTestParams) (int64, error) {
+	row := q.db.QueryRow(ctx, CountHolidayCardRowsForTest, arg.HouseholdID, arg.Year)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const CountHouseholdMembershipsForTest = `-- name: CountHouseholdMembershipsForTest :one
+SELECT COUNT(*) FROM household_member WHERE contact_id = $1
+`
+
+// Membership rows for a contact whatever its deleted_at, so a test can show a
+// soft delete removed the row rather than hid it.
+func (q *Queries) CountHouseholdMembershipsForTest(ctx context.Context, contactID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, CountHouseholdMembershipsForTest, contactID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const CountInteractionsByIDContactAndSource = `-- name: CountInteractionsByIDContactAndSource :one
 SELECT COUNT(*) FROM interaction
 WHERE id = $1 AND contact_id = $2 AND source = $3
@@ -556,6 +587,22 @@ func (q *Queries) GetRiverJobStateByID(ctx context.Context, id int64) (RiverJobS
 	var state RiverJobState
 	err := row.Scan(&state)
 	return state, err
+}
+
+const InsertHouseholdMemberForTest = `-- name: InsertHouseholdMemberForTest :exec
+INSERT INTO household_member (contact_id, household_id) VALUES ($1, $2)
+`
+
+type InsertHouseholdMemberForTestParams struct {
+	ContactID   uuid.UUID `json:"contact_id"`
+	HouseholdID uuid.UUID `json:"household_id"`
+}
+
+// A plain membership insert with no conflict handling, so a test can show the
+// schema refuses a second household for one contact.
+func (q *Queries) InsertHouseholdMemberForTest(ctx context.Context, arg InsertHouseholdMemberForTestParams) error {
+	_, err := q.db.Exec(ctx, InsertHouseholdMemberForTest, arg.ContactID, arg.HouseholdID)
+	return err
 }
 
 const InsertRiverJobForTest = `-- name: InsertRiverJobForTest :exec

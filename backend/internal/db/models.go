@@ -481,7 +481,6 @@ type Household struct {
 type HouseholdMember struct {
 	ContactID   uuid.UUID `json:"contact_id"`
 	HouseholdID uuid.UUID `json:"household_id"`
-	CreatedAt   time.Time `json:"created_at"`
 }
 
 type Interaction struct {

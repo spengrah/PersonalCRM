@@ -62,6 +62,7 @@ func data(envelope map[string]any) map[string]any {
 // The household and holiday card routes through the production registration
 // seam, on the real service, repositories and PostgreSQL.
 func TestHouseholdAPI(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	h := synthetic.NewHarnessForNamespace(t, ctx, "hhapi-"+uuid.NewString()[:8], factory.DefaultSeed)
 	gen := h.Generator()
@@ -170,8 +171,6 @@ func TestHouseholdAPI(t *testing.T) {
 		created, _ := data(env)["household"].(map[string]any)
 		require.NotNil(t, created)
 		assert.Equal(t, loner.FullName, created["envelope_name"])
-		createdID, _ := created["id"].(string)
-		t.Cleanup(func() { _, _ = h.Database().Pool.Exec(ctx, `DELETE FROM household WHERE id = $1`, createdID) })
 
 		// spec: OCC-017.location-offer-member-only
 		code, _ = a.do(http.MethodPut, "/api/v1/households/"+householdID+"/members/"+loner.ID.String()+"/location", nil)

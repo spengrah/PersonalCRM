@@ -1833,3 +1833,18 @@ SET attempt = sqlc.arg('attempt'),
     state = 'available',
     scheduled_at = sqlc.arg('scheduled_at')
 WHERE id = sqlc.arg('id');
+
+-- name: InsertHouseholdMemberForTest :exec
+-- A plain membership insert with no conflict handling, so a test can show the
+-- schema refuses a second household for one contact.
+INSERT INTO household_member (contact_id, household_id) VALUES (sqlc.arg(contact_id), sqlc.arg(household_id));
+
+-- name: CountHolidayCardRowsForTest :one
+-- Stored card rows only, not the derived default, so a test can show the
+-- default is derived on read.
+SELECT COUNT(*) FROM holiday_card WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year);
+
+-- name: CountHouseholdMembershipsForTest :one
+-- Membership rows for a contact whatever its deleted_at, so a test can show a
+-- soft delete removed the row rather than hid it.
+SELECT COUNT(*) FROM household_member WHERE contact_id = sqlc.arg(contact_id);

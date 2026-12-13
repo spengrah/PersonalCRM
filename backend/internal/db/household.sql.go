@@ -16,7 +16,7 @@ const AddHouseholdMembers = `-- name: AddHouseholdMembers :exec
 INSERT INTO household_member (contact_id, household_id)
 SELECT c.id, $1 FROM live_contact c
 WHERE c.id = ANY($2::uuid[])
-ON CONFLICT (contact_id) DO UPDATE SET household_id = EXCLUDED.household_id, created_at = NOW()
+ON CONFLICT (contact_id) DO UPDATE SET household_id = EXCLUDED.household_id
 WHERE household_member.household_id <> EXCLUDED.household_id
 `
 
