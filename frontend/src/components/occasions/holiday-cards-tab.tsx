@@ -39,6 +39,9 @@ const FILTERS = [
   },
 ] as const
 
+const YEAR_BUTTON =
+  'flex h-11 w-11 items-center justify-center rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:pointer-events-none disabled:text-gray-300 sm:h-9 sm:w-9'
+
 type FilterKey = (typeof FILTERS)[number]['key']
 
 // The drawer is closed, open on a household, or open on a new one.
@@ -109,26 +112,26 @@ export function HolidayCardsTab() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
+          <button
+            type="button"
             aria-label="Previous year"
-            className="h-11 w-11 px-0 sm:h-9 sm:w-9"
+            className={YEAR_BUTTON}
             onClick={() => goToYear(year - 1)}
           >
             <ChevronLeft className="h-5 w-5" />
-          </Button>
+          </button>
           <span className="min-w-14 text-center text-xl font-bold text-gray-900" aria-live="polite">
             {year}
           </span>
-          <Button
-            variant="outline"
+          <button
+            type="button"
             aria-label="Next year"
-            className="h-11 w-11 px-0 sm:h-9 sm:w-9"
+            className={YEAR_BUTTON}
             disabled={year >= currentYear}
             onClick={() => goToYear(year + 1)}
           >
             <ChevronRight className="h-5 w-5" />
-          </Button>
+          </button>
         </div>
         {totals && (
           <p className="text-sm text-gray-700 sm:hidden">
@@ -468,7 +471,7 @@ function SendingSwitch({
       >
         <span
           className={clsx(
-            'absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform',
+            'absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform',
             row.sending ? 'translate-x-[22px]' : 'translate-x-0.5'
           )}
         />
