@@ -59,7 +59,9 @@ behaviors:
       - key: sent-reads-as-sending
         text: a household marked I sent for a year reads as Sending for that year, whatever its Sending switch or default says
       - key: sent-refused-when-not-sending
-        text: marking I sent on a household that is not Sending for the year is refused
+        text: newly marking I sent on a household that is not planned for the year (by its Sending switch, or else last year's I sent) is refused
+      - key: repeated-sent-allowed
+        text: a change that repeats an I sent already stored succeeds, even after a correction to last year leaves the household unplanned
       - key: sending-off-clears-sent
         text: turning Sending off clears I sent
       - key: unmarking-sent-restores-sending
@@ -75,7 +77,7 @@ behaviors:
     when: the year's list is read
     then:
       - key: default-from-last-year-sent
-        text: a household with no choice for Y is Sending exactly when it was marked I sent in Y-1
+        text: a household with no Sending switch choice for Y is planned for Y exactly when it was marked I sent in Y-1, and it is Sending when it is planned or marked I sent in Y
       - key: explicit-choice-overrides
         text: an explicit Sending choice for Y overrides the default
       - key: derived-on-read
@@ -170,8 +172,8 @@ behaviors:
     then:
       - key: stale-when-location-names-other-city
         text: the address is stale for a member whose Location names a city other than the address's
-      - key: city-is-first-location-part
-        text: a Location's city is its first comma-separated part, compared with the address's city ignoring case and surrounding space, so a state that matches the address's city never hides a different city
+      - key: city-is-any-part-but-region
+        text: a Location ("City", "City, Region" or a street address such as "123 Example St, City, Region") names the address's city when any comma-separated part but the last equals it (the only part, when there is one), ignoring case and surrounding space, so a region that matches the address's city never hides a different city
       - key: no-location-or-city-never-stale
         text: a member with no Location, or an address with no city, is never stale
     provenance: [staleLocations]
@@ -300,7 +302,7 @@ behaviors:
         text: a contact created or imported after an earlier search is found by the next search
     waivers:
       - then: finds-new-contacts
-        reason: E2E runs with a zero staleTime, so the stale search this item guards against cannot occur in the browser; the invalidation registry test in frontend/src/lib/__tests__/query-invalidation.test.ts proves contact:created and import:imported refresh household searches
+        reason: E2E runs with a zero staleTime, so the stale search this item guards against cannot occur in the browser; the invalidation registry test in frontend/src/lib/__tests__/query-invalidation.test.ts proves contact:created, import:imported and name-candidate:resolved refresh household searches
     serves: [OCC-001]
     provenance: [components/occasions/log-card-search.tsx]
 
@@ -330,7 +332,7 @@ behaviors:
       - key: suggests-related-contacts
         text: related contacts are suggested and can be added, and a suggestion that belongs to another household says which household adding it moves it out of
       - key: offers-location-update
-        text: when a save leaves a linked contact's Location naming another city than the saved address's, where it did not before, the drawer stays open on an offer to set that Location to the address's city, and changes it only on that choice; the form then holds the values as the server stored them
+        text: when a save leaves a linked contact's Location not naming the saved address's city, and the save changed that comparison (the contact was not stale before, or the address's city changed), the drawer stays open on an offer to set that Location to the address's city, and changes it only on that choice; the form then holds the values as the server stored them
       - key: shows-history
         text: the drawer shows the household's I sent and They sent history by year
       - key: adds-existing-household
@@ -351,11 +353,11 @@ behaviors:
       - key: rows-become-cards
         text: each household is a stacked card in place of a table row
       - key: controls-44px
-        text: every control this feature adds is at least 44 px tall, including the Occasions tabs, the card controls and links, Create one from a contact, the drawer's Remove buttons and the contact page's shared household link
+        text: every control this feature adds is at least 44 px tall, including the Occasions tabs, the Birthdays tab's contact links, the card controls and links, Create one from a contact, the drawer's Remove buttons and the contact page's shared household link
       - key: filters-scroll-horizontally
         text: the filters scroll horizontally in one row
     serves: [OCC-001]
-    provenance: [components/occasions/holiday-cards-tab.tsx, app/occasions/page.tsx, components/occasions/household-drawer.tsx, components/contacts/mailing-address.tsx]
+    provenance: [components/occasions/holiday-cards-tab.tsx, app/occasions/page.tsx, components/occasions/birthdays-tab.tsx, components/occasions/household-drawer.tsx, components/contacts/mailing-address.tsx]
 
   - id: OCC-023
     title: The contact page shows and edits the mailing address

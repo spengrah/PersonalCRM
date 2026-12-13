@@ -121,11 +121,13 @@ type StaleLocation struct {
 	Location  string
 }
 
-// staleLocations lists the members whose Location's city differs from the
-// address's city. A Location's city is its first comma-separated part, so
-// "Taos, NM" names Taos and a matching state never hides a different city.
-// Cities compare ignoring case and surrounding space. A member with no
-// Location, or an address with no city, is never stale.
+// staleLocations lists the members whose Location does not name the
+// address's city. A Location is "City", "City, Region" or a street address
+// such as "123 Example St, City, Region"; it names the city when any of its
+// comma-separated parts but the last equals the city (the only part, when
+// there is one), ignoring case and surrounding space. The last part is the
+// region, so a region that matches the address's city never hides a different
+// city. A member with no Location, or an address with no city, is never stale.
 func staleLocations(city string, members []HouseholdMember) []StaleLocation {
 	city = strings.TrimSpace(city)
 	if city == "" {
@@ -133,14 +135,25 @@ func staleLocations(city string, members []HouseholdMember) []StaleLocation {
 	}
 	var stale []StaleLocation
 	for _, m := range members {
-		locationCity, _, _ := strings.Cut(m.Location, ",")
-		locationCity = strings.TrimSpace(locationCity)
-		if locationCity == "" || strings.EqualFold(locationCity, city) {
+		if strings.TrimSpace(m.Location) == "" || locationNamesCity(m.Location, city) {
 			continue
 		}
 		stale = append(stale, StaleLocation(m))
 	}
 	return stale
+}
+
+func locationNamesCity(location, city string) bool {
+	parts := strings.Split(location, ",")
+	if len(parts) > 1 {
+		parts = parts[:len(parts)-1]
+	}
+	for _, part := range parts {
+		if strings.EqualFold(strings.TrimSpace(part), city) {
+			return true
+		}
+	}
+	return false
 }
 
 // RelatedContact is a contact outside a household related to one of its
@@ -354,9 +367,10 @@ func (s *HouseholdService) GetYear(ctx context.Context, year int) (*HolidayCardY
 }
 
 // SetCard applies a patch to a household's card state for a year and returns
-// the new state. Turning Sending off clears I sent. Setting I sent on a
-// household that is not Sending is refused; setting it stores Sending as an
-// explicit choice, since I sent implies Sending.
+// the new state. A Sending patch sets the user's switch, and turning it off
+// clears I sent. Marking I sent records no switch choice; it is refused unless
+// the household is planned (its switch, or else last year's I sent) for the
+// year. Effective Sending is I sent or planned.
 func (s *HouseholdService) SetCard(ctx context.Context, householdID uuid.UUID, year int, patch CardPatch) (CardYear, error) {
 	if err := s.checkYear(year); err != nil {
 		return CardYear{}, err
@@ -371,9 +385,15 @@ func (s *HouseholdService) SetCard(ctx context.Context, householdID uuid.UUID, y
 }
 
 // setCardTx is SetCard's write, for a caller that already holds a transaction
-// and has checked the year. The patch lands in one statement; marking I sent
-// on a household that is not Sending then rolls the transaction back.
+// and has checked the year. The patch lands in one statement. A patch that
+// newly marks I sent on a household that is not planned then rolls the
+// transaction back; repeating an existing I sent is always allowed, so a mark
+// survives a later correction of last year.
 func setCardTx(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, year int, patch CardPatch) (CardYear, error) {
+	before, _, err := repo.GetCard(ctx, householdID, int32(year))
+	if err != nil {
+		return CardYear{}, err
+	}
 	if err := repo.PatchCard(ctx, householdID, int32(year), patch.Sending, patch.Sent, patch.Received); err != nil {
 		return CardYear{}, err
 	}
@@ -381,7 +401,7 @@ func setCardTx(ctx context.Context, repo *repository.HouseholdRepository, househ
 	if err != nil {
 		return CardYear{}, err
 	}
-	if patch.Sent != nil && *patch.Sent && !card.Planned {
+	if patch.Sent != nil && *patch.Sent && !before.Sent && !card.Planned {
 		return CardYear{}, ErrHolidayCardNotSending
 	}
 	return CardYear{Year: year, Sending: card.Sending, Sent: card.Sent, Received: card.Received}, nil

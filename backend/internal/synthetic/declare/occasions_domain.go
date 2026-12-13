@@ -52,7 +52,8 @@ func init() {
 	Register(Declaration{
 		Behavior: "OCC-022",
 		Entities: []Entity{
-			Contact("theo"),
+			// theo's birthday puts a card on the Birthdays tab to measure.
+			Contact("theo", BirthdayInDays(10)),
 			Contact("priya"),
 		},
 	})

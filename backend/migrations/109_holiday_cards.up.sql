@@ -6,10 +6,11 @@
 -- household may have no members.
 --
 -- holiday_card holds one row per household and year. sending is the user's
--- explicit choice for that year, NULL when they made none; the default (sent a
--- card the year before) is derived on read by holiday_card_effective, so no job
--- copies rows into a new year. I sent implies Sending: a row with sent = TRUE
--- must store sending = TRUE.
+-- Sending switch for that year, NULL when they never set it; sent and received
+-- are I sent and They sent. holiday_card_effective derives the rest on read, so
+-- no job copies rows into a new year: planned is the switch, or else whether the
+-- household was sent a card the year before, and effective Sending is I sent or
+-- planned, so I sent implies Sending without storing a choice.
 --
 -- The unused home_address predicate leaves the catalog, so the household is
 -- the only home for an address. No code path writes it; any assertion that

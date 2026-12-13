@@ -150,8 +150,13 @@ func TestHouseholds_Integration(t *testing.T) {
 		assert.True(t, row.Sending)
 		assert.True(t, row.Sent)
 
+		// spec: OCC-004.repeated-sent-allowed
+		state, err := svc.SetCard(ctx, d.ID, year, service.CardPatch{Sent: &yes, Received: &yes})
+		require.NoError(t, err, "repeating a stored I sent is not a new mark")
+		assert.True(t, state.Received)
+
 		// spec: OCC-004.unmarking-sent-restores-sending
-		state, err := svc.SetCard(ctx, d.ID, year, service.CardPatch{Sent: &no})
+		state, err = svc.SetCard(ctx, d.ID, year, service.CardPatch{Sent: &no})
 		require.NoError(t, err)
 		assert.False(t, state.Sending, "with no switch choice, Sending returns to the default, now off")
 
