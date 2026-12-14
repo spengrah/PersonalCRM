@@ -268,6 +268,10 @@ type InteractionManualPayload struct {
 	Direction   string    `json:"direction"` // "outbound" | "inbound" | "mutual"
 	OccurredAt  time.Time `json:"occurred_at"`
 	Description string    `json:"description,omitempty"`
+	// SourceRef names what logged the interaction, such as mcp:<call id>; the
+	// GUI's Log Interaction modal leaves it empty. A non-empty SourceRef
+	// deduplicates by source_ref instead of by the 30-minute window.
+	SourceRef string `json:"source_ref,omitempty"`
 }
 
 // ContactMethodRef is a normalized reference to a contact method used in

@@ -433,13 +433,15 @@ func newHarness(ctx context.Context, database *db.Database, namespace string, se
 		identityService: identityService,
 		contactService:  contactService,
 		cadenceUpdater:  cadenceUpdater,
-		support:         support,
-		ingestService:   ingestService,
-		macHostID:       macHostID,
-		peerMatcher:     &telegramPeerMatcherDeps{matcher: peerMatcher, engine: tgAggEngine},
-		whatsapp:        &whatsappDeps{ingestor: whatsappIngestor, discoveryMinMessages: whatsappDiscoveryMinMsgs},
-		groupMaxMembers: groupMaxMembers,
-		created:         newCreated(),
+		// The Log Interaction modal's path, as crm-api builds it in cutover mode.
+		manualInteractions: service.NewManualInteractionHandler(database.Pool, bus, recorder),
+		support:            support,
+		ingestService:      ingestService,
+		macHostID:          macHostID,
+		peerMatcher:        &telegramPeerMatcherDeps{matcher: peerMatcher, engine: tgAggEngine},
+		whatsapp:           &whatsappDeps{ingestor: whatsappIngestor, discoveryMinMessages: whatsappDiscoveryMinMsgs},
+		groupMaxMembers:    groupMaxMembers,
+		created:            newCreated(),
 	}
 
 	teardown := func(stopCtx context.Context) error {

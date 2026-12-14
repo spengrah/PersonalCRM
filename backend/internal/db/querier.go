@@ -73,6 +73,11 @@ type Querier interface {
 	// records interactions directly for past events (see rematch plan Design
 	// Decision 6) so the scheduler race is avoided at the source.
 	AppendMatchedContact(ctx context.Context, arg AppendMatchedContactParams) error
+	// Appends text to the contact's notepad as a new paragraph, or creates the
+	// notepad holding the text, in one statement: the update runs under the
+	// notepad row's lock on the body as it stands then. No row comes back when
+	// the result would hold more than max_chars characters, and nothing changes.
+	AppendToContactNotepad(ctx context.Context, arg AppendToContactNotepadParams) (*Note, error)
 	// =====================================================================
 	// GChat edit/delete reconciliation queries. Scoped by (source,
 	// external_id) so they hit ALL fanned-out rows for one upstream message
@@ -484,6 +489,8 @@ type Querier interface {
 	// Caller supplies the id (for persons, id == contact.id); node has no default.
 	CreateNode(ctx context.Context, arg CreateNodeParams) (*Node, error)
 	CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, error)
+	// Inserts a note naming the row that wrote it, such as mcp:<call id>.
+	CreateNoteWithSourceRef(ctx context.Context, arg CreateNoteWithSourceRefParams) (*Note, error)
 	// Create a note with a specific created_at timestamp (for migrations)
 	CreateNoteWithTimestamp(ctx context.Context, arg CreateNoteWithTimestampParams) (*Note, error)
 	// Inserts an obligation's one task (lifecycle 'obligation'); the partial unique
@@ -659,6 +666,9 @@ type Querier interface {
 	// must be demoted regardless of method type before TransferContactMethods, or a
 	// cross-type dual-primary pair violates the index and fails the merge.
 	DemoteSourcePrimaryMethods(ctx context.Context, arg DemoteSourcePrimaryMethodsParams) error
+	// Inserts a household's card row for a year with nothing stored, when it has
+	// none. Such a row reads as no row does in holiday_card_effective.
+	EnsureHolidayCard(ctx context.Context, arg EnsureHolidayCardParams) error
 	// The one issuer of example IDs: returns the example of (thread, input hash),
 	// creating it with a random ID the first time.
 	EnsureJudgmentExample(ctx context.Context, arg EnsureJudgmentExampleParams) (*JudgmentExample, error)
@@ -1474,6 +1484,10 @@ type Querier interface {
 	// names its linked address-book records carry.
 	ListContactNamesForMasking(ctx context.Context) ([]*ListContactNamesForMaskingRow, error)
 	ListContactNotes(ctx context.Context, arg ListContactNotesParams) ([]*Note, error)
+	// One page of a contact's notes of every category, newest first with the id
+	// as tie-breaker. A page after the first starts after the given note's
+	// (created_at, id).
+	ListContactNotesPage(ctx context.Context, arg ListContactNotesPageParams) ([]*Note, error)
 	// ListContactTagsWithLiveContact returns every contact_tag whose contact is NOT
 	// soft-deleted (the `crm-admin --migrate-tags` source set). Deleted contacts are
 	// skipped permanently — the assertion write path rejects a tombstoned subject
@@ -1961,6 +1975,14 @@ type Querier interface {
 	// committed interaction would be missed. Returns db.ErrNotFound (pgx.ErrNoRows)
 	// when the contact was soft-deleted.
 	LockContactForDateRecompute(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Locks a household's card row for a year and returns its stored values.
+	LockHolidayCard(ctx context.Context, arg LockHolidayCardParams) (*HolidayCard, error)
+	// Locks a household for the rest of the transaction and returns it, so a
+	// write reads the values it replaces under the lock it updates them under.
+	LockHousehold(ctx context.Context, id uuid.UUID) (*Household, error)
+	// Locks the memberships of the given contacts and returns the household each
+	// belongs to. A contact in no household has no row.
+	LockHouseholdMemberships(ctx context.Context, contactIds []uuid.UUID) ([]*HouseholdMember, error)
 	// Locks a live contact and returns its name. Creating a contact's first
 	// household holds it, so two first writes for one contact make one household.
 	LockLiveContact(ctx context.Context, id uuid.UUID) (*LockLiveContactRow, error)
@@ -3109,6 +3131,9 @@ type Querier interface {
 	// given backend holds wait in line: the second is blocked by the first waiter,
 	// not by the holder, so TestCountBackendsBlockedBy counts only the first.
 	TestCountBackendsWaitingOn(ctx context.Context, blockerPid int32) (int64, error)
+	// Test-only: counts the interaction.manual events published for a contact
+	// with the given source_ref.
+	TestCountManualInteractionEvents(ctx context.Context, arg TestCountManualInteractionEventsParams) (int64, error)
 	// Test-only: counts venue-type nodes that no live interaction references via
 	// venue_id. Used by the venue backfill test to assert the no-orphan-node guard.
 	TestCountOrphanVenueNodes(ctx context.Context) (int64, error)
@@ -3413,6 +3438,10 @@ type Querier interface {
 	// dropped only the trigger would leave the function behind, and every
 	// behavioral assertion would still pass because the reapply overwrites it.
 	TestRegprocedureExists(ctx context.Context, signature string) (bool, error)
+	// Test-only: gives each of a contact's live interactions the description
+	// prefix || source, so a test observes which sources' descriptions a read
+	// omits whatever a source writes there.
+	TestSetContactInteractionDescriptions(ctx context.Context, arg TestSetContactInteractionDescriptionsParams) error
 	// Test-only: soft-deletes a single messages_message row by id, simulating an
 	// upstream tombstone. There is no production messages delete path. Production
 	// code MUST NOT call this.

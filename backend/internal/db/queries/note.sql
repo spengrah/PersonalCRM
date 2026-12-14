@@ -52,3 +52,33 @@ VALUES ($1, $2, $3)
 ON CONFLICT (contact_id) WHERE category = 'notepad'
 DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()
 RETURNING *;
+
+-- name: ListContactNotesPage :many
+-- One page of a contact's notes of every category, newest first with the id
+-- as tie-breaker. A page after the first starts after the given note's
+-- (created_at, id).
+SELECT * FROM note
+WHERE contact_id = sqlc.arg(contact_id)
+  AND (sqlc.narg(after_created_at)::timestamptz IS NULL
+       OR (created_at, id) < (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: CreateNoteWithSourceRef :one
+-- Inserts a note naming the row that wrote it, such as mcp:<call id>.
+INSERT INTO note (contact_id, body, category, source_ref)
+VALUES (sqlc.arg(contact_id), sqlc.arg(body), sqlc.arg(category), sqlc.arg(source_ref))
+RETURNING *;
+
+-- name: AppendToContactNotepad :one
+-- Appends text to the contact's notepad as a new paragraph, or creates the
+-- notepad holding the text, in one statement: the update runs under the
+-- notepad row's lock on the body as it stands then. No row comes back when
+-- the result would hold more than max_chars characters, and nothing changes.
+INSERT INTO note (contact_id, body, category)
+SELECT sqlc.arg(contact_id), sqlc.arg(text)::text, 'notepad'
+WHERE char_length(sqlc.arg(text)::text) <= sqlc.arg(max_chars)::int
+ON CONFLICT (contact_id) WHERE category = 'notepad'
+DO UPDATE SET body = note.body || E'\n\n' || EXCLUDED.body, updated_at = NOW()
+WHERE char_length(note.body) + 2 + char_length(EXCLUDED.body) <= sqlc.arg(max_chars)::int
+RETURNING *;

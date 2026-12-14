@@ -17,6 +17,9 @@ type NoteCategory string
 const (
 	// NoteCategoryNotepad is the category for the single "scratchpad" note per contact
 	NoteCategoryNotepad NoteCategory = "notepad"
+	// NoteCategoryNote is the category of a note that is not the notepad,
+	// whoever writes it.
+	NoteCategoryNote NoteCategory = "note"
 )
 
 // Note represents a note entity
@@ -155,4 +158,63 @@ func (r *NoteRepository) GetNote(ctx context.Context, id uuid.UUID) (*Note, erro
 // DeleteNote deletes a note by ID
 func (r *NoteRepository) DeleteNote(ctx context.Context, id uuid.UUID) error {
 	return r.queries.DeleteNote(ctx, id)
+}
+
+// NoteCursor is where a page of a contact's notes starts: after the note
+// with this creation time and id.
+type NoteCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// ListContactNotesPage returns at most limit of the contact's notes of every
+// category, newest first with the id as tie-breaker, starting after the
+// cursor when one is given.
+func (r *NoteRepository) ListContactNotesPage(ctx context.Context, contactID uuid.UUID, after *NoteCursor, limit int32) ([]Note, error) {
+	params := db.ListContactNotesPageParams{ContactID: contactID, RowLimit: limit}
+	if after != nil {
+		params.AfterCreatedAt = &after.CreatedAt
+		params.AfterID = &after.ID
+	}
+	rows, err := r.queries.ListContactNotesPage(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	notes := make([]Note, len(rows))
+	for i, row := range rows {
+		notes[i] = convertDbNote(row)
+	}
+	return notes, nil
+}
+
+// CreateNoteWithSourceRef inserts a note in category with sourceRef naming
+// what wrote it.
+func (r *NoteRepository) CreateNoteWithSourceRef(ctx context.Context, contactID uuid.UUID, body string, category NoteCategory, sourceRef string) (*Note, error) {
+	c := string(category)
+	row, err := r.queries.CreateNoteWithSourceRef(ctx, db.CreateNoteWithSourceRefParams{
+		ContactID: contactID, Body: body, Category: &c, SourceRef: &sourceRef,
+	})
+	if err != nil {
+		return nil, err
+	}
+	note := convertDbNote(row)
+	return &note, nil
+}
+
+// AppendToNotepad appends text to the contact's notepad as a new paragraph,
+// or creates the notepad holding text, in one statement. It returns
+// db.ErrNotFound, and changes nothing, when the notepad would hold more than
+// maxChars characters.
+func (r *NoteRepository) AppendToNotepad(ctx context.Context, contactID uuid.UUID, text string, maxChars int32) (*Note, error) {
+	row, err := r.queries.AppendToContactNotepad(ctx, db.AppendToContactNotepadParams{
+		ContactID: contactID, Text: text, MaxChars: maxChars,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, db.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	note := convertDbNote(row)
+	return &note, nil
 }

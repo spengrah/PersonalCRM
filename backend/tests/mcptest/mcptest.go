@@ -11,8 +11,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/events"
 	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/mcpcontacts"
+	"personal-crm/backend/internal/mcpinteractions"
+	"personal-crm/backend/internal/mcpserver"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic"
@@ -149,4 +153,35 @@ type emailRematchHandler struct{}
 func (emailRematchHandler) IdentifierType() string { return "email" }
 func (emailRematchHandler) Rematch(context.Context, uuid.UUID, string) (int, error) {
 	return 0, nil
+}
+
+// InteractionContentService is the contact page's interaction history read,
+// on the harness's database.
+func InteractionContentService(h *synthetic.Harness) *service.InteractionContentService {
+	q := h.Database().Queries
+	return service.NewInteractionContentService(
+		h.InteractionRepo(), h.CommsRepo(), h.TelegramRepo(), h.MessagesRepo(),
+		repository.NewMeetingNoteRepository(q), h.CalendarEventRepo(), repository.NewPhoneCallRepository(q), h.ContactRepo(),
+	)
+}
+
+// ToolDeps is every registration group's dependencies on the harness's
+// database, as crm-api builds them in cutover mode, with calls holding the
+// agents and the call log.
+func ToolDeps(t *testing.T, h *synthetic.Harness, calls *repository.MCPRepository) mcpserver.ToolDeps {
+	t.Helper()
+	return mcpserver.ToolDeps{
+		Calls: calls,
+		Contacts: mcpcontacts.ContactToolDeps{
+			Contacts:   h.ContactService(),
+			Methods:    ContactMethodService(t, h),
+			Households: service.NewHouseholdService(h.Database(), h.ContactService(), accelerated.GetCurrentTime),
+		},
+		Notes: service.NewNoteService(repository.NewNoteRepository(h.Database().Queries), h.ContactRepo()),
+		Interactions: mcpinteractions.InteractionToolDeps{
+			Contacts: h.ContactService(),
+			Content:  InteractionContentService(h),
+			Log:      h.ManualInteractionHandler(),
+		},
+	}
 }

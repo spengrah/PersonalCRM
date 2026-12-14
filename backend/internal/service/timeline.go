@@ -42,9 +42,10 @@ type TimelineIdentity struct {
 // observation of one interaction node, or the item itself when it has no other
 // member. It carries what the observation's row carries in the base list.
 type TimelineMember struct {
-	Source     string
-	SourceRef  *string
-	Enrichment InteractionEnrichment
+	Source      string
+	SourceRef   *string
+	Description *string
+	Enrichment  InteractionEnrichment
 }
 
 // TimelineItem is one item of a contact's interaction history, at the contact's
@@ -135,7 +136,7 @@ func (s *InteractionContentService) ListTimeline(ctx context.Context, p reposito
 		}
 		for _, member := range entry.members {
 			row := member.representative
-			item.Members = append(item.Members, TimelineMember{Source: row.Source, SourceRef: row.SourceRef, Enrichment: enrichment[row.ID]})
+			item.Members = append(item.Members, TimelineMember{Source: row.Source, SourceRef: row.SourceRef, Description: row.Description, Enrichment: enrichment[row.ID]})
 		}
 		items[i] = item
 	}

@@ -447,7 +447,7 @@ func (s *HouseholdService) LogReceived(ctx context.Context, year int, householdI
 		if householdID != nil {
 			target = *householdID
 		} else {
-			h, err := householdForContact(ctx, repo, *contactID)
+			h, _, err := householdForContact(ctx, repo, *contactID)
 			if err != nil {
 				return err
 			}
@@ -463,25 +463,26 @@ func (s *HouseholdService) LogReceived(ctx context.Context, year int, householdI
 }
 
 // householdForContact returns a live contact's household, creating a
-// one-person household named for the contact when it has none. It locks the
-// contact first, so two first writes for one contact make one household.
-func householdForContact(ctx context.Context, repo *repository.HouseholdRepository, contactID uuid.UUID) (*db.Household, error) {
+// one-person household named for the contact when it has none; created says
+// whether it did. It locks the contact first, so two first writes for one
+// contact make one household.
+func householdForContact(ctx context.Context, repo *repository.HouseholdRepository, contactID uuid.UUID) (h *db.Household, created bool, err error) {
 	contact, err := repo.LockLiveContact(ctx, contactID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	h, err := repo.GetForContact(ctx, contactID)
+	h, err = repo.GetForContact(ctx, contactID)
 	if !errors.Is(err, db.ErrNotFound) {
-		return h, err
+		return h, false, err
 	}
 	h, err = repo.Create(ctx, repository.HouseholdFields{EnvelopeName: contact.FullName})
 	if err != nil {
-		return nil, fmt.Errorf("create household: %w", err)
+		return nil, false, fmt.Errorf("create household: %w", err)
 	}
 	if err := repo.SetMembers(ctx, h.ID, []uuid.UUID{contactID}); err != nil {
-		return nil, fmt.Errorf("add household member: %w", err)
+		return nil, false, fmt.Errorf("add household member: %w", err)
 	}
-	return h, nil
+	return h, true, nil
 }
 
 // Export builds the year's mailing list: one CSV row per household that is
@@ -785,7 +786,7 @@ func (s *HouseholdService) SetContactMailingAddress(ctx context.Context, contact
 				return err
 			}
 		} else {
-			h, err = householdForContact(ctx, repo, contactID)
+			h, _, err = householdForContact(ctx, repo, contactID)
 		}
 		if err != nil {
 			return err

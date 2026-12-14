@@ -17,7 +17,7 @@ behaviors:
       - the notepad is the single note keyed by the reserved notepad category
       - concurrent saves resolve to one row via an atomic upsert rather than creating duplicates
     provenance: [idx_note_contact_notepad_unique, UpsertContactNoteByCategory, NoteRepository.UpsertNotepad, migration 024]
-    notes: The note table's category is otherwise free-form text, but notepad is the only category any live path writes.
+    notes: The note table's category is otherwise free-form text. Live paths write two categories, notepad and note, the category of every note MCP's add_note writes (MCP-016).
 
   - id: NTS-002
     title: Saving the notepad is an upsert-or-delete keyed on emptiness

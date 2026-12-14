@@ -12,6 +12,41 @@ import (
 	"github.com/google/uuid"
 )
 
+const AppendToContactNotepad = `-- name: AppendToContactNotepad :one
+INSERT INTO note (contact_id, body, category)
+SELECT $1, $2::text, 'notepad'
+WHERE char_length($2::text) <= $3::int
+ON CONFLICT (contact_id) WHERE category = 'notepad'
+DO UPDATE SET body = note.body || E'\n\n' || EXCLUDED.body, updated_at = NOW()
+WHERE char_length(note.body) + 2 + char_length(EXCLUDED.body) <= $3::int
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
+`
+
+type AppendToContactNotepadParams struct {
+	ContactID uuid.UUID `json:"contact_id"`
+	Text      string    `json:"text"`
+	MaxChars  int32     `json:"max_chars"`
+}
+
+// Appends text to the contact's notepad as a new paragraph, or creates the
+// notepad holding the text, in one statement: the update runs under the
+// notepad row's lock on the body as it stands then. No row comes back when
+// the result would hold more than max_chars characters, and nothing changes.
+func (q *Queries) AppendToContactNotepad(ctx context.Context, arg AppendToContactNotepadParams) (*Note, error) {
+	row := q.db.QueryRow(ctx, AppendToContactNotepad, arg.ContactID, arg.Text, arg.MaxChars)
+	var i Note
+	err := row.Scan(
+		&i.ID,
+		&i.ContactID,
+		&i.Body,
+		&i.Category,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SourceRef,
+	)
+	return &i, err
+}
+
 const CountContactNotes = `-- name: CountContactNotes :one
 SELECT COUNT(*) FROM note WHERE contact_id = $1
 `
@@ -37,6 +72,40 @@ type CreateNoteParams struct {
 
 func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, error) {
 	row := q.db.QueryRow(ctx, CreateNote, arg.ContactID, arg.Body, arg.Category)
+	var i Note
+	err := row.Scan(
+		&i.ID,
+		&i.ContactID,
+		&i.Body,
+		&i.Category,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SourceRef,
+	)
+	return &i, err
+}
+
+const CreateNoteWithSourceRef = `-- name: CreateNoteWithSourceRef :one
+INSERT INTO note (contact_id, body, category, source_ref)
+VALUES ($1, $2, $3, $4)
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
+`
+
+type CreateNoteWithSourceRefParams struct {
+	ContactID uuid.UUID `json:"contact_id"`
+	Body      string    `json:"body"`
+	Category  *string   `json:"category"`
+	SourceRef *string   `json:"source_ref"`
+}
+
+// Inserts a note naming the row that wrote it, such as mcp:<call id>.
+func (q *Queries) CreateNoteWithSourceRef(ctx context.Context, arg CreateNoteWithSourceRefParams) (*Note, error) {
+	row := q.db.QueryRow(ctx, CreateNoteWithSourceRef,
+		arg.ContactID,
+		arg.Body,
+		arg.Category,
+		arg.SourceRef,
+	)
 	var i Note
 	err := row.Scan(
 		&i.ID,
@@ -173,6 +242,58 @@ type ListContactNotesParams struct {
 
 func (q *Queries) ListContactNotes(ctx context.Context, arg ListContactNotesParams) ([]*Note, error) {
 	rows, err := q.db.Query(ctx, ListContactNotes, arg.ContactID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*Note{}
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContactID,
+			&i.Body,
+			&i.Category,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SourceRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ListContactNotesPage = `-- name: ListContactNotesPage :many
+SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note
+WHERE contact_id = $1
+  AND ($2::timestamptz IS NULL
+       OR (created_at, id) < ($2::timestamptz, $3::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $4
+`
+
+type ListContactNotesPageParams struct {
+	ContactID      uuid.UUID  `json:"contact_id"`
+	AfterCreatedAt *time.Time `json:"after_created_at"`
+	AfterID        *uuid.UUID `json:"after_id"`
+	RowLimit       int32      `json:"row_limit"`
+}
+
+// One page of a contact's notes of every category, newest first with the id
+// as tie-breaker. A page after the first starts after the given note's
+// (created_at, id).
+func (q *Queries) ListContactNotesPage(ctx context.Context, arg ListContactNotesPageParams) ([]*Note, error) {
+	rows, err := q.db.Query(ctx, ListContactNotesPage,
+		arg.ContactID,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

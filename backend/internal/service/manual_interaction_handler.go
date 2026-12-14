@@ -66,8 +66,8 @@ func NewManualInteractionHandler(pool *pgxpool.Pool, bus manualInteractionBus, r
 	}
 }
 
-// Run executes the publish + inline-consumer flow. Returns the persisted
-// interaction row for the HTTP response.
+// Run executes the publish + inline-consumer flow in its own transaction.
+// Returns the persisted interaction row for the HTTP response.
 //
 // Error mapping:
 //   - db.ErrNotFound → contact doesn't exist (propagated for 404 mapping).
@@ -86,22 +86,11 @@ func (s *ManualInteractionHandler) Run(
 		return nil, errors.New("manual interaction handler missing dependencies")
 	}
 
-	env, err := buildManualEnvelope(contactID, direction, occurredAt, description)
-	if err != nil {
-		return nil, fmt.Errorf("build manual envelope: %w", err)
-	}
-
 	var interaction *repository.Interaction
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if pubErr := s.bus.PublishTx(ctx, tx, env); pubErr != nil {
-			return fmt.Errorf("publish interaction.manual: %w", pubErr)
-		}
-		row, invErr := s.recorder.HandleEvent(ctx, tx, env)
-		if invErr != nil {
-			return fmt.Errorf("inline consumer: %w", invErr)
-		}
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		row, err := s.RunTx(ctx, tx, contactID, direction, occurredAt, description, "")
 		interaction = row
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -111,15 +100,44 @@ func (s *ManualInteractionHandler) Run(
 	return interaction, nil
 }
 
+// RunTx is Run inside the caller's transaction: it publishes
+// interaction.manual and records the interaction in tx, and never begins,
+// commits or rolls back a transaction. A non-empty sourceRef becomes the
+// interaction's source_ref, which deduplicates retries of one sourceRef in
+// place of the 30-minute window; Run passes none.
+func (s *ManualInteractionHandler) RunTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	contactID uuid.UUID,
+	direction string,
+	occurredAt time.Time,
+	description string,
+	sourceRef string,
+) (*repository.Interaction, error) {
+	env, err := buildManualEnvelope(contactID, direction, occurredAt, description, sourceRef)
+	if err != nil {
+		return nil, fmt.Errorf("build manual envelope: %w", err)
+	}
+	if pubErr := s.bus.PublishTx(ctx, tx, env); pubErr != nil {
+		return nil, fmt.Errorf("publish interaction.manual: %w", pubErr)
+	}
+	row, invErr := s.recorder.HandleEvent(ctx, tx, env)
+	if invErr != nil {
+		return nil, fmt.Errorf("inline consumer: %w", invErr)
+	}
+	return row, nil
+}
+
 // buildManualEnvelope constructs the interaction.manual envelope. SourceID
 // is left empty because manual interactions have no stable external key —
 // consumer dedup uses FindInWindow (30 min window) instead of the
-// (source, source_id) unique index.
+// (source, source_id) unique index, unless the payload carries a sourceRef.
 func buildManualEnvelope(
 	contactID uuid.UUID,
 	direction string,
 	occurredAt time.Time,
 	description string,
+	sourceRef string,
 ) (*events.Envelope, error) {
 	if direction == "" {
 		direction = repository.InteractionDirectionMutual
@@ -130,6 +148,7 @@ func buildManualEnvelope(
 		Direction:   direction,
 		OccurredAt:  occurredAt,
 		Description: description,
+		SourceRef:   sourceRef,
 	}
 	raw, err := events.Marshal(events.KindInteractionManual, payload)
 	if err != nil {

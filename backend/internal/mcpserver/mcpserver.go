@@ -11,7 +11,11 @@ import (
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/mcpagent"
 	"personal-crm/backend/internal/mcpcontacts"
+	"personal-crm/backend/internal/mcphouseholds"
+	"personal-crm/backend/internal/mcpinteractions"
+	"personal-crm/backend/internal/mcpnotes"
 	"personal-crm/backend/internal/repository"
+	"personal-crm/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -19,8 +23,10 @@ import (
 // ToolDeps is what the registration groups need.
 type ToolDeps struct {
 	// Calls holds the agents and the call log.
-	Calls    *repository.MCPRepository
-	Contacts mcpcontacts.ContactToolDeps
+	Calls        *repository.MCPRepository
+	Contacts     mcpcontacts.ContactToolDeps
+	Notes        *service.NoteService
+	Interactions mcpinteractions.InteractionToolDeps
 }
 
 // Tools is the registry: the one list of registration groups the server
@@ -30,6 +36,9 @@ func Tools(deps ToolDeps) []mcp.Tool {
 	return slices.Concat(
 		mcpagent.AgentTools(deps.Calls),
 		mcpcontacts.ContactTools(deps.Contacts),
+		mcpnotes.NoteTools(deps.Notes),
+		mcpinteractions.InteractionTools(deps.Interactions),
+		mcphouseholds.HouseholdTools(deps.Contacts.Households),
 	)
 }
 
