@@ -197,8 +197,8 @@ type HouseholdInput struct {
 	EnvelopeName string
 	Address      Address
 	ContactIDs   []uuid.UUID
-	// SendingYear, read by CreateHousehold only, makes the new household
-	// Sending for that year in the transaction that creates it.
+	// SendingYear makes the household Sending for that year in the
+	// transaction that creates or saves it.
 	SendingYear *int
 }
 
@@ -274,11 +274,22 @@ type HouseholdSearchResult struct {
 	Contacts   []ContactHouseholdMatch
 }
 
-// HouseholdMatch is a household the search matched.
+// HouseholdMatch is a household the search matched. LocationLabel is its
+// address's "City, State", empty when the address has no city.
 type HouseholdMatch struct {
-	ID           uuid.UUID
-	EnvelopeName string
-	Members      []HouseholdMember
+	ID            uuid.UUID
+	EnvelopeName  string
+	LocationLabel string
+	Members       []HouseholdMember
+}
+
+// ContactHousehold is what the contact page reads: the contact's household,
+// nil when it belongs to none, and that household's effective card state for
+// the current year. A contact with no household is not Sending, Sent or
+// Received.
+type ContactHousehold struct {
+	Household *HouseholdDetail
+	Card      CardYear
 }
 
 // ContactHouseholdMatch is a contact the search matched, with its household.
@@ -537,7 +548,10 @@ func (s *HouseholdService) Search(ctx context.Context, term string) (*HouseholdS
 	}
 	members := membersByHousehold(memberRows)
 	for _, h := range households {
-		out.Households = append(out.Households, HouseholdMatch{ID: h.ID, EnvelopeName: h.EnvelopeName, Members: members[h.ID]})
+		out.Households = append(out.Households, HouseholdMatch{
+			ID: h.ID, EnvelopeName: h.EnvelopeName, Members: members[h.ID],
+			LocationLabel: Address{City: h.City, State: h.State}.cityLabel(),
+		})
 	}
 	contacts, err := repo.SearchContacts(ctx, pattern, householdSearchMax)
 	if err != nil {
@@ -632,17 +646,38 @@ func liveMembers(ctx context.Context, repo *repository.HouseholdRepository, cont
 	return ids, nil
 }
 
-// CreateHousehold creates a household with its members. A listed contact that
-// belonged to another household moves to this one.
-func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInput) (*HouseholdDetail, error) {
+// checkInput validates a household save: its fields, and its SendingYear
+// against the years a card can be written for.
+func (s *HouseholdService) checkInput(in HouseholdInput) (repository.HouseholdFields, error) {
 	f, err := in.fields()
 	if err != nil {
-		return nil, err
+		return repository.HouseholdFields{}, err
 	}
 	if in.SendingYear != nil {
 		if err := s.checkYear(*in.SendingYear); err != nil {
-			return nil, err
+			return repository.HouseholdFields{}, err
 		}
+	}
+	return f, nil
+}
+
+// markSendingTx sets the saved household's Sending switch on for the input's
+// SendingYear, when it names one.
+func (in HouseholdInput) markSendingTx(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID) error {
+	if in.SendingYear == nil {
+		return nil
+	}
+	t := true
+	_, err := setCardTx(ctx, repo, householdID, *in.SendingYear, CardPatch{Sending: &t})
+	return err
+}
+
+// CreateHousehold creates a household with its members. A listed contact that
+// belonged to another household moves to this one.
+func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInput) (*HouseholdDetail, error) {
+	f, err := s.checkInput(in)
+	if err != nil {
+		return nil, err
 	}
 	var created *db.Household
 	err = s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
@@ -658,12 +693,7 @@ func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInpu
 		if err := repo.SetMembers(ctx, h.ID, ids); err != nil {
 			return err
 		}
-		if in.SendingYear == nil {
-			return nil
-		}
-		t := true
-		_, err = setCardTx(ctx, repo, h.ID, *in.SendingYear, CardPatch{Sending: &t})
-		return err
+		return in.markSendingTx(ctx, repo, h.ID)
 	})
 	if err != nil {
 		return nil, err
@@ -675,7 +705,7 @@ func (s *HouseholdService) CreateHousehold(ctx context.Context, in HouseholdInpu
 // membership. A listed contact that belonged to another household moves to
 // this one; a member left off the list leaves it.
 func (s *HouseholdService) UpdateHousehold(ctx context.Context, id uuid.UUID, in HouseholdInput) (*HouseholdDetail, error) {
-	f, err := in.fields()
+	f, err := s.checkInput(in)
 	if err != nil {
 		return nil, err
 	}
@@ -687,7 +717,10 @@ func (s *HouseholdService) UpdateHousehold(ctx context.Context, id uuid.UUID, in
 		if _, err := repo.Update(ctx, id, f); err != nil {
 			return err
 		}
-		return repo.SetMembers(ctx, id, ids)
+		if err := repo.SetMembers(ctx, id, ids); err != nil {
+			return err
+		}
+		return in.markSendingTx(ctx, repo, id)
 	})
 	if err != nil {
 		return nil, err
@@ -695,27 +728,48 @@ func (s *HouseholdService) UpdateHousehold(ctx context.Context, id uuid.UUID, in
 	return s.GetHousehold(ctx, id)
 }
 
-// GetContactHousehold reads the household a contact belongs to. It returns
-// nil when the contact belongs to none.
-func (s *HouseholdService) GetContactHousehold(ctx context.Context, contactID uuid.UUID) (*HouseholdDetail, error) {
+// GetContactHousehold reads the household a contact belongs to, nil when it
+// belongs to none, with its card state for the current year.
+func (s *HouseholdService) GetContactHousehold(ctx context.Context, contactID uuid.UUID) (*ContactHousehold, error) {
 	if _, err := repository.NewContactRepository(s.database.Queries).GetContact(ctx, contactID); err != nil {
 		return nil, err
 	}
 	h, err := s.reader().GetForContact(ctx, contactID)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, nil
+		return s.contactHousehold(ctx, nil)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return s.detail(ctx, h)
+	return s.contactHousehold(ctx, h)
+}
+
+// contactHousehold reads the contact page's view of household h, or of no
+// household when h is nil. The card is the current year's entry of the
+// household's history, which lists every year the household is on the list.
+func (s *HouseholdService) contactHousehold(ctx context.Context, h *db.Household) (*ContactHousehold, error) {
+	out := &ContactHousehold{Card: CardYear{Year: s.currentYear()}}
+	if h == nil {
+		return out, nil
+	}
+	d, err := s.detail(ctx, h)
+	if err != nil {
+		return nil, err
+	}
+	out.Household = d
+	for _, c := range d.History {
+		if c.Year == out.Card.Year {
+			out.Card = c
+		}
+	}
+	return out, nil
 }
 
 // SetContactMailingAddress writes a contact's mailing address, which is its
 // household's address. A contact in no household gets a one-person household
 // named for the contact, unless the address is empty, in which case nothing
-// is written and the result is nil.
-func (s *HouseholdService) SetContactMailingAddress(ctx context.Context, contactID uuid.UUID, addr Address) (*HouseholdDetail, error) {
+// is written and the result has no household.
+func (s *HouseholdService) SetContactMailingAddress(ctx context.Context, contactID uuid.UUID, addr Address) (*ContactHousehold, error) {
 	a := addr.trimmed()
 	var householdID uuid.UUID
 	err := s.inTx(ctx, func(repo *repository.HouseholdRepository) error {
@@ -742,10 +796,17 @@ func (s *HouseholdService) SetContactMailingAddress(ctx context.Context, contact
 		householdID = h.ID
 		return nil
 	})
-	if err != nil || householdID == uuid.Nil {
+	if err != nil {
 		return nil, err
 	}
-	return s.GetHousehold(ctx, householdID)
+	if householdID == uuid.Nil {
+		return s.contactHousehold(ctx, nil)
+	}
+	h, err := s.reader().Get(ctx, householdID)
+	if err != nil {
+		return nil, err
+	}
+	return s.contactHousehold(ctx, h)
 }
 
 // AdoptAddressCity sets a member's Location to the household address's city
