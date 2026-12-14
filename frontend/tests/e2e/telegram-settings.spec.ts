@@ -21,7 +21,7 @@ const telegramRegion = (page: Page) => page.getByRole('region', { name: 'Telegra
 test.describe('Telegram Settings @area:settings', () => {
   // spec: SET-027.section-present-settings-surface
   test('shows Telegram section on settings page', async ({ page }) => {
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     // Telegram section should be visible
@@ -44,7 +44,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     const section = telegramRegion(page)
@@ -60,7 +60,7 @@ test.describe('Telegram Settings @area:settings', () => {
   test('auth flow: phone input shows on Connect click', async ({ page }) => {
     await mockStatus(page, { status: 'disconnected', connected: false })
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(page.getByRole('heading', { name: 'Telegram', exact: true })).toBeVisible()
@@ -95,7 +95,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(page.getByRole('heading', { name: 'Telegram', exact: true })).toBeVisible()
@@ -151,7 +151,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(page.getByRole('heading', { name: 'Telegram', exact: true })).toBeVisible()
@@ -217,7 +217,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(page.getByRole('heading', { name: 'Telegram', exact: true })).toBeVisible()
@@ -255,7 +255,7 @@ test.describe('Telegram Settings @area:settings', () => {
       phone_number: '+15559876543',
     })
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(page.getByRole('heading', { name: 'Telegram', exact: true })).toBeVisible()
@@ -314,7 +314,7 @@ test.describe('Telegram Settings @area:settings', () => {
     // The disconnect affordance confirms via a native dialog.
     page.on('dialog', dialog => dialog.accept())
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
     await expect(page.getByText(/Connected.*@disconnectme/)).toBeVisible()
 
@@ -362,7 +362,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(page.getByRole('heading', { name: 'Telegram', exact: true })).toBeVisible()
@@ -415,7 +415,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     const section = telegramRegion(page)
@@ -437,7 +437,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(telegramRegion(page).getByText(/No group chats/i)).toBeVisible()
@@ -462,7 +462,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     // The 15/42 figures are the mocked backfill progress reflected in the UI.
@@ -517,7 +517,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     })
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(page.getByText('Toggle Test Group')).toBeVisible()
@@ -581,7 +581,7 @@ test.describe('Telegram Settings @area:settings', () => {
       })
     })
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=telegram')
     await page.waitForLoadState('domcontentloaded')
 
     await expect(page.getByText('Large Work Group')).toBeVisible()

@@ -276,7 +276,7 @@ behaviors:
     provenance: [MacHostHandler.ListHosts/GetHostAdmin/GetSourceCounts/CreatePairingToken/DeleteHost, RegisterMacHostAdminRoutes]
     waivers:
       - then: detail-view-returns-single
-        reason: the host detail read (including revoked hosts and the unknown-id 404) is HTTP contract with no browser surface — the settings/mac page consumes only the list endpoint; owned by the Go API test mac_host_get_admin_test.go
+        reason: the host detail read (including revoked hosts and the unknown-id 404) is HTTP contract with no browser surface — the Mac Daemon settings tab consumes only the list endpoint; owned by the Go API test mac_host_get_admin_test.go
       - then: per-source-live-counts
         reason: the 404-vs-empty-count-map distinction is response-shape contract invisible in the browser (the UI renders only the happy-path counts); owned by the Go API tests in mac_host_source_counts_test.go (UnknownHost_404, NoRowsReturnsEmpty)
 
@@ -534,7 +534,7 @@ behaviors:
         text: once the source reports backfill complete, the live contact count for the host and source is shown in place of the raw change-token cursor
       - key: backfill-in-progress-placeholder
         text: while backfill is still in progress, a neutral placeholder is shown — the raw change-token cursor is never displayed and no count is substituted
-    provenance: [settings/mac/cursor-cell.ts renderCursorCell/cursorCellState, useMacHostSourceCounts, MacHostHandler.GetSourceCounts]
+    provenance: [components/settings/cursor-cell.ts renderCursorCell/cursorCellState, useMacHostSourceCounts, MacHostHandler.GetSourceCounts]
     notes: 'The regression guard for issue #327: an iCloud change-token cursor is meaningless to the operator, so the cell shows a live count only when the count is trustworthy (backfill complete) and otherwise the neutral placeholder — never the raw change-token. The counts endpoint contract is MAC-018.'
 
   # --- Anarlog CLI source ---

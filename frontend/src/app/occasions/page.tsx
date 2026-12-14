@@ -1,10 +1,9 @@
 'use client'
 
 import { Suspense } from 'react'
-import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { clsx } from 'clsx'
 import { Navigation } from '@/components/layout/navigation'
+import { TabBar } from '@/components/layout/tab-bar'
 import { BirthdaysTab } from '@/components/occasions/birthdays-tab'
 import { HolidayCardsTab } from '@/components/occasions/holiday-cards-tab'
 
@@ -25,28 +24,7 @@ function OccasionsPageContent() {
         <h2 className="mb-4 text-2xl font-bold leading-normal text-gray-900 sm:text-3xl">
           Occasions
         </h2>
-        <div
-          role="tablist"
-          aria-label="Occasions"
-          className="mb-6 flex gap-1 border-b border-gray-200"
-        >
-          {TABS.map(({ key, label, href }) => (
-            <Link
-              key={key}
-              role="tab"
-              aria-selected={tab === key}
-              href={href}
-              className={clsx(
-                '-mb-px inline-flex min-h-11 items-center border-b-2 px-4 text-sm font-medium sm:min-h-0 sm:py-2',
-                tab === key
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-gray-500 hover:text-gray-700'
-              )}
-            >
-              {label}
-            </Link>
-          ))}
-        </div>
+        <TabBar label="Occasions" tabs={TABS} selected={tab} className="mb-6" />
         <div role="tabpanel" aria-label={tab === 'holiday-cards' ? 'Holiday Cards' : 'Birthdays'}>
           {tab === 'holiday-cards' ? <HolidayCardsTab /> : <BirthdaysTab />}
         </div>

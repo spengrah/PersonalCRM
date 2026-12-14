@@ -41,7 +41,7 @@ async function mockChats(page: Page, chats: Json[]) {
 const whatsappRegion = (page: Page) => page.getByRole('region', { name: 'WhatsApp' })
 
 async function openSettings(page: Page) {
-  await page.goto('/settings')
+  await page.goto('/settings?tab=whatsapp')
   await page.waitForLoadState('domcontentloaded')
 }
 

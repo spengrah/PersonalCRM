@@ -95,7 +95,7 @@ test.describe('Settings calendar sync @area:settings', () => {
       fulfillJson(route, { success: true, data: null }, 202)
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -143,7 +143,7 @@ test.describe('Settings calendar sync @area:settings', () => {
       return fulfillJson(route, { success: true, data: null }, 202)
     })
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -166,7 +166,7 @@ test.describe('Settings calendar sync @area:settings', () => {
     await mockSyncStates(page, [gcalSyncState()])
     await mockStaleness(page, [gcalBreach()])
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     // The banner names Google Calendar (label derived from the breach's
@@ -184,7 +184,7 @@ test.describe('Settings calendar sync @area:settings', () => {
     await mockSyncStates(page, [gcalSyncState()])
     await mockStaleness(page, [])
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     // Wait for the page to settle (the account section has rendered its

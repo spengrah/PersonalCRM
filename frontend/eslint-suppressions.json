@@ -4,11 +4,6 @@
       "count": 2
     }
   },
-  "src/app/settings/page.tsx": {
-    "local/api-client-only": {
-      "count": 4
-    }
-  },
   "src/app/test-api/page.tsx": {
     "local/api-client-only": {
       "count": 2
@@ -52,6 +47,11 @@
   "src/components/providers/rematch-job-watcher.tsx": {
     "local/query-invalidation-registry": {
       "count": 5
+    }
+  },
+  "src/components/settings/data-system-section.tsx": {
+    "local/api-client-only": {
+      "count": 4
     }
   },
   "src/components/settings/telegram-section.tsx": {

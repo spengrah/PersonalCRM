@@ -79,7 +79,7 @@ test.describe('Settings Page @area:settings', () => {
   // not-connected state, never a hung loader or an error stack. Guards the
   // real endpoint shapes that the mocked tests in this file replace.
   test('provider sections settle against the live backend', async ({ page }) => {
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -89,6 +89,7 @@ test.describe('Settings Page @area:settings', () => {
         .or(google.getByRole('button', { name: 'Add Account' }))
     ).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
 
+    await page.goto('/settings?tab=todoist')
     const todoist = todoistRegion(page)
     await expect(
       todoist
@@ -96,6 +97,7 @@ test.describe('Settings Page @area:settings', () => {
         .or(todoist.getByRole('button', { name: 'Connect Account' }))
     ).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
 
+    await page.goto('/settings?tab=telegram')
     const telegram = page.getByRole('region', { name: 'Telegram' })
     await expect(
       telegram
@@ -112,24 +114,20 @@ test.describe('Settings Page @area:settings', () => {
     await mockGoogleAccounts(page, null)
     await mockTodoistAccounts(page, null)
 
-    await page.goto('/settings')
+    // Each provider has its own section on its own tab, showing a not-connected
+    // empty state (connect affordance, no error stack) rather than surfacing the
+    // 404, and listing the configuration the deployment must supply.
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
-
-    // Each provider has its own section…
     const google = googleRegion(page)
-    const todoist = todoistRegion(page)
-    await expect(google).toBeVisible()
-    await expect(todoist).toBeVisible()
-
-    // …showing a not-connected empty state (connect affordance, no error
-    // stack) rather than surfacing the 404.
     await expect(google.getByRole('button', { name: /Connect Google Account/i })).toBeVisible()
-    await expect(todoist.getByRole('button', { name: /Connect Todoist Account/i })).toBeVisible()
-
-    // …and listing the configuration the deployment must supply.
     await expect(google.getByText('GOOGLE_CLIENT_ID')).toBeVisible()
     await expect(google.getByText('GOOGLE_CLIENT_SECRET')).toBeVisible()
     await expect(google.getByText('TOKEN_ENCRYPTION_KEY')).toBeVisible()
+
+    await page.goto('/settings?tab=todoist')
+    const todoist = todoistRegion(page)
+    await expect(todoist.getByRole('button', { name: /Connect Todoist Account/i })).toBeVisible()
     await expect(todoist.getByText('TODOIST_CLIENT_ID')).toBeVisible()
     await expect(todoist.getByText('TODOIST_CLIENT_SECRET')).toBeVisible()
   })
@@ -141,7 +139,7 @@ test.describe('Settings Page @area:settings', () => {
     await mockGoogleAccounts(page, [googleAccount('e2e-google-user')])
     await mockSyncStates(page, [])
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -168,7 +166,7 @@ test.describe('Settings Page @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const connect = googleRegion(page).getByRole('button', { name: /Connect Google Account/i })
@@ -198,7 +196,7 @@ test.describe('Settings Page @area:settings', () => {
     await mockGoogleAccounts(page, [googleAccount('e2e-google-user')])
     await mockSyncStates(page, [])
 
-    await page.goto('/settings?auth=success&provider=google')
+    await page.goto('/settings?auth=success&provider=google&tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     // Success indication renders…
@@ -206,7 +204,7 @@ test.describe('Settings Page @area:settings', () => {
     // …the landing surfaces the newly-connected account…
     await expect(googleRegion(page).getByText('e2e-google-user')).toBeVisible()
     // …and the one-time params are stripped so refresh does not re-trigger.
-    await expect(page).toHaveURL('/settings')
+    await expect(page).toHaveURL('/settings?tab=google')
   })
 
   // spec: SET-021.error-outcome-shows-failure, SET-021.one-time-outcome-parameters
@@ -214,12 +212,34 @@ test.describe('Settings Page @area:settings', () => {
     await mockGoogleAccounts(page, [])
     await mockSyncStates(page, [])
 
-    await page.goto('/settings?auth=error&provider=google&message=exchange_failed')
+    await page.goto('/settings?auth=error&message=exchange_failed&provider=google&tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     // The reason is derived from the redirect's message param — data.
     await expect(googleRegion(page).getByText(/exchange failed/i)).toBeVisible()
-    await expect(page).toHaveURL('/settings')
+    await expect(page).toHaveURL('/settings?tab=google')
+  })
+
+  // spec: SET-021.outcome-stays-on-provider-tab, SET-021.error-outcome-shows-failure
+  test('a Todoist outcome lands and stays on the Todoist tab', async ({ page }) => {
+    // Todoist is not the default tab, so landing on Google would hide the outcome.
+    await mockTodoistAccounts(page, [])
+    await mockSyncStates(page, [])
+
+    // The address the Todoist callback redirects a failed connect to.
+    await page.goto('/settings?auth=error&message=access_denied&provider=todoist&tab=todoist')
+    await page.waitForLoadState('domcontentloaded')
+
+    const todoistTab = page.getByRole('tablist', { name: 'Settings' }).getByRole('tab', {
+      name: 'Todoist',
+    })
+    await expect(todoistTab).toHaveAttribute('aria-selected', 'true')
+    await expect(todoistRegion(page).getByText(/access denied/i)).toBeVisible()
+
+    // Stripping the one-time parameters keeps the tab.
+    await expect(page).toHaveURL('/settings?tab=todoist')
+    await expect(todoistTab).toHaveAttribute('aria-selected', 'true')
+    await expect(todoistRegion(page)).toBeVisible()
   })
 
   // spec: SET-022.confirmation-identifies-account, SET-022.only-confirmation-account-revoked
@@ -238,7 +258,7 @@ test.describe('Settings Page @area:settings', () => {
       return dialog.dismiss()
     })
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -276,7 +296,7 @@ test.describe('Settings Page @area:settings', () => {
 
     page.on('dialog', dialog => dialog.accept())
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -302,7 +322,7 @@ test.describe('Settings Page @area:settings', () => {
     ])
     await mockSyncStates(page, [])
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -321,7 +341,7 @@ test.describe('Settings Page @area:settings', () => {
     ])
     await mockSyncStates(page, [])
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -339,7 +359,7 @@ test.describe('Settings Page @area:settings', () => {
     ])
     await mockSyncStates(page, [])
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -375,7 +395,7 @@ test.describe('Settings Page @area:settings', () => {
     })
     await mockSyncStates(page, [errorState('e2e-stale-user'), errorState('e2e-fresh-user')])
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=google')
     await page.waitForLoadState('domcontentloaded')
 
     const google = googleRegion(page)
@@ -422,7 +442,7 @@ test.describe('Settings Page @area:settings', () => {
       })
     )
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=todoist')
     await page.waitForLoadState('domcontentloaded')
 
     const todoist = todoistRegion(page)
@@ -484,7 +504,7 @@ test.describe('Settings Page @area:settings', () => {
       return fulfillJson(route, { success: true, data: null })
     })
 
-    await page.goto('/settings')
+    await page.goto('/settings?tab=todoist')
     await page.waitForLoadState('domcontentloaded')
 
     const todoist = todoistRegion(page)
@@ -513,7 +533,7 @@ test.describe('Settings Page @area:settings', () => {
   test('the backup surface exports a JSON download and validates an uploaded backup', async ({
     page,
   }) => {
-    await page.goto('/settings')
+    await page.goto('/settings?tab=system')
     await page.waitForLoadState('domcontentloaded')
 
     // Export: the affordance streams a JSON backup download (live endpoint).
@@ -551,7 +571,7 @@ test.describe('Settings Page @area:settings', () => {
 
   // spec: SET-035.system-information-section-present, SET-035.non-empty-application-version
   test('the system information section reports a version', async ({ page }) => {
-    await page.goto('/settings')
+    await page.goto('/settings?tab=system')
     await page.waitForLoadState('domcontentloaded')
 
     const sysinfo = page.getByRole('region', { name: 'System Information' })

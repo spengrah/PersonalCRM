@@ -73,7 +73,7 @@ async function waitForHostList(page: Page): Promise<void> {
     resp => resp.url().endsWith('/api/v1/host') && resp.request().method() === 'GET',
     { timeout: SLOW_TIMEOUT_MS }
   )
-  await page.goto('/settings/mac', { waitUntil: 'domcontentloaded' })
+  await page.goto('/settings?tab=mac', { waitUntil: 'domcontentloaded' })
   await listPromise
 }
 
@@ -114,7 +114,7 @@ test.describe('Settings — Mac Daemon @area:settings', () => {
         : route.fallback()
     )
 
-    await page.goto('/settings/mac', { waitUntil: 'domcontentloaded' })
+    await page.goto('/settings?tab=mac', { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByText('No Mac hosts paired')).toBeVisible()
     await expect(page.getByTestId('mac-host-row')).toHaveCount(0)
