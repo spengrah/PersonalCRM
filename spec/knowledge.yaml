@@ -467,10 +467,11 @@ behaviors:
     when: the profile section renders
     then:
       - key: known-location-appears-labeled
-        text: a known location appears as a labeled row; an unknown location renders no row at all
+        text: a known location appears as the Location row's labeled Lives in line; an unknown location renders no Lives in line
       - key: known-birthday-appears-labeled
-        text: a known birthday appears as a labeled, human-readable date row; an unknown birthday renders no row
-    provenance: ["contacts/[id]/page.tsx knowledge rows"]
+        text: a known birthday appears as the Occasions row's labeled, human-readable Birthday line; an unknown birthday renders no Birthday line
+    provenance: ["contacts/[id]/page.tsx knowledge rows", components/contacts/household-rows.tsx]
+    notes: The Location and Occasions rows themselves always show (OCC-024, OCC-025).
 
   - id: KNW-035
     title: Year-less birthdays display without a year or age
@@ -1310,7 +1311,7 @@ behaviors:
     provenance: [threadctx.Masker.Cover, threadctx.NameSpans, threadctx.ModelVersion, namemodel.Client, repository.NameSpanRepository, decision.NewMaskedMethod, config.DecisionConfig, migrations/104_message_name_span]
     notes: A lower-case word the common-word list lacks is masked when a span covers it ("mom" is not on the list), by the spec's tradeoff rule (hide the name). The cutoff is the user's ruling (decision 20261022T002648Z-a01b4678d1a9); the lower-case rule for spans is decision 20261022T021159Z-25b0429017f3.
 
-  # --- MCP server (design: .agents/docs/spec/2026-12-13-mcp-server.md) ---
+  # --- MCP server ---
 
   - id: KNW-092
     title: HTTP exposes the assertion store through the timeline read, the judgment routes and the MCP tools
@@ -1318,7 +1319,7 @@ behaviors:
     status: proposed
     surface: api
     statement: the HTTP routes that expose assertions, graph nodes, edges, predicates or provenance are the read-only timeline item assertions read, the bench's judgment routes (KNW-049, KNW-050), and the MCP tools at /mcp that read facts (MCP-010), assert them (MCP-017), and list and review proposals (MCP-020); no MCP tool returns provenance quotes; the contact payload's derived location, birthday and how-met fields remain a client-visible projection of the store.
-    provenance: [.agents/docs/spec/2026-12-13-mcp-server.md]
+    provenance: [MCP server design (2026-12-13)]
     notes: Replaces KNW-038 when the MCP server ships; retire KNW-038 in the same PR that flips this to current.
 
   - id: KNW-093
@@ -1339,7 +1340,7 @@ behaviors:
         text: a write that displaces nothing lands as the predicate's review policy decides
       - key: unset-unchanged
         text: with NoDisplace unset, landing is unchanged
-    provenance: [.agents/docs/spec/2026-12-13-mcp-server.md, AssertService.AssertTx, AssertService.corroborate, AssertService.writeNew]
+    provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.corroborate, AssertService.writeNew]
 
   - id: KNW-094
     title: An occurrence lands accepted by default
@@ -1354,7 +1355,7 @@ behaviors:
         text: the occurrence's day, carried in valid_from, reads back as the same calendar day
       - key: others-unchanged
         text: no other predicate's review policy changes
-    provenance: [.agents/docs/spec/2026-12-13-mcp-server.md, migrations/066_seed_predicate_catalog.up.sql]
+    provenance: [MCP server design (2026-12-13), migrations/066_seed_predicate_catalog.up.sql]
     notes: occurrence is multi-valued, so an accepted occurrence never supersedes. The migration changes only this catalog row; test its down migration locally per .agents/rules/core.md.
 
   - id: KNW-095
@@ -1368,5 +1369,5 @@ behaviors:
         text: the result lists every existing assertion the call superseded, bounded, widened, merged, corroborated with a changed confidence or trust tier, or moved out of proposed, beside the resulting row
       - key: prior-state
         text: each listed assertion carries its status, confidence, trust tier, valid_from and valid_to as they were before the call
-    provenance: [.agents/docs/spec/2026-12-13-mcp-server.md, AssertService.closeConflicts, AssertService.resolveAcceptConflicts, AssertService.RejectTx]
-    notes: The MCP change log (MCP-027) records these. Today the superseded rows are visible only through assertion.superseded events.
+    provenance: [MCP server design (2026-12-13), AssertService.closeConflicts, AssertService.resolveAcceptConflicts, AssertService.RejectTx]
+    notes: The MCP change log (MCP-027) records these.
