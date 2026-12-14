@@ -212,6 +212,54 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 		assert.Empty(t, f.stored(t, first.ID).Members)
 	})
 
+	t.Run("update adding a contact that another transaction deletes meanwhile is refused and recorded", func(t *testing.T) {
+		// spec: MCP-028.one-row-per-attempt, MCP-033.members-added-only
+		stays := f.seed(t)
+		deleted := f.seed(t)
+		hid := f.household(t, "The Stayers", service.Address{}, stays.ID)
+		f.household(t, "The Deleted's", service.Address{}, deleted.ID)
+		// The GUI's deletion of the contact, left uncommitted. Its soft delete
+		// drops the contact's membership.
+		tx, err := f.h.Database().Pool.Begin(f.ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(f.ctx) }()
+		require.NoError(t, db.New(tx).SoftDeleteContact(f.ctx, deleted.ID))
+		pid, err := db.New(tx).TestBackendPID(f.ctx)
+		require.NoError(t, err)
+
+		type answer struct {
+			res *sdkmcp.CallToolResult
+			err error
+		}
+		done := make(chan answer, 1)
+		go func() {
+			res, err := f.Do(f.ctx, "update_household", `{"intent":"keep households current","request_id":"`+uuid.NewString()+`","household_id":"`+hid.String()+`","add_contact_ids":["`+deleted.ID.String()+`"]}`)
+			done <- answer{res, err}
+		}()
+		// The call waits on the membership the deletion drops; without the
+		// wait the commit below would not race it.
+		require.Eventually(t, func() bool {
+			n, err := f.h.Database().Queries.TestCountBackendsBlockedBy(f.ctx, pid)
+			return err == nil && n == 1
+		}, 5*time.Second, 10*time.Millisecond, "update_household never waited on the deletion")
+		require.NoError(t, tx.Commit(f.ctx))
+
+		var a answer
+		select {
+		case a = <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("update_household did not answer after the deletion committed")
+		}
+		text, isError := mcptest.Result(t, a.res, a.err)
+		require.True(t, isError, text)
+		call := f.LastCall(t)
+		assert.Equal(t, "update_household", call.Tool)
+		assert.Equal(t, "tool_error", call.Outcome)
+		assert.Equal(t, "contact_not_found", call.ErrorCode)
+		assert.Empty(t, call.Changes)
+		assert.Equal(t, []uuid.UUID{stays.ID}, memberIDs(f.stored(t, hid)))
+	})
+
 	t.Run("update of the envelope name alone records its previous value", func(t *testing.T) {
 		// spec: MCP-033.update-patch
 		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.

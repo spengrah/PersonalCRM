@@ -127,24 +127,32 @@ func (p HouseholdPatch) apply(h *db.Household) (repository.HouseholdFields, []Fi
 	return f, changes, nil
 }
 
+// maxMembershipPasses bounds addMembersTx's passes. A pass after the first
+// runs only when the pass before it left out a contact that another
+// transaction deleted, which the pass refuses, or gave a first membership.
+const maxMembershipPasses = 3
+
 // addMembersTx puts the listed contacts in the household, moving each out of
 // any other household, and removes no member. It refuses any id that does
 // not name a live contact with ErrHouseholdUnknownContacts, and returns each
 // contact whose household changed, with the household it left read under the
 // lock of the membership it replaced. A contact in no household joins only
 // while it still has no membership: when another transaction commits the
-// contact's first membership meanwhile, that membership is locked, read and
-// moved like any other, so no move goes unreported.
+// contact's first membership meanwhile, the next pass locks, reads and moves
+// that membership like any other, so no move goes unreported. Each pass first
+// checks that the contacts it adds are live, so a contact deleted meanwhile is
+// refused, not retried.
 func addMembersTx(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, contactIDs []uuid.UUID) ([]MembershipChange, error) {
-	if len(contactIDs) == 0 {
-		return nil, nil
-	}
-	ids, err := liveMembers(ctx, repo, contactIDs)
-	if err != nil {
-		return nil, err
-	}
+	pending := contactIDs
 	var changes []MembershipChange
-	for len(ids) > 0 {
+	for pass := 1; len(pending) > 0; pass++ {
+		if pass > maxMembershipPasses {
+			return nil, fmt.Errorf("add household members: another transaction changed the memberships of %d contacts on each of %d passes", len(pending), maxMembershipPasses)
+		}
+		ids, err := liveMembers(ctx, repo, pending)
+		if err != nil {
+			return nil, err
+		}
 		before, err := repo.LockMemberships(ctx, ids)
 		if err != nil {
 			return nil, err
@@ -177,9 +185,11 @@ func addMembersTx(ctx context.Context, repo *repository.HouseholdRepository, hou
 		for _, id := range added {
 			changes = append(changes, MembershipChange{ContactID: id, Current: householdID})
 		}
-		// The contacts left gained a first membership after the lock above
-		// found none; the next pass locks and reads it.
-		ids = slices.DeleteFunc(absent, func(id uuid.UUID) bool { return slices.Contains(added, id) })
+		// The insert left out each contact that gained a first membership
+		// after the lock above found none, or that was deleted after the
+		// check above. The next pass refuses a deleted one, and locks and
+		// reads the other's membership.
+		pending = slices.DeleteFunc(absent, func(id uuid.UUID) bool { return slices.Contains(added, id) })
 	}
 	return changes, nil
 }
