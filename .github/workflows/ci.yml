@@ -50,7 +50,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
+          go-version: '1.26.12'
           cache: false
 
       # Rolling Go module download cache. Per-job primary key (trailing token)
@@ -63,10 +63,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-go1.25.5-${{ hashFiles('backend/go.sum') }}-quality
+          key: go-mod-${{ runner.os }}-go1.26.12-${{ hashFiles('backend/go.sum') }}-quality
           restore-keys: |
-            go-mod-${{ runner.os }}-go1.25.5-${{ hashFiles('backend/go.sum') }}-
-            go-mod-${{ runner.os }}-go1.25.5-
+            go-mod-${{ runner.os }}-go1.26.12-${{ hashFiles('backend/go.sum') }}-
+            go-mod-${{ runner.os }}-go1.26.12-
 
       # Rolling Go build cache, restored here and saved at the end of the job
       # only on a develop push. A pull_request run can restore develop's cache
@@ -81,9 +81,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-quality-${{ runner.os }}-go1.25.5-${{ github.sha }}
+          key: go-build-quality-${{ runner.os }}-go1.26.12-${{ github.sha }}
           restore-keys: |
-            go-build-quality-${{ runner.os }}-go1.25.5-
+            go-build-quality-${{ runner.os }}-go1.26.12-
 
       # The Makefile defaults GOCACHE to a workspace-local dir via `?=`, which
       # would bypass the restored ~/.cache/go-build for every make-driven Go
@@ -181,7 +181,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
+          go-version: '1.26.12'
           cache: false
       - name: Run spec linter
         run: make spec-lint
@@ -228,7 +228,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
+          go-version: '1.26.12'
           cache: false
       - name: Check generated API types are in sync
         run: make api-types-check
@@ -260,7 +260,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
+          go-version: '1.26.12'
           cache: false
 
       # See backend-integration-tests for the module and build cache keys.
@@ -268,10 +268,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-go1.25.5-${{ hashFiles('backend/go.sum') }}-unit
+          key: go-mod-${{ runner.os }}-go1.26.12-${{ hashFiles('backend/go.sum') }}-unit
           restore-keys: |
-            go-mod-${{ runner.os }}-go1.25.5-${{ hashFiles('backend/go.sum') }}-
-            go-mod-${{ runner.os }}-go1.25.5-
+            go-mod-${{ runner.os }}-go1.26.12-${{ hashFiles('backend/go.sum') }}-
+            go-mod-${{ runner.os }}-go1.26.12-
 
       # Namespaced per job: this job builds without the integration_testdb tag,
       # plus a race-detector build of the WhatsApp package. The go-build-tests
@@ -282,10 +282,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-unit-${{ runner.os }}-go1.25.5-${{ github.sha }}
+          key: go-build-unit-${{ runner.os }}-go1.26.12-${{ github.sha }}
           restore-keys: |
-            go-build-unit-${{ runner.os }}-go1.25.5-
-            go-build-tests-${{ runner.os }}-go1.25.5-
+            go-build-unit-${{ runner.os }}-go1.26.12-
+            go-build-tests-${{ runner.os }}-go1.26.12-
 
       - name: Pin GOCACHE to the restored go-build cache
         run: echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
@@ -322,7 +322,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
+          go-version: '1.26.12'
           cache: false
 
       # Rolling Go module download cache. Per-job primary key (trailing token)
@@ -335,10 +335,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-go1.25.5-${{ hashFiles('backend/go.sum') }}-tests
+          key: go-mod-${{ runner.os }}-go1.26.12-${{ hashFiles('backend/go.sum') }}-tests
           restore-keys: |
-            go-mod-${{ runner.os }}-go1.25.5-${{ hashFiles('backend/go.sum') }}-
-            go-mod-${{ runner.os }}-go1.25.5-
+            go-mod-${{ runner.os }}-go1.26.12-${{ hashFiles('backend/go.sum') }}-
+            go-mod-${{ runner.os }}-go1.26.12-
 
       # Rolling Go build cache, restored here and saved at the end of the job
       # only on a develop push. A pull_request run can restore develop's cache
@@ -353,9 +353,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-tests-${{ runner.os }}-go1.25.5-${{ github.sha }}
+          key: go-build-tests-${{ runner.os }}-go1.26.12-${{ github.sha }}
           restore-keys: |
-            go-build-tests-${{ runner.os }}-go1.25.5-
+            go-build-tests-${{ runner.os }}-go1.26.12-
 
       # See backend-quality: pin GOCACHE so make-invoked builds (the
       # integration step calls `make test-integration-fast`) reuse the
@@ -683,7 +683,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.25.5'
+          go-version: '1.26.12'
           cache: false
 
       # Rolling Go module download cache. Per-job primary key (trailing token)
@@ -699,10 +699,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-go1.25.5-${{ hashFiles('backend/go.sum') }}-e2e-${{ matrix.shard }}
+          key: go-mod-${{ runner.os }}-go1.26.12-${{ hashFiles('backend/go.sum') }}-e2e-${{ matrix.shard }}
           restore-keys: |
-            go-mod-${{ runner.os }}-go1.25.5-${{ hashFiles('backend/go.sum') }}-
-            go-mod-${{ runner.os }}-go1.25.5-
+            go-mod-${{ runner.os }}-go1.26.12-${{ hashFiles('backend/go.sum') }}-
+            go-mod-${{ runner.os }}-go1.26.12-
 
       # Rolling Go build cache, restored here and saved at the end of the job
       # only on a develop push. A pull_request run can restore develop's cache
@@ -718,9 +718,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-e2e-${{ runner.os }}-go1.25.5-${{ github.sha }}
+          key: go-build-e2e-${{ runner.os }}-go1.26.12-${{ github.sha }}
           restore-keys: |
-            go-build-e2e-${{ runner.os }}-go1.25.5-
+            go-build-e2e-${{ runner.os }}-go1.26.12-
 
       # The Playwright webServer launches the backend via `go run`; pin GOCACHE
       # to the ~/.cache/go-build restored by the explicit actions/cache step

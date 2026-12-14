@@ -27,7 +27,7 @@ A single-user, local-first customer relationship management system with AI-power
 ## Prerequisites
 
 - Docker and Docker Compose
-- Go 1.25+
+- Go 1.26+
 - Bun 1.0+ (for frontend)
 - Make
 - `age`, `rclone`, `zstd` (`brew install age rclone zstd`): needed for explicit local runs of the offsite backup round-trip test in `make test-deploy-scripts`; CI supplies these tools
@@ -168,10 +168,10 @@ Deploy PersonalCRM as a systemd service on Raspberry Pi for automatic startup on
    curl -sSL https://get.docker.com | sh
    sudo usermod -aG docker $USER
    ```
-3. **Go 1.25+**:
+3. **Go 1.26+**:
    ```bash
-   wget https://go.dev/dl/go1.25.5.linux-arm64.tar.gz
-   sudo tar -C /usr/local -xzf go1.25.5.linux-arm64.tar.gz
+   wget https://go.dev/dl/go1.26.12.linux-arm64.tar.gz
+   sudo tar -C /usr/local -xzf go1.26.12.linux-arm64.tar.gz
    export PATH=$PATH:/usr/local/go/bin
    ```
 4. **Bun**:
