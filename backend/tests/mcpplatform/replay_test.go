@@ -235,8 +235,7 @@ func TestConcurrentIdenticalWrites(t *testing.T) {
 	go call(1)
 	require.Eventually(t, func() bool {
 		waiting, err := h.Database().Queries.TestCountBackendsBlockedBy(t.Context(), tools.blocker.Load())
-		require.NoError(t, err)
-		return waiting == 1
+		return err == nil && waiting == 1
 	}, 10*time.Second, 10*time.Millisecond, "the second call waits on the first call's lock")
 	release()
 	wg.Wait()

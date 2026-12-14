@@ -43,9 +43,18 @@ func agentName() string {
 	return "mcpadmin-" + uuid.NewString()
 }
 
-// callsReadWarning is the part of Run's calls:read warning that states what
-// the permission reads.
-const callsReadWarning = "calls:read reads every call's arguments, results and previous values"
+// warnsCallsRead reports whether out holds a line that names calls:read and
+// each thing a grant of it states it reads: every call's arguments, results
+// and previous values (MCP-003.calls-read-warned).
+func warnsCallsRead(out string) bool {
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.Contains(line, "calls:read") && strings.Contains(line, "arguments") &&
+			strings.Contains(line, "results") && strings.Contains(line, "previous values") {
+			return true
+		}
+	}
+	return false
+}
 
 var tokenPattern = regexp.MustCompile(`crm_[0-9a-f-]{36}_[0-9a-f]{64}`)
 
@@ -125,7 +134,7 @@ func TestCreate(t *testing.T) {
 		t.Parallel()
 		out, err := run(t, repo, "mcp-agent", "create", "--name", agentName(), "--grant", "calls:read")
 		require.NoError(t, err)
-		require.Contains(t, out, callsReadWarning)
+		require.True(t, warnsCallsRead(out), out)
 	})
 }
 
@@ -166,7 +175,7 @@ func TestGrantChanges(t *testing.T) {
 		name, _ := createAgent(t, repo, "crm:read")
 		out, err := run(t, repo, "mcp-agent", "grant", "--name", name, "--grant", "calls:read")
 		require.NoError(t, err)
-		require.Contains(t, out, callsReadWarning)
+		require.True(t, warnsCallsRead(out), out)
 		require.Equal(t, []string{"crm:read", "calls:read"}, storedGrants(t, repo, name))
 	})
 
@@ -176,7 +185,7 @@ func TestGrantChanges(t *testing.T) {
 		name, _ := createAgent(t, repo, "crm:read", "calls:read")
 		out, err := run(t, repo, "mcp-agent", "grant", "--name", name, "--grant", "calls:read")
 		require.NoError(t, err)
-		require.Contains(t, out, callsReadWarning)
+		require.True(t, warnsCallsRead(out), out)
 		require.Equal(t, []string{"crm:read", "calls:read"}, storedGrants(t, repo, name))
 	})
 

@@ -56,7 +56,7 @@ type listCallsInput struct {
 	mcp.PageInput
 	AgentID  uuid.UUID `json:"agent_id,omitzero" jsonschema:"Only calls by this agent."`
 	Tool     string    `json:"tool,omitempty" jsonschema:"Only calls of this tool."`
-	Outcome  string    `json:"outcome,omitempty" jsonschema:"Only calls with this outcome: ok, replayed, tool_error, refused (request_id already used), denied (unknown or forbidden tool) or malformed (invalid arguments)."`
+	Outcome  string    `json:"outcome,omitempty" jsonschema:"Only calls with this outcome, as list_calls items name it, such as ok, tool_error, denied (an unknown or forbidden tool) or malformed (invalid arguments)."`
 	Feedback *bool     `json:"feedback,omitempty" jsonschema:"true for send_feedback calls only; false to leave them out."`
 }
 

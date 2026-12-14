@@ -186,12 +186,14 @@ func (p *pipeline) run(ctx context.Context, c *call, t Tool) (*sdkmcp.CallToolRe
 }
 
 // runRead runs a read handler, then writes the call's row in its own
-// statement before the answer leaves the server.
+// statement before the answer leaves the server. A read's result is encoded
+// as it is, not canonicalized: no replay compares it, and canonical JSON
+// would round a number a stored JSON value holds beyond float64's precision.
 func (p *pipeline) runRead(ctx context.Context, c *call, t Tool) (*sdkmcp.CallToolResult, error) {
 	out, err := t.read(ctx, ReadEnv{CallID: c.id, AgentID: c.caller.AgentID}, c.args)
 	var result json.RawMessage
 	if err == nil {
-		result, err = encodeResult(out)
+		result, err = json.Marshal(out)
 	}
 	row, answer := c.row(OutcomeOK, ""), textResult(result)
 	if err != nil {
@@ -334,7 +336,7 @@ func (p *pipeline) writeTx(ctx context.Context, c *call, t Tool) (committed, err
 	if err != nil {
 		return committed{}, err
 	}
-	result, err := encodeResult(out)
+	result, err := encodeWriteResult(out)
 	if err != nil {
 		return committed{}, fmt.Errorf("encode %s result: %w", t.name, err)
 	}
@@ -396,9 +398,9 @@ func (p *pipeline) settleRetry(ctx context.Context, tx pgx.Tx, c *call, prior *r
 	return committed{answer: answer}, nil
 }
 
-// encodeResult encodes a handler's output in canonical JSON (RFC 8785), the
-// form every answer and every replay of it carries.
-func encodeResult(out any) (json.RawMessage, error) {
+// encodeWriteResult encodes a write handler's output in canonical JSON (RFC
+// 8785), the form every answer of the write and every replay of it carries.
+func encodeWriteResult(out any) (json.RawMessage, error) {
 	encoded, err := json.Marshal(out)
 	if err != nil {
 		return nil, err

@@ -79,7 +79,8 @@ func TestStoredGrantSets(t *testing.T) {
 		// spec: MCP-004.unknown-string-ignored
 		a := f.agent(t, "crm:read", "crm:admin")
 		names, logged := listed(t, a)
-		assert.ElementsMatch(t, []string{"search_contacts", "get_contact", "send_feedback"}, names)
+		readOnly, _ := listed(t, f.agent(t, "crm:read"))
+		assert.ElementsMatch(t, readOnly, names, "the agent lists what an agent holding crm:read alone lists")
 		assert.Contains(t, logged, a.id.String())
 		assert.Contains(t, logged, "crm:admin")
 

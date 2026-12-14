@@ -419,6 +419,13 @@ func (s *ContactService) ListContactIDs(ctx context.Context, params repository.L
 	return s.contactRepo.ListContactIDs(ctx, params)
 }
 
+// ErrDuplicateMethodValue reports a contact creation whose methods include two
+// of one type with one normalized value as the database normalizes it, which
+// PrepareContactMethodInputs' duplicate check does not mirror: one phone
+// number written with and without a leading "+", for example. The database's
+// unique index refuses the second, and nothing is created.
+var ErrDuplicateMethodValue = errors.New("two of the contact's methods have the same value once normalized")
+
 // errCreateKnowledgeNotWired refuses a contact creation without the knowledge
 // writer. Authority-flip invariant: location/birthday/how_met are no longer
 // written by the contact SQL — they flow from the assertion store via the
@@ -673,9 +680,18 @@ type ContactPatch struct {
 	Cadence  *string
 }
 
-// ContactOverwrite is one contact field a patch changed. Field is "full_name"
-// or "cadence". Previous is the stored value read under the contact row lock
-// the update takes: a string, or nil for a cadence that was unset.
+// The contact fields a ContactOverwrite names. Package mcp's change fields for
+// a contact are these constants, so the call log names a field as the service
+// writes it.
+const (
+	ContactFieldFullName = "full_name"
+	ContactFieldCadence  = "cadence"
+)
+
+// ContactOverwrite is one contact field a patch changed. Field is
+// ContactFieldFullName or ContactFieldCadence. Previous is the stored value
+// read under the contact row lock the update takes: a string, or nil for a
+// cadence that was unset.
 type ContactOverwrite struct {
 	Field    string
 	Previous any
@@ -713,7 +729,7 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 	if patch.FullName != nil {
 		req.FullName = *patch.FullName
 		if existing.FullName != *patch.FullName {
-			overwrites = append(overwrites, ContactOverwrite{Field: "full_name", Previous: existing.FullName, Current: *patch.FullName})
+			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldFullName, Previous: existing.FullName, Current: *patch.FullName})
 		}
 	}
 	if patch.Cadence != nil {
@@ -723,7 +739,7 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 			if existing.Cadence != nil {
 				previous = *existing.Cadence
 			}
-			overwrites = append(overwrites, ContactOverwrite{Field: "cadence", Previous: previous, Current: *patch.Cadence})
+			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldCadence, Previous: previous, Current: *patch.Cadence})
 		}
 	}
 
@@ -1335,6 +1351,9 @@ func createContactMethods(ctx context.Context, repo *repository.ContactMethodRep
 			Value:     method.Value,
 			IsPrimary: method.IsPrimary,
 		})
+		if errors.Is(repository.ClassifyContactMethodWriteError(err), repository.ErrMethodValueConflict) {
+			return nil, ErrDuplicateMethodValue
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -212,14 +212,19 @@ func (r *ContactMethodRepository) ListCanonicalIdentifiersByType(
 // through HTTP.
 var ErrMethodValueConflict = errors.New("contact method value conflicts with an existing method")
 
-// classifyContactMethodWriteError maps a PostgreSQL unique violation on
+// ClassifyContactMethodWriteError maps a PostgreSQL unique violation on
 // idx_contact_method_unique_value to ErrMethodValueConflict.
 //
 // The ConstraintName scoping is load-bearing: contact_method also carries
 // idx_contact_method_primary, and mapping every 23505 to a value conflict would
 // report "duplicate value" for what is actually a two-primaries bug. Any other
 // constraint passes through unwrapped.
-func classifyContactMethodWriteError(err error) error {
+//
+// CreateContactMethod returns its error unclassified, because enrichment's
+// savepoint insert reads any unique violation as a raced insert; a caller of
+// CreateContactMethod that reports a value conflict classifies through this
+// function.
+func ClassifyContactMethodWriteError(err error) error {
 	if err == nil {
 		return nil
 	}
@@ -270,7 +275,7 @@ func (r *ContactMethodRepository) InsertContactMethodWithIdentity(
 		CreatedAt: &req.CreatedAt,
 	})
 	if err != nil {
-		return nil, classifyContactMethodWriteError(err)
+		return nil, ClassifyContactMethodWriteError(err)
 	}
 	method := convertDbContactMethod(dbMethod)
 	return &method, nil
@@ -294,7 +299,7 @@ func (r *ContactMethodRepository) UpdateContactMethodByContact(
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, db.ErrNotFound
 		}
-		return nil, classifyContactMethodWriteError(err)
+		return nil, ClassifyContactMethodWriteError(err)
 	}
 	method := convertDbContactMethod(dbMethod)
 	return &method, nil
@@ -342,7 +347,7 @@ func (r *ContactMethodRepository) PromoteContactMethodPrimaryByContact(ctx conte
 		ID:        id,
 		ContactID: contactID,
 	})
-	return classifyContactMethodWriteError(err)
+	return ClassifyContactMethodWriteError(err)
 }
 
 // LookupContactMethodOwner returns the contact that owns a method id.

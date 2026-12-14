@@ -1,5 +1,7 @@
 package mcp
 
+import "personal-crm/backend/internal/service"
+
 // Outcome is how one tools/call attempt ended: the value of mcp_call.outcome
 // (spec "Call log, feedback and idempotency"). Migration 111's check
 // constraint on mcp_call.outcome is the database's one copy of this set.
@@ -29,16 +31,18 @@ const (
 	EntityHolidayCard     Entity = "holiday_card"
 )
 
-// The fields a change row may name, by entity (arc section 4).
+// The fields a change row may name, by entity (arc section 4). A field a
+// service's overwrite names is that service's constant, so the field a tool
+// records is the one the service writes.
 const (
 	// FieldContactFullName and FieldContactCadence are fields of EntityContact.
-	FieldContactFullName = "full_name"
-	FieldContactCadence  = "cadence"
+	FieldContactFullName = service.ContactFieldFullName
+	FieldContactCadence  = service.ContactFieldCadence
 
 	// FieldMethodValue and FieldMethodIsPrimary are fields of
 	// EntityContactMethod.
-	FieldMethodValue     = "value"
-	FieldMethodIsPrimary = "is_primary"
+	FieldMethodValue     = service.MethodFieldValue
+	FieldMethodIsPrimary = service.MethodFieldIsPrimary
 
 	// FieldAssertionState is the field of EntityAssertion. Its previous and
 	// current values are the assertion store's AssertionState.

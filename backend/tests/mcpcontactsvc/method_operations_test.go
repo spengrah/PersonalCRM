@@ -11,6 +11,7 @@ import (
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
+	"personal-crm/backend/tests/mcptest"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -32,7 +33,7 @@ func methodOfType(t *testing.T, c *repository.Contact, methodType string) reposi
 func TestApplyOperationsTx(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	methods := service.NewContactMethodService(f.h.Database(), nil, nil)
+	methods := mcptest.ContactMethodService(t, f.h)
 
 	t.Run("a change of a method's value returns its stored value as previous", func(t *testing.T) {
 		// TODO: cite MCP-027.previous-from-service with a spec marker once spec/mcp.yaml marks it current.

@@ -12,8 +12,9 @@ import (
 // TestValidateGrants observes each rule of the spec's "Valid grant sets":
 // crm:write and messages:read each need crm:read, research:submit stands
 // alone, and a string outside the closed set is dropped before the rules run.
+// That the server logs such a string is TestStoredGrantSets' (tests/mcpserver).
 //
-// spec: MCP-004.write-needs-read, MCP-004.messages-needs-read, MCP-004.research-alone, MCP-004.unknown-string-ignored
+// spec: MCP-004.write-needs-read, MCP-004.messages-needs-read, MCP-004.research-alone
 func TestValidateGrants(t *testing.T) {
 	t.Parallel()
 

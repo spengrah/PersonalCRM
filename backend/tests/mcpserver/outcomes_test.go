@@ -104,6 +104,7 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 	})
 
 	t.Run("a list_calls by an agent without calls:read", func(t *testing.T) {
+		// spec: MCP-007.protocol-errors-json-rpc
 		t.Parallel()
 		a := f.agent(t, "crm:read", "crm:write")
 		_, err := callTool(t, f.session(t, a.token), "list_calls", `{"intent":"audit"}`)

@@ -62,6 +62,10 @@ var ErrMethodNotOwned = errors.New("contact method belongs to another contact")
 // ErrInvalidOperations below.
 var ErrContactNotFound = errors.New("contact not found")
 
+// ErrContactMethodNotFound reports that a live contact has no method with the
+// id UpdateMethodTx names: a wrong id, or a method another change removed.
+var ErrContactMethodNotFound = errors.New("contact method not found")
+
 // classifyApplyError translates repository-owned errors into service-owned ones
 // so nothing above this layer needs to know repository or database error
 // values.
@@ -171,8 +175,16 @@ type resolution struct {
 	hasSnapshot bool
 }
 
+// The method fields a MethodOverwrite names. Package mcp's change fields for
+// a contact method are these constants, so the call log names a field as the
+// service writes it.
+const (
+	MethodFieldValue     = "value"
+	MethodFieldIsPrimary = "is_primary"
+)
+
 // MethodOverwrite is one overwritten field of an existing method. Field is
-// "value" or "is_primary". Previous is read under the row lock the update
+// MethodFieldValue or MethodFieldIsPrimary. Previous is read under the row lock the update
 // takes: a string for "value", a bool for "is_primary".
 type MethodOverwrite struct {
 	MethodID uuid.UUID
@@ -237,6 +249,50 @@ func (s *ContactMethodService) ApplyOperationsTx(
 ) (*ApplyContactMethodsResult, []MethodOverwrite, error) {
 	result, overwrites, _, err := s.applyOperationsTx(ctx, tx, contactID, ops)
 	return result, overwrites, err
+}
+
+// UpdateMethodTx changes one existing method of a contact inside the caller's
+// transaction, keeping the method's stored type: it sets a non-empty value,
+// makes the method primary when makePrimary is true, or both, under
+// ApplyOperations' rules, and returns what ApplyOperationsTx returns. It reads
+// the method's type under the method's row lock, which holds until tx ends, so
+// no other transaction changes the type the update writes back. It returns
+// ErrContactNotFound for an id naming no live contact, ErrContactMethodNotFound
+// for a method the contact does not have, and
+// ValidateContactMethodValueFormat's error for a value its type refuses.
+func (s *ContactMethodService) UpdateMethodTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	contactID, methodID uuid.UUID,
+	value string,
+	makePrimary bool,
+) (*ApplyContactMethodsResult, []MethodOverwrite, error) {
+	txQueries := db.New(tx)
+	if _, err := repository.NewContactRepository(txQueries).GetContact(ctx, contactID); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, nil, ErrContactNotFound
+		}
+		return nil, nil, err
+	}
+	target, err := repository.NewContactMethodRepository(txQueries).GetContactMethodByContactForUpdate(ctx, contactID, methodID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil, ErrContactMethodNotFound
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var ops []ContactMethodOperation
+	if value != "" {
+		if err := ValidateContactMethodValueFormat(target.Type, value); err != nil {
+			return nil, nil, err
+		}
+		ops = append(ops, ContactMethodOperation{Op: MethodOpUpdate, MethodID: &methodID, Type: target.Type, Value: value})
+	}
+	if makePrimary {
+		ops = append(ops, ContactMethodOperation{Op: MethodOpSetPrimary, MethodID: &methodID})
+	}
+	return s.ApplyOperationsTx(ctx, tx, contactID, ops)
 }
 
 // applyOperationsTx is the body ApplyOperations and ApplyOperationsTx share.
@@ -391,10 +447,10 @@ func methodOverwrites(locked, postState []repository.ContactMethod) []MethodOver
 	for _, before := range locked {
 		after := post[before.ID] // a locked method survives the apply
 		if before.Value != after.Value {
-			overwrites = append(overwrites, MethodOverwrite{MethodID: before.ID, Field: "value", Previous: before.Value, Current: after.Value})
+			overwrites = append(overwrites, MethodOverwrite{MethodID: before.ID, Field: MethodFieldValue, Previous: before.Value, Current: after.Value})
 		}
 		if before.IsPrimary != after.IsPrimary {
-			overwrites = append(overwrites, MethodOverwrite{MethodID: before.ID, Field: "is_primary", Previous: before.IsPrimary, Current: after.IsPrimary})
+			overwrites = append(overwrites, MethodOverwrite{MethodID: before.ID, Field: MethodFieldIsPrimary, Previous: before.IsPrimary, Current: after.IsPrimary})
 		}
 	}
 	return overwrites

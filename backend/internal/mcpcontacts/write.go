@@ -79,16 +79,40 @@ func toMethodResult(result *service.ApplyContactMethodsResult) (methodResult, er
 	return methodResult{Outcome: r.Outcome, Method: toMethod(*r.Method)}, nil
 }
 
-// methodError turns a refusal of ContactMethodService.ApplyOperationsTx into
-// a tool error, and passes any other error through.
+// invalidMethod is the tool error for a method a method rule refuses. A
+// format refusal is stated as its rule is defined, from the
+// *service.ContactMethodValueFormatError's fields: its Error text is the REST
+// API's, which states the inclusive byte limit loosely.
+func invalidMethod(err error) *mcp.ToolError {
+	message := err.Error()
+	var format *service.ContactMethodValueFormatError
+	if errors.As(err, &format) {
+		message = fmt.Sprintf("a %s value must be an email address", format.Type)
+		if format.MaxBytes > 0 {
+			message = fmt.Sprintf("a %s value must be at most %d bytes", format.Type, format.MaxBytes)
+		}
+	}
+	return &mcp.ToolError{Code: "invalid_method", Message: message + ". Correct the method and retry."}
+}
+
+// errDuplicateMethodValue answers a create_contact call whose methods hold
+// one value twice as the database compares values.
+var errDuplicateMethodValue = &mcp.ToolError{
+	Code:    "invalid_method",
+	Message: "Two of the methods have the same value once normalized, such as one phone number written with and without a leading +. Give each method once.",
+}
+
+// methodError turns a refusal of a ContactMethodService write into a tool
+// error, and passes any other error through.
 func methodError(err error) error {
+	var format *service.ContactMethodValueFormatError
 	switch {
 	case errors.Is(err, service.ErrContactNotFound):
 		return errContactNotFound
-	case errors.Is(err, service.ErrMethodNotOwned):
+	case errors.Is(err, service.ErrMethodNotOwned), errors.Is(err, service.ErrContactMethodNotFound):
 		return errMethodNotFound
-	case errors.Is(err, service.ErrInvalidOperations):
-		return &mcp.ToolError{Code: "invalid_method", Message: err.Error()}
+	case errors.As(err, &format), errors.Is(err, service.ErrInvalidOperations):
+		return invalidMethod(err)
 	}
 	return err
 }
@@ -101,7 +125,7 @@ type methodInput struct {
 
 type createContactInput struct {
 	mcp.WriteCall
-	FullName string        `json:"full_name" jsonschema:"The contact's full name, at most 255 characters."`
+	FullName string        `json:"full_name" jsonschema:"The contact's full name."`
 	Methods  []methodInput `json:"methods,omitempty"`
 }
 
@@ -133,9 +157,12 @@ func createContact(contacts *service.ContactService) func(context.Context, mcp.W
 		}
 		methods, err := service.PrepareContactMethodInputs(inputs)
 		if err != nil {
-			return contactResult{}, &mcp.ToolError{Code: "invalid_method", Message: err.Error() + ". Correct the method and retry."}
+			return contactResult{}, invalidMethod(err)
 		}
 		c, _, err := contacts.CreateContactTx(ctx, env.Tx, repository.CreateContactRequest{FullName: in.FullName}, methods)
+		if errors.Is(err, service.ErrDuplicateMethodValue) {
+			return contactResult{}, errDuplicateMethodValue
+		}
 		if err != nil {
 			return contactResult{}, err
 		}
@@ -150,8 +177,8 @@ func createContact(contacts *service.ContactService) func(context.Context, mcp.W
 type updateContactInput struct {
 	mcp.WriteCall
 	ContactID uuid.UUID `json:"contact_id" jsonschema:"The contact's id, from search_contacts."`
-	FullName  string    `json:"full_name,omitempty" jsonschema:"The new full name, at most 255 characters. Omit to keep the stored name."`
-	Cadence   string    `json:"cadence,omitempty" jsonschema:"How often Spencer wants to be in touch: weekly, biweekly, monthly, quarterly, biannual or annual. Omit to keep the stored cadence."`
+	FullName  string    `json:"full_name,omitempty" jsonschema:"The new full name. Omit to keep the stored name."`
+	Cadence   string    `json:"cadence,omitempty" jsonschema:"How often Spencer wants to be in touch, such as weekly, monthly or annual. Omit to keep the stored cadence."`
 
 	fullNameSet, cadenceSet bool
 }
@@ -181,7 +208,7 @@ func updateContact(contacts *service.ContactService) func(context.Context, mcp.W
 		}
 		if in.cadenceSet {
 			if _, err := cadence.ParseCadence(in.Cadence); err != nil {
-				return contactResult{}, &mcp.ToolError{Code: "invalid_cadence", Message: fmt.Sprintf("cadence %q is not a cadence. Use weekly, biweekly, monthly, quarterly, biannual or annual.", in.Cadence)}
+				return contactResult{}, &mcp.ToolError{Code: "invalid_cadence", Message: fmt.Sprintf("cadence %q is not a cadence. Use one such as %s, %s or %s, or omit cadence to keep the stored one.", in.Cadence, cadence.CadenceWeekly, cadence.CadenceMonthly, cadence.CadenceAnnual)}
 			}
 			patch.Cadence = &in.Cadence
 		}
@@ -218,7 +245,7 @@ func addContactMethod(methods *service.ContactMethodService) func(context.Contex
 		// given, and the service refuses a blank one.
 		if in.Value != "" {
 			if err := service.ValidateContactMethodValueFormat(in.Type, in.Value); err != nil {
-				return methodResult{}, &mcp.ToolError{Code: "invalid_method", Message: err.Error() + "."}
+				return methodResult{}, invalidMethod(err)
 			}
 		}
 		result, overwrites, err := methods.ApplyOperationsTx(ctx, env.Tx, in.ContactID, []service.ContactMethodOperation{
@@ -245,28 +272,7 @@ func updateContactMethod(methods *service.ContactMethodService) func(context.Con
 		if in.Value == "" && !in.MakePrimary {
 			return methodResult{}, &mcp.ToolError{Code: "nothing_to_change", Message: "Give a new value, make_primary: true, or both."}
 		}
-		// The lock holds the method until the call's transaction ends, so no
-		// other transaction changes its type or removes it before the
-		// service applies the operations. An update names the type it
-		// writes, and the tool writes the type it read here.
-		target, err := repository.NewContactMethodRepository(db.New(env.Tx)).GetContactMethodByContactForUpdate(ctx, in.ContactID, in.MethodID)
-		if errors.Is(err, db.ErrNotFound) {
-			return methodResult{}, errMethodNotFound
-		}
-		if err != nil {
-			return methodResult{}, err
-		}
-		var ops []service.ContactMethodOperation
-		if in.Value != "" {
-			if err := service.ValidateContactMethodValueFormat(target.Type, in.Value); err != nil {
-				return methodResult{}, &mcp.ToolError{Code: "invalid_method", Message: err.Error() + "."}
-			}
-			ops = append(ops, service.ContactMethodOperation{Op: service.MethodOpUpdate, MethodID: &in.MethodID, Type: target.Type, Value: in.Value})
-		}
-		if in.MakePrimary {
-			ops = append(ops, service.ContactMethodOperation{Op: service.MethodOpSetPrimary, MethodID: &in.MethodID})
-		}
-		result, overwrites, err := methods.ApplyOperationsTx(ctx, env.Tx, in.ContactID, ops)
+		result, overwrites, err := methods.UpdateMethodTx(ctx, env.Tx, in.ContactID, in.MethodID, in.Value, in.MakePrimary)
 		if err != nil {
 			return methodResult{}, methodError(err)
 		}

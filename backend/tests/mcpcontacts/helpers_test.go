@@ -17,6 +17,7 @@ import (
 	"personal-crm/backend/tests/mcptest"
 
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
@@ -41,7 +42,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		ctx:        ctx,
 		h:          h,
-		methods:    service.NewContactMethodService(h.Database(), nil, nil),
+		methods:    mcptest.ContactMethodService(t, h),
 		households: service.NewHouseholdService(h.Database(), h.ContactService(), accelerated.GetCurrentTime),
 	}
 	tools := mcpcontacts.ContactTools(mcpcontacts.ContactToolDeps{
@@ -99,12 +100,17 @@ func (f *fixture) refused(t *testing.T, name, args string) string {
 	return text
 }
 
-// malformed calls a tool and requires a JSON-RPC error: the input failed its
-// schema.
+// malformed calls a tool and requires that the input failed its schema: a
+// JSON-RPC invalid-params error, and the call recorded malformed.
 func (f *fixture) malformed(t *testing.T, name, args string) {
 	t.Helper()
 	_, err := f.session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)})
-	require.Error(t, err)
+	var rpcErr *jsonrpc.Error
+	require.ErrorAs(t, err, &rpcErr)
+	require.EqualValues(t, jsonrpc.CodeInvalidParams, rpcErr.Code)
+	call := f.lastCall(t)
+	require.Equal(t, name, call.Tool)
+	require.Equal(t, "malformed", call.Outcome)
 }
 
 // gotCall is get_call's result as the agent receives it.

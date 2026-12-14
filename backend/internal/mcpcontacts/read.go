@@ -33,15 +33,23 @@ type searchInput struct {
 	Query string `json:"query" jsonschema:"A name, or part of one, or a contact method value such as an email address or phone number."`
 }
 
-// foundContact is one search_contacts item. Each text field is bounded well
-// under 2,000 characters by the contact rules (CON-002, CON-011), so none is
-// cut short.
+// foundContact is one search_contacts item. Its name, location and primary
+// method value are mcp.ListText's: a contact the import path created holds
+// them at any length. get_contact returns them whole.
 type foundContact struct {
-	ID            uuid.UUID  `json:"id"`
-	FullName      string     `json:"full_name"`
-	PrimaryMethod *method    `json:"primary_method,omitempty"`
-	Location      *string    `json:"location,omitempty"`
-	LastContacted *time.Time `json:"last_contacted,omitempty"`
+	ID            uuid.UUID    `json:"id"`
+	FullName      mcp.Text     `json:"full_name"`
+	PrimaryMethod *foundMethod `json:"primary_method,omitempty"`
+	Location      *mcp.Text    `json:"location,omitempty"`
+	LastContacted *time.Time   `json:"last_contacted,omitempty"`
+}
+
+// foundMethod is a search_contacts item's primary method.
+type foundMethod struct {
+	ID        uuid.UUID `json:"id"`
+	Type      string    `json:"type"`
+	Value     mcp.Text  `json:"value"`
+	IsPrimary bool      `json:"is_primary"`
 }
 
 // searchContacts pages ListContactsPage's matches for the query in its order
@@ -76,10 +84,13 @@ func searchContacts(contacts *service.ContactService) func(context.Context, mcp.
 			page.NextCursor = encodeCursor(offset + size)
 		}
 		for _, c := range rows {
-			item := foundContact{ID: c.ID, FullName: c.FullName, Location: c.Location, LastContacted: c.LastContacted}
-			if c.PrimaryMethod != nil {
-				m := toMethod(*c.PrimaryMethod)
-				item.PrimaryMethod = &m
+			item := foundContact{ID: c.ID, FullName: mcp.ListText(c.FullName), LastContacted: c.LastContacted}
+			if c.Location != nil {
+				location := mcp.ListText(*c.Location)
+				item.Location = &location
+			}
+			if m := c.PrimaryMethod; m != nil {
+				item.PrimaryMethod = &foundMethod{ID: m.ID, Type: m.Type, Value: mcp.ListText(m.Value), IsPrimary: m.IsPrimary}
 			}
 			page.Items = append(page.Items, item)
 		}

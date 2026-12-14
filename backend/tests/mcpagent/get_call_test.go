@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,6 +44,23 @@ func TestGetCall(t *testing.T) {
 			Entity: "contact", EntityID: contact, Field: "full_name",
 			Previous: json.RawMessage(`"` + long + `"`), Current: json.RawMessage(`"Short"`),
 		}}, normalized(t, got.Changes))
+	})
+
+	t.Run("a number in a call's arguments beyond float64's precision, returned as sent", func(t *testing.T) {
+		// spec: MCP-030.get-whole
+		agent := srv.Agent(t, "calls:read")
+		_, err := agent.Session(t).CallTool(t.Context(), &sdkmcp.CallToolParams{
+			Name: "get_call", Arguments: json.RawMessage(`{"intent":"read a call","call_id":9007199254740993}`),
+		})
+		require.Error(t, err, "call_id must be a string")
+		page := listCalls(t, reader, `{"intent":"audit","agent_id":"`+agent.ID.String()+`"}`)
+		require.Len(t, page.Items, 1)
+
+		got := getCall(t, reader, page.Items[0].ID)
+		assert.Equal(t, "malformed", got.Outcome)
+		var args map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(got.Arguments, &args))
+		assert.Equal(t, "9007199254740993", string(args["call_id"]), "compared as JSON text, never decoded to float64")
 	})
 
 	t.Run("a batch, with its operations", func(t *testing.T) {

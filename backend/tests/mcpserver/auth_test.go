@@ -163,14 +163,15 @@ func TestBearerAuthentication(t *testing.T) {
 	})
 
 	t.Run("a grant removed between two requests", func(t *testing.T) {
-		// spec: MCP-038.stateless-per-request
+		// spec: MCP-002.grants-read-per-request, MCP-038.stateless-per-request
 		t.Parallel()
 		a := f.agent(t, "crm:read", "crm:write")
-		assert.Contains(t, toolNames(t, f.session(t, a.token)), "update_contact")
+		session := f.session(t, a.token)
+		assert.Empty(t, session.ID(), "the endpoint keeps no MCP session")
+		assert.Contains(t, toolNames(t, session), "update_contact")
 
 		f.admin(t, "mcp-agent", "ungrant", "--name", a.name, "--grant", "crm:write")
-		session := f.session(t, a.token)
-		assert.NotContains(t, toolNames(t, session), "update_contact")
+		assert.NotContains(t, toolNames(t, session), "update_contact", "the same client's next request is served for the grants it now holds")
 		_, err := callTool(t, session, "create_contact", `{"intent":"add","request_id":"r","full_name":"Someone New"}`)
 		requireRPCError(t, err)
 		rows := f.calls(t, a)

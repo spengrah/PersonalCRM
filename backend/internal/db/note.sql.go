@@ -24,8 +24,8 @@ func (q *Queries) CountContactNotes(ctx context.Context, contactID uuid.UUID) (i
 }
 
 const CreateNote = `-- name: CreateNote :one
-INSERT INTO note (contact_id, body, category) 
-VALUES ($1, $2, $3) 
+INSERT INTO note (contact_id, body, category)
+VALUES ($1, $2, $3)
 RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
@@ -159,7 +159,7 @@ func (q *Queries) GetNote(ctx context.Context, id uuid.UUID) (*Note, error) {
 }
 
 const ListContactNotes = `-- name: ListContactNotes :many
-SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note 
+SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3

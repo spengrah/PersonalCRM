@@ -11,12 +11,18 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"personal-crm/backend/internal/events"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
+	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic"
+	"personal-crm/backend/internal/synthetic/replay"
 
 	"github.com/google/uuid"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 )
 
@@ -100,4 +106,47 @@ func (a *Agent) Post(t *testing.T, body []byte) *http.Response {
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	return resp
+}
+
+// ContactMethodService is the production contact method service on the
+// harness's database, with an event bus and a rematch registry as crm-api
+// passes it, so a method write publishes its rematch event and job in its
+// transaction. The registry holds a stand-in handler for which a new email
+// method is eligible. The bus's River client only inserts, onto the
+// harness's private queue, whose client works each job; the test's cleanup
+// waits for those jobs to finalize before the harness's teardown stops that
+// client.
+func ContactMethodService(t *testing.T, h *synthetic.Harness) *service.ContactMethodService {
+	t.Helper()
+	drainCtx := context.WithoutCancel(t.Context())
+	t.Cleanup(func() { require.NoError(t, h.DrainGateB(drainCtx)) })
+	database := h.Database()
+	client, err := river.NewClient(riverpgxv5.New(database.Pool), &river.Config{
+		Hooks: []rivertype.Hook{&queueRouter{queue: replay.SyntheticQueueName(h.Namespace())}},
+	})
+	require.NoError(t, err)
+	bus := events.NewBus(database.Pool, client, repository.NewEventRepository(database.Queries))
+	rematch := service.NewRematchService()
+	rematch.Register(emailRematchHandler{})
+	return service.NewContactMethodService(database, bus, rematch)
+}
+
+// queueRouter puts every job its client inserts on one queue.
+type queueRouter struct {
+	river.HookDefaults
+	queue string
+}
+
+func (r *queueRouter) InsertBegin(_ context.Context, params *rivertype.JobInsertParams) error {
+	params.Queue = r.queue
+	return nil
+}
+
+// emailRematchHandler stands in for a provider's rematch handler, so a new
+// email method is eligible for a rematch.
+type emailRematchHandler struct{}
+
+func (emailRematchHandler) IdentifierType() string { return "email" }
+func (emailRematchHandler) Rematch(context.Context, uuid.UUID, string) (int, error) {
+	return 0, nil
 }

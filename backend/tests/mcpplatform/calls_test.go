@@ -80,7 +80,7 @@ func modeTools(runs *atomic.Int32) []mcp.Tool {
 // malformed; a handler's error answers an isError result and is recorded
 // tool_error.
 //
-// spec: MCP-006, MCP-007
+// spec: MCP-006, MCP-007.is-error-result
 func TestInputSchema(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

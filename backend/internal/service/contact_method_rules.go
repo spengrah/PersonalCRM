@@ -135,21 +135,43 @@ func PrepareContactMethodInputs(methods []ContactMethodInput) ([]ContactMethodIn
 	return prepared, nil
 }
 
+// ContactMethodValueFormatError is a value ValidateContactMethodValueFormat
+// refuses. Its Error text is the REST API's message, which calls the inclusive
+// byte limit "less than 50 characters"; a caller that states the rule to an
+// agent reads Type and MaxBytes.
+type ContactMethodValueFormatError struct {
+	// Type is the method's type.
+	Type string
+	// MaxBytes is the longest value of Type, in bytes, a value of exactly
+	// MaxBytes accepted, when the value broke that limit; zero when the value
+	// is not an email address.
+	MaxBytes int
+}
+
+func (e *ContactMethodValueFormatError) Error() string {
+	if e.MaxBytes > 0 {
+		return fmt.Sprintf("contact method %s must be less than %d characters", e.Type, e.MaxBytes)
+	}
+	return fmt.Sprintf("invalid email for contact method %s", e.Type)
+}
+
 // ValidateContactMethodValueFormat applies the per-type value format rules: a
 // gchat or email value must be an email address, and a phone, signal or
-// whatsapp value must be at most 50 bytes. Other types have no format rule.
+// whatsapp value must be at most 50 bytes. Other types have no format rule. A
+// refusal is a *ContactMethodValueFormatError.
 func ValidateContactMethodValueFormat(methodType, value string) error {
 	switch methodType {
 	case string(repository.ContactMethodEmail),
 		string(repository.ContactMethodGChat):
+		// best-effort: the validator's error says only that the value is not an email address, which the returned error states.
 		if err := methodValueValidator.Var(value, "email"); err != nil {
-			return fmt.Errorf("invalid email for contact method %s", methodType)
+			return &ContactMethodValueFormatError{Type: methodType}
 		}
 	case string(repository.ContactMethodPhone),
 		string(repository.ContactMethodSignal),
 		string(repository.ContactMethodWhatsApp):
 		if len(value) > maxPhoneFamilyValueBytes {
-			return fmt.Errorf("contact method %s must be less than 50 characters", methodType)
+			return &ContactMethodValueFormatError{Type: methodType, MaxBytes: maxPhoneFamilyValueBytes}
 		}
 	}
 	return nil

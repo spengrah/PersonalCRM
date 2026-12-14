@@ -64,7 +64,11 @@ var accessTable = []accessRow{
 // tools requiring crm:write and research:submit. A forbidden tool answers as
 // a nonexistent one does.
 //
-// spec: MCP-005, MCP-004.invalid-stored-set-grants-nothing
+// The test driver computes each caller's effective set itself, so the
+// server's handling of a stored invalid set, its log included, is
+// TestStoredGrantSets' (tests/mcpserver).
+//
+// spec: MCP-005
 func TestAccessPolicies(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

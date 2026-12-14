@@ -43,20 +43,22 @@ func admits(d mcp.Declaration, set []mcp.Permission) bool {
 }
 
 // toolPolicy is the design's policy table for the registered tools, stated
-// here rather than read from the tools' declarations: the permission that
-// lists each tool, and "" for send_feedback, which every agent lists. While
-// only crm:write tools are batchable, batch is listed exactly with crm:write.
-var toolPolicy = map[string]mcp.Permission{
-	"search_contacts":       mcp.PermissionCRMRead,
-	"get_contact":           mcp.PermissionCRMRead,
-	"create_contact":        mcp.PermissionCRMWrite,
-	"update_contact":        mcp.PermissionCRMWrite,
-	"add_contact_method":    mcp.PermissionCRMWrite,
-	"update_contact_method": mcp.PermissionCRMWrite,
-	"batch":                 mcp.PermissionCRMWrite,
-	"list_calls":            mcp.PermissionCallsRead,
-	"get_call":              mcp.PermissionCallsRead,
-	"send_feedback":         "",
+// here rather than read from the tools' declarations: the permissions any one
+// of which lists each tool, and none for send_feedback, which every agent
+// lists. batch is listed with the permission of any tool a batch may hold
+// (ruling R12): crm:write while only crm:write tools are batchable, and
+// research:submit beside it once submit_research is registered.
+var toolPolicy = map[string][]mcp.Permission{
+	"search_contacts":       {mcp.PermissionCRMRead},
+	"get_contact":           {mcp.PermissionCRMRead},
+	"create_contact":        {mcp.PermissionCRMWrite},
+	"update_contact":        {mcp.PermissionCRMWrite},
+	"add_contact_method":    {mcp.PermissionCRMWrite},
+	"update_contact_method": {mcp.PermissionCRMWrite},
+	"batch":                 {mcp.PermissionCRMWrite},
+	"list_calls":            {mcp.PermissionCallsRead},
+	"get_call":              {mcp.PermissionCallsRead},
+	"send_feedback":         nil,
 }
 
 // TestAccessOverTheRegistry observes, for every valid grant set and every
@@ -103,8 +105,8 @@ func TestAccessOverTheRegistry(t *testing.T) {
 				assert.ElementsMatch(t, want, listed, "tools/list derives from the declarations")
 
 				var stated []string
-				for name, p := range toolPolicy {
-					if p == "" || slices.Contains(vs.set, p) {
+				for name, ps := range toolPolicy {
+					if ps == nil || slices.ContainsFunc(ps, func(p mcp.Permission) bool { return slices.Contains(vs.set, p) }) {
 						stated = append(stated, name)
 					}
 				}

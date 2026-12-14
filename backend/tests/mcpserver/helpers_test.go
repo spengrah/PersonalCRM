@@ -22,6 +22,7 @@ import (
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic"
 	"personal-crm/backend/internal/synthetic/factory"
+	"personal-crm/backend/tests/mcptest"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -61,7 +62,7 @@ func mountOn(t *testing.T, h *synthetic.Harness, database *db.Database) *fixture
 		Calls: calls,
 		Contacts: mcpcontacts.ContactToolDeps{
 			Contacts:   h.ContactService(),
-			Methods:    service.NewContactMethodService(h.Database(), nil, nil),
+			Methods:    mcptest.ContactMethodService(t, h),
 			Households: service.NewHouseholdService(h.Database(), h.ContactService(), accelerated.GetCurrentTime),
 		},
 	}

@@ -164,10 +164,16 @@ RETURNING *;
 -- this query, so the value it reports as previous is the one its update
 -- replaces: an update of the row in another transaction waits for this lock,
 -- and a read that waited on a concurrent update returns the committed value.
--- FOR UPDATE locks only the one row the WHERE clause matches.
-SELECT * FROM contact_method
-WHERE id = sqlc.arg(id)
-  AND contact_id = sqlc.arg(contact_id)
+-- FOR UPDATE locks only the one row the WHERE clause matches: the liveness
+-- test is a subquery, whose rows a locking clause does not lock. A method of a
+-- soft-deleted contact is not found.
+SELECT cm.* FROM contact_method cm
+WHERE cm.id = sqlc.arg(id)
+  AND cm.contact_id = sqlc.arg(contact_id)
+  AND EXISTS (
+    SELECT 1 FROM live_contact c
+    WHERE c.id = cm.contact_id
+  )
 FOR UPDATE;
 
 -- name: DeleteContactMethodByContact :exec

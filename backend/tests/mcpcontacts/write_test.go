@@ -105,6 +105,19 @@ func TestCreateContact(t *testing.T) {
 		assert.Contains(t, text, "email")
 		assert.Empty(t, f.search(t, `{"intent":"check","query":"`+m+`"}`).Items, "nothing is created")
 	})
+
+	t.Run("create with one phone number written with and without a leading +", func(t *testing.T) {
+		// spec: MCP-014.create-rules, MCP-007.is-error-result
+		// The database's normalization equates the two spellings, which the
+		// create path's own duplicate check tells apart.
+		m := marker()
+		f.refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Di `+m+`",`+
+			`"methods":[{"type":"phone","value":"+5055550199"},{"type":"phone","value":"5055550199"}]}`)
+		call := f.lastCall(t)
+		assert.Equal(t, "tool_error", call.Outcome)
+		assert.Equal(t, "invalid_method", call.ErrorCode, "a refusal the agent can correct, not a failure to retry")
+		assert.Empty(t, f.search(t, `{"intent":"check","query":"`+m+`"}`).Items, "nothing is created")
+	})
 }
 
 // TestUpdateContact observes update_contact patching full_name and cadence
@@ -128,7 +141,7 @@ func TestUpdateContact(t *testing.T) {
 	})
 
 	t.Run("full_name omitted: unchanged; full_name null: refused", func(t *testing.T) {
-		// spec: MCP-014.patch-not-replace, MCP-014.no-clearing, MCP-007.protocol-errors-json-rpc
+		// spec: MCP-014.patch-not-replace, MCP-014.no-clearing
 		c := f.seed(t, factory.WithCadence("monthly"))
 		f.ok(t, "update_contact", `{"intent":"see less often","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":"annual"}`, &createdContact{})
 		assert.Equal(t, c.FullName, f.stored(t, c.ID).FullName)
@@ -176,7 +189,7 @@ func TestContactMethods(t *testing.T) {
 	})
 
 	t.Run("add_contact_method asking for primary, refused by schema", func(t *testing.T) {
-		// spec: MCP-015.add-never-primary, MCP-007.protocol-errors-json-rpc
+		// spec: MCP-015.add-never-primary
 		c := f.seed(t, factory.WithEmail())
 		f.malformed(t, "add_contact_method", `{"intent":"new number","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"phone","value":"+15055550124","is_primary":true}`)
 		assert.Len(t, f.stored(t, c.ID).Methods, 1)
@@ -250,8 +263,7 @@ func TestContactMethods(t *testing.T) {
 		// The GUI commits once the call waits on its row lock.
 		require.Eventually(t, func() bool {
 			n, err := f.h.Database().Queries.TestCountBackendsBlockedBy(f.ctx, guiPID)
-			require.NoError(t, err)
-			return n > 0
+			return err == nil && n > 0
 		}, 10*time.Second, 10*time.Millisecond)
 		require.NoError(t, gui.Commit(f.ctx))
 
@@ -272,7 +284,7 @@ func TestGoneContacts(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 
-	requireGone := func(t *testing.T, id uuid.UUID, m string) {
+	requireGone := func(t *testing.T, id, methodID uuid.UUID, m string) {
 		t.Helper()
 		assert.Empty(t, f.search(t, `{"intent":"find","query":"`+m+`"}`).Items, "search does not find it")
 
@@ -285,22 +297,30 @@ func TestGoneContacts(t *testing.T) {
 
 		f.refused(t, "add_contact_method", `{"intent":"new email","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","type":"email","value":"gone@example.test"}`)
 		assert.Equal(t, "tool_error", f.lastCall(t).Outcome)
+
+		// A method id read before the contact went, with a value its type
+		// refuses: the contact is not found, and nothing about the method is
+		// told.
+		f.refused(t, "update_contact_method", `{"intent":"fix an address","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","method_id":"`+methodID.String()+`","value":"not-an-address"}`)
+		call := f.lastCall(t)
+		assert.Equal(t, "tool_error", call.Outcome)
+		assert.Equal(t, "contact_not_found", call.ErrorCode)
 	}
 
 	t.Run("a soft-deleted contact by search, by get_contact and by update_contact", func(t *testing.T) {
 		// spec: MCP-009.deleted-not-found, MCP-007.is-error-result
 		m := marker()
-		c := f.seed(t, factory.WithNameMarker(m))
+		c := f.seed(t, factory.WithNameMarker(m), factory.WithEmail())
 		require.NoError(t, f.h.SoftDeleteSeededContact(f.ctx, c.ID))
-		requireGone(t, c.ID, m)
+		requireGone(t, c.ID, methodOf(t, c, "email").ID, m)
 	})
 
 	t.Run("a merged contact", func(t *testing.T) {
 		// spec: MCP-009.deleted-not-found, MCP-007.is-error-result
 		m := marker()
 		winner := f.seed(t)
-		loser := f.seed(t, factory.WithNameMarker(m))
+		loser := f.seed(t, factory.WithNameMarker(m), factory.WithEmail())
 		require.NoError(t, f.h.MergeSeededContacts(f.ctx, winner.ID, loser.ID))
-		requireGone(t, loser.ID, m)
+		requireGone(t, loser.ID, methodOf(t, loser, "email").ID, m)
 	})
 }

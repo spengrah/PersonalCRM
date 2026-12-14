@@ -160,9 +160,13 @@ func (q *Queries) FindMethodsByNormalizedValue(ctx context.Context, arg FindMeth
 }
 
 const GetContactMethodByContactForUpdate = `-- name: GetContactMethodByContactForUpdate :one
-SELECT id, contact_id, type, value, is_primary, created_at, updated_at, value_normalized FROM contact_method
-WHERE id = $1
-  AND contact_id = $2
+SELECT cm.id, cm.contact_id, cm.type, cm.value, cm.is_primary, cm.created_at, cm.updated_at, cm.value_normalized FROM contact_method cm
+WHERE cm.id = $1
+  AND cm.contact_id = $2
+  AND EXISTS (
+    SELECT 1 FROM live_contact c
+    WHERE c.id = cm.contact_id
+  )
 FOR UPDATE
 `
 
@@ -176,7 +180,9 @@ type GetContactMethodByContactForUpdateParams struct {
 // this query, so the value it reports as previous is the one its update
 // replaces: an update of the row in another transaction waits for this lock,
 // and a read that waited on a concurrent update returns the committed value.
-// FOR UPDATE locks only the one row the WHERE clause matches.
+// FOR UPDATE locks only the one row the WHERE clause matches: the liveness
+// test is a subquery, whose rows a locking clause does not lock. A method of a
+// soft-deleted contact is not found.
 func (q *Queries) GetContactMethodByContactForUpdate(ctx context.Context, arg GetContactMethodByContactForUpdateParams) (*ContactMethod, error) {
 	row := q.db.QueryRow(ctx, GetContactMethodByContactForUpdate, arg.ID, arg.ContactID)
 	var i ContactMethod

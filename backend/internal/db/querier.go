@@ -921,7 +921,9 @@ type Querier interface {
 	// this query, so the value it reports as previous is the one its update
 	// replaces: an update of the row in another transaction waits for this lock,
 	// and a read that waited on a concurrent update returns the committed value.
-	// FOR UPDATE locks only the one row the WHERE clause matches.
+	// FOR UPDATE locks only the one row the WHERE clause matches: the liveness
+	// test is a subquery, whose rows a locking clause does not lock. A method of a
+	// soft-deleted contact is not found.
 	GetContactMethodByContactForUpdate(ctx context.Context, arg GetContactMethodByContactForUpdateParams) (*ContactMethod, error)
 	// Get a single note for a contact by category (e.g., 'notepad')
 	GetContactNoteByCategory(ctx context.Context, arg GetContactNoteByCategoryParams) (*Note, error)

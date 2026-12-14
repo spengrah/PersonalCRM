@@ -4,14 +4,14 @@
 SELECT * FROM note WHERE id = $1;
 
 -- name: ListContactNotes :many
-SELECT * FROM note 
+SELECT * FROM note
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3;
 
 -- name: CreateNote :one
-INSERT INTO note (contact_id, body, category) 
-VALUES ($1, $2, $3) 
+INSERT INTO note (contact_id, body, category)
+VALUES ($1, $2, $3)
 RETURNING *;
 
 -- name: UpdateNote :one

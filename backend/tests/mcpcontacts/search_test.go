@@ -3,8 +3,10 @@
 package mcpcontacts
 
 import (
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/mcp"
@@ -19,11 +21,20 @@ import (
 
 // foundContact is one search_contacts item as the agent receives it.
 type foundContact struct {
-	ID            uuid.UUID  `json:"id"`
-	FullName      string     `json:"full_name"`
-	PrimaryMethod *gotMethod `json:"primary_method"`
-	Location      *string    `json:"location"`
-	LastContacted *time.Time `json:"last_contacted"`
+	ID            uuid.UUID    `json:"id"`
+	FullName      mcp.Text     `json:"full_name"`
+	PrimaryMethod *foundMethod `json:"primary_method"`
+	Location      *mcp.Text    `json:"location"`
+	LastContacted *time.Time   `json:"last_contacted"`
+}
+
+// foundMethod is a search_contacts item's primary method as the agent
+// receives it.
+type foundMethod struct {
+	ID        uuid.UUID `json:"id"`
+	Type      string    `json:"type"`
+	Value     mcp.Text  `json:"value"`
+	IsPrimary bool      `json:"is_primary"`
 }
 
 // gotMethod is a contact method as the agent receives it.
@@ -72,12 +83,12 @@ func TestSearchContacts(t *testing.T) {
 		require.Len(t, page.Items, 1)
 		got := page.Items[0]
 		assert.Equal(t, want.ID, got.ID)
-		assert.Equal(t, want.FullName, got.FullName)
+		assert.Equal(t, mcp.Text{Text: want.FullName}, got.FullName)
 		require.NotNil(t, got.PrimaryMethod)
 		require.NotNil(t, want.PrimaryMethod)
-		assert.Equal(t, gotMethod{ID: want.PrimaryMethod.ID, Type: want.PrimaryMethod.Type, Value: want.PrimaryMethod.Value, IsPrimary: true}, *got.PrimaryMethod)
+		assert.Equal(t, foundMethod{ID: want.PrimaryMethod.ID, Type: want.PrimaryMethod.Type, Value: mcp.Text{Text: want.PrimaryMethod.Value}, IsPrimary: true}, *got.PrimaryMethod)
 		require.NotNil(t, got.Location)
-		assert.Equal(t, "Lisbon", *got.Location)
+		assert.Equal(t, mcp.Text{Text: "Lisbon"}, *got.Location)
 		require.NotNil(t, got.LastContacted)
 		assert.True(t, want.LastContacted.Equal(*got.LastContacted))
 		assert.Empty(t, page.NextCursor)
@@ -120,6 +131,47 @@ func TestSearchContacts(t *testing.T) {
 			wantIDs[i] = c.ID
 		}
 		assert.Equal(t, wantIDs, ids(page.Items))
+	})
+
+	t.Run("a contact whose name, location and primary method are over 2,000 characters: each truncated and flagged, whole from get_contact", func(t *testing.T) {
+		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// The import path stores a name and a method value at any length
+		// through CreateContact.
+		m := marker()
+		name := m + " " + strings.Repeat("é", 2100)
+		location := strings.Repeat("ü", 2100)
+		handle := m + strings.Repeat("x", 2100)
+		c, _, err := f.h.ContactService().CreateContact(f.ctx,
+			repository.CreateContactRequest{FullName: name, Location: &location},
+			[]service.ContactMethodInput{{Type: "telegram", Value: handle, IsPrimary: true}})
+		require.NoError(t, err)
+
+		page := f.search(t, `{"intent":"find a friend","query":"`+m+`"}`)
+		require.Len(t, page.Items, 1)
+		got := page.Items[0]
+		assert.Equal(t, c.ID, got.ID)
+		requireCut := func(t *testing.T, whole string, got mcp.Text) {
+			t.Helper()
+			assert.True(t, got.Truncated)
+			assert.Equal(t, 2000, utf8.RuneCountInString(got.Text))
+			assert.True(t, strings.HasPrefix(whole, got.Text))
+		}
+		requireCut(t, name, got.FullName)
+		require.NotNil(t, got.Location)
+		requireCut(t, location, *got.Location)
+		require.NotNil(t, got.PrimaryMethod)
+		requireCut(t, handle, got.PrimaryMethod.Value)
+
+		var whole struct {
+			FullName string      `json:"full_name"`
+			Location string      `json:"location"`
+			Methods  []gotMethod `json:"methods"`
+		}
+		f.ok(t, "get_contact", `{"intent":"read a friend","contact_id":"`+c.ID.String()+`"}`, &whole)
+		assert.Equal(t, name, whole.FullName)
+		assert.Equal(t, location, whole.Location)
+		require.Len(t, whole.Methods, 1)
+		assert.Equal(t, handle, whole.Methods[0].Value)
 	})
 
 	m := marker()
