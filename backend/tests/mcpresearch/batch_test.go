@@ -22,7 +22,6 @@ func TestResearchAgent(t *testing.T) {
 	f := newFixture(t)
 
 	t.Run("lists only its tools", func(t *testing.T) {
-		// spec: MCP-004.research-alone
 		t.Parallel()
 		g := f.own(t)
 		tools, err := g.researcher.ListTools(t.Context(), nil)
@@ -68,7 +67,7 @@ func TestResearchAgent(t *testing.T) {
 	})
 
 	t.Run("a batch naming a crm:write tool", func(t *testing.T) {
-		// spec: MCP-004.research-alone, MCP-035.same-rules-as-single
+		// spec: MCP-035.same-rules-as-single
 		t.Parallel()
 		g := f.own(t)
 		email := newEmail()

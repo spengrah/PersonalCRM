@@ -6,6 +6,9 @@
 package mcpresearch
 
 import (
+	"strconv"
+	"strings"
+
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/mcpknowledge"
 	"personal-crm/backend/internal/repository"
@@ -39,12 +42,22 @@ func ResearchTools(deps ResearchToolDeps) []mcp.Tool {
 	}
 }
 
-const description = "Submit what you found about one person. You cannot read the CRM, and the result never says what it holds. " +
-	"Give the person's name and at least one verified identifier: emails, phones, or handles of type telegram, whatsapp, signal, twitter, discord or gchat. " +
+// description is submit_research's description. The handle types and the
+// label predicates it names derive from lookupTypes and labelPredicates.
+var description = "Submit what you found about one person. You cannot read the CRM, and the result never says what it holds. " +
+	"Give the person's name and at least one verified identifier: emails, phones, or handles of type " + orList(handleTypes) + ". " +
 	"The CRM adds the research to the one contact whose identifiers and name both fit, or to a new contact when no contact has those identifiers or that name. " +
-	"facts takes up to 20 facts: a predicate such as job_title or birthday with its value, lives_in, works_at or interested_in with a label, or occurrence with a value saying what happened and occurred_on. " +
+	"facts takes up to " + strconv.Itoa(maxFacts) + " facts: a predicate such as job_title or birthday with its value, " + orList(labelPredicates) + " with a label, or occurrence with a value saying what happened and occurred_on. " +
 	"A fact that would change a stored value waits for review. Put everything else, sources and links among it, in note. " +
 	"The result is received, which says nothing about what was stored, or dropped, which means nothing was applied: follow its message."
+
+// orList lists names as tool text does: "a, b or c".
+func orList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
 
 // droppedMessage is the dropped result's message, the spec's text verbatim
 // (spec "Results").

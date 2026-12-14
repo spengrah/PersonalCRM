@@ -40,7 +40,7 @@ func noteOp(text string) string {
 //
 // spec: MCP-028.batch-children
 // spec: MCP-035.same-rules-as-single, MCP-035.no-reads-no-nesting, MCP-035.checked-before-running, MCP-035.all-or-nothing
-// spec: MCP-035.failure-claims-nothing, MCP-035.results-in-order, MCP-035.named-targets-only
+// spec: MCP-035.failure-claims-nothing, MCP-035.results-in-order
 func TestBatch(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

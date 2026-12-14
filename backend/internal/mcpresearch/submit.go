@@ -24,11 +24,6 @@ import (
 // read").
 const maxFacts = 20
 
-// maxFullName is CON-002's bound on a contact's full name, in characters, so
-// a name that could not name a new contact is refused whether or not the
-// submission would create one.
-const maxFullName = 255
-
 // labelPredicates are the only predicates a research fact gives a label: no
 // other edge is in the research fact set.
 var labelPredicates = []string{"lives_in", "works_at", "interested_in"}
@@ -50,7 +45,7 @@ type person struct {
 }
 
 type handle struct {
-	Type  string `json:"type" jsonschema:"telegram, whatsapp, signal, twitter, discord or gchat."`
+	Type  string `json:"type" jsonschema:"A handle type the tool description lists."`
 	Value string `json:"value"`
 }
 
@@ -59,7 +54,7 @@ type handle struct {
 type fact struct {
 	Predicate  string  `json:"predicate" jsonschema:"A predicate key such as job_title, birthday, lives_in, works_at, interested_in or occurrence."`
 	Value      any     `json:"value,omitempty" jsonschema:"The fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. An occurrence's value says what happened."`
-	Label      *string `json:"label,omitempty" jsonschema:"The place, organization or topic, for lives_in, works_at and interested_in."`
+	Label      *string `json:"label,omitempty" jsonschema:"The place, organization or topic, for a predicate the tool description gives a label."`
 	OccurredOn *string `json:"occurred_on,omitempty" jsonschema:"The day an occurrence happened, YYYY-MM-DD."`
 }
 
@@ -85,8 +80,8 @@ func (r *research) shape(ctx context.Context, in submitResearchInput) error {
 	if matching.NormalizePersonName(name) == "" {
 		return refuse("person.name has no letters or digits. Give the person's name.")
 	}
-	if utf8.RuneCountInString(name) > maxFullName {
-		return refuse("person.name is longer than %d characters. Shorten it.", maxFullName)
+	if utf8.RuneCountInString(name) > mcpcontacts.MaxFullName {
+		return refuse("person.name is longer than %d characters. Shorten it.", mcpcontacts.MaxFullName)
 	}
 	if _, err := in.Person.methods(); err != nil {
 		return err
@@ -94,8 +89,15 @@ func (r *research) shape(ctx context.Context, in submitResearchInput) error {
 	if len(in.Facts) > maxFacts {
 		return refuse("facts holds %d facts; a submission takes at most %d. Split them over several submissions, each with its own request_id.", len(in.Facts), maxFacts)
 	}
+	if len(in.Facts) == 0 {
+		return nil
+	}
+	taken, err := r.predicates(ctx)
+	if err != nil {
+		return err
+	}
 	for i, f := range in.Facts {
-		if err := r.checkFact(ctx, f); err != nil {
+		if err := r.checkFact(ctx, taken, f); err != nil {
 			var te *mcp.ToolError
 			if errors.As(err, &te) {
 				return &mcp.ToolError{Code: te.Code, Message: fmt.Sprintf("facts[%d]: %s", i, te.Message)}
@@ -106,30 +108,49 @@ func (r *research) shape(ctx context.Context, in submitResearchInput) error {
 	return nil
 }
 
-// checkFact refuses a fact outside the research fact set: a label for any
-// predicate but lives_in, works_at and interested_in, any other edge, or a
-// fact seam S3 refuses for the fact alone.
-func (r *research) checkFact(ctx context.Context, f fact) error {
-	if !slices.Contains(labelPredicates, f.Predicate) {
-		if f.Label != nil {
-			return refuse("label is for lives_in, works_at and interested_in only. Put other findings in note.")
+// predicates are the keys of the predicates a research fact takes, in
+// catalog order: of those an agent may assert (seam S3's Offered), each fact
+// predicate and each edge in labelPredicates.
+func (r *research) predicates(ctx context.Context) ([]string, error) {
+	curated, err := r.deps.Predicates.ListCurated(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list predicates: %w", err)
+	}
+	var keys []string
+	for i := range curated {
+		p := &curated[i]
+		if mcpknowledge.Offered(p) && (p.Kind == repository.PredicateKindFact || slices.Contains(labelPredicates, p.Key)) {
+			keys = append(keys, p.Key)
 		}
-		p, err := r.deps.Predicates.GetPredicate(ctx, f.Predicate)
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return fmt.Errorf("load predicate: %w", err)
-		}
-		if err == nil && p.Kind == repository.PredicateKindEdge {
-			return refuse("%s is a relationship, and submit_research takes no relationship but lives_in, works_at and interested_in. Put it in note.", f.Predicate)
-		}
+	}
+	return keys, nil
+}
+
+// checkFact refuses a fact outside the research fact set, naming only what
+// the research fact set holds: a label for a predicate outside
+// labelPredicates, a predicate outside taken, or occurred_on for a predicate
+// but occurrence. A fact inside it goes to seam S3, which refuses a value or
+// day of the wrong form.
+func (r *research) checkFact(ctx context.Context, taken []string, f fact) error {
+	if f.Label != nil && !slices.Contains(labelPredicates, f.Predicate) {
+		return refuse("label is for %s only. Put other findings in note.", orList(labelPredicates))
+	}
+	if !slices.Contains(taken, f.Predicate) {
+		return refuse("predicate %q is not one submit_research takes. Use one of %s, or put the finding in note.", f.Predicate, strings.Join(taken, ", "))
+	}
+	if f.OccurredOn != nil && f.Predicate != mcpknowledge.PredicateOccurrence {
+		return refuse("occurred_on is for occurrence only. Put when a fact began or ended in note.")
 	}
 	return r.deps.Facts.CheckFact(ctx, f.input())
 }
 
 // methods returns the person's identifiers as the contact methods they
 // become, each once, after the method rules a new contact's methods meet. It
-// refuses a person with no identifier, an identifier of a type the lookup
-// table does not name, and one that normalizes to empty or that a method
-// rule refuses.
+// refuses a person with no identifier and a handle of a type lookupTypes does
+// not take. It refuses an identifier that is blank, or that the create path
+// would store under another normalized value than the identifier's own (a
+// value padded with a tab, or a space after a handle's @), so the contact
+// methods looked up and stored are the identifiers given.
 func (p person) methods() ([]service.ContactMethodInput, error) {
 	var given []service.ContactMethodInput
 	for _, v := range p.Emails {
@@ -139,8 +160,8 @@ func (p person) methods() ([]service.ContactMethodInput, error) {
 		given = append(given, service.ContactMethodInput{Type: string(repository.ContactMethodPhone), Value: v})
 	}
 	for _, h := range p.Handles {
-		if _, ok := lookupTypes[repository.ContactMethodType(h.Type)]; !ok {
-			return nil, refuse("handle type %q is not one the CRM stores. Use telegram, whatsapp, signal, twitter, discord or gchat, or put the handle in note.", h.Type)
+		if !isHandleType(h.Type) {
+			return nil, refuse("handle type %q is not one the CRM stores. Use %s, or put the handle in note.", h.Type, orList(handleTypes))
 		}
 		given = append(given, service.ContactMethodInput{Type: h.Type, Value: h.Value})
 	}
@@ -151,17 +172,26 @@ func (p person) methods() ([]service.ContactMethodInput, error) {
 	seen := map[string]bool{}
 	var methods []service.ContactMethodInput
 	for _, m := range given {
-		normalized := repository.NormalizeContactMethodValueForUniqueness(m.Type, m.Value)
-		if normalized == "" {
-			return nil, refuse("The %s identifier %q is empty once normalized. Give the identifier itself.", m.Type, m.Value)
+		key := repository.NormalizeContactMethodValueForUniqueness(m.Type, m.Value)
+		stored := service.PrepareContactMethodValue(m.Type, m.Value)
+		if key == "" || stored == "" {
+			return nil, refuse("The %s identifier %q is blank. Give the identifier itself.", m.Type, m.Value)
 		}
-		if seen[m.Type+"|"+normalized] {
+		if repository.NormalizeContactMethodValueForUniqueness(m.Type, stored) != key {
+			return nil, refuse("The %s identifier %q would be stored as %q. Give the identifier with no tab or other blank around it and no space after its @.", m.Type, m.Value, stored)
+		}
+		if seen[m.Type+"|"+key] {
 			continue
 		}
-		seen[m.Type+"|"+normalized] = true
+		seen[m.Type+"|"+key] = true
 		methods = append(methods, m)
 	}
 	prepared, err := service.PrepareContactMethodInputs(methods)
+	var entryErrs service.ContactMethodEntryErrors
+	if errors.As(err, &entryErrs) {
+		m := methods[entryErrs[0].Index]
+		return nil, refuse("The %s identifier %q is longer than %d characters. Give the identifier itself.", m.Type, m.Value, service.MaxContactMethodValueLength)
+	}
 	if err != nil {
 		return nil, mcpcontacts.InvalidMethod(err)
 	}
@@ -226,8 +256,11 @@ func (r *research) addMethods(ctx context.Context, env mcp.WriteEnv, contactID u
 	if err != nil {
 		return fmt.Errorf("add methods: %w", err)
 	}
-	for _, o := range overwrites {
-		env.Record(mcp.Change{Entity: mcp.EntityContactMethod, EntityID: o.MethodID, Field: o.Field, Previous: o.Previous, Current: o.Current})
+	// Seam S2: an add that does not ask for primary overwrites nothing.
+	// Research overwrites nothing, so an overwrite fails the call and rolls
+	// its transaction back.
+	if len(overwrites) > 0 {
+		return fmt.Errorf("add methods: adding non-primary methods overwrote %d method fields", len(overwrites))
 	}
 	return nil
 }

@@ -20,9 +20,9 @@ import (
 // (spec "Knowledge", Provenance).
 const agentConfidence = 80
 
-// predicateOccurrence is the one predicate whose day an agent gives as
+// PredicateOccurrence is the one predicate whose day an agent gives as
 // occurred_on, stored as the assertion's valid_from (MCP-017.occurrence-day).
-const predicateOccurrence = "occurrence"
+const PredicateOccurrence = "occurrence"
 
 // FactInput is one fact or edge about a contact, as an agent states it.
 // Exactly the fields the predicate takes are set: value for a fact,
@@ -62,11 +62,12 @@ func NewFacts(assert *service.AssertService, predicates *repository.PredicateRep
 	return &Facts{assert: assert, predicates: predicates, contacts: contacts}
 }
 
-// offered reports whether an agent may assert the predicate: a curated
+// Offered reports whether an agent may assert the predicate: a curated
 // predicate about a person that is neither a judgment nor a correction
 // predicate (MCP-017.predicates-offered). home_address, which the spec also
-// names, left the catalog with migration 109.
-func offered(p *repository.Predicate) bool {
+// names, left the catalog with migration 109. A tool that takes a narrower
+// fact set than assert_fact narrows this one.
+func Offered(p *repository.Predicate) bool {
 	return p.Status == repository.PredicateStatusCurated && p.SubjectType == repository.NodeTypePerson &&
 		!p.Judgment && !p.Correction
 }
@@ -134,7 +135,7 @@ func check(ctx context.Context, predicates *repository.PredicateRepository, in F
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return nil, fmt.Errorf("load predicate: %w", err)
 	}
-	if err != nil || !offered(predicate) {
+	if err != nil || !Offered(predicate) {
 		return nil, notOffered(ctx, predicates, in.Predicate)
 	}
 	req.PredicateKey = predicate.Key
@@ -156,7 +157,7 @@ func notOffered(ctx context.Context, predicates *repository.PredicateRepository,
 	}
 	var keys []string
 	for i := range curated {
-		if offered(&curated[i]) {
+		if Offered(&curated[i]) {
 			keys = append(keys, curated[i].Key)
 		}
 	}
@@ -185,8 +186,11 @@ func payload(predicate *repository.Predicate, in FactInput, req *service.AssertR
 		}
 		return nil
 	}
-	if in.Label == nil || strings.TrimSpace(*in.Label) == "" || in.ObjectContactID != nil {
-		return refuse("%s takes label, the %s's name, and no object_contact_id.", predicate.Key, *predicate.ObjectType)
+	if in.ObjectContactID != nil {
+		return refuse("%s takes label, the %s's name, not object_contact_id.", predicate.Key, *predicate.ObjectType)
+	}
+	if in.Label == nil || strings.TrimSpace(*in.Label) == "" {
+		return refuse("%s takes label, the %s's name.", predicate.Key, *predicate.ObjectType)
 	}
 	return nil
 }
@@ -263,9 +267,12 @@ func typedValue(predicate *repository.Predicate, value any, req *service.AssertR
 // occurred_on, at UTC midnight, and any other fact's bounds from valid_from
 // and valid_to.
 func validity(predicate *repository.Predicate, in FactInput, req *service.AssertRequest) error {
-	if predicate.Key == predicateOccurrence {
-		if in.OccurredOn == nil || in.ValidFrom != nil {
+	if predicate.Key == PredicateOccurrence {
+		if in.ValidFrom != nil {
 			return refuse("occurrence takes occurred_on, the YYYY-MM-DD day it happened, in place of valid_from.")
+		}
+		if in.OccurredOn == nil {
+			return refuse("occurrence takes occurred_on, the YYYY-MM-DD day it happened.")
 		}
 		day, err := parseDay(*in.OccurredOn)
 		if err != nil {

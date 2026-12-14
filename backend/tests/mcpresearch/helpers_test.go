@@ -5,11 +5,13 @@ package mcpresearch
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
+	"personal-crm/backend/internal/matching"
 	"personal-crm/backend/internal/mcpcontacts"
 	"personal-crm/backend/internal/mcpserver"
 	"personal-crm/backend/internal/repository"
@@ -108,6 +110,30 @@ func personWithEmail(name, email string) string {
 	return `"person":{"name":` + jsonString(name) + `,"emails":[` + jsonString(email) + `]}`
 }
 
+// identifier is one identifier a submission gives.
+type identifier struct {
+	kind  repository.ContactMethodType
+	value string
+}
+
+// personOf is a person member naming name and the identifiers: each email
+// and phone in its own list, and each other kind as a handle.
+func personOf(name string, ids ...identifier) string {
+	emails, phones, handles := []string{}, []string{}, []string{}
+	for _, id := range ids {
+		switch id.kind {
+		case repository.ContactMethodEmail:
+			emails = append(emails, jsonString(id.value))
+		case repository.ContactMethodPhone:
+			phones = append(phones, jsonString(id.value))
+		default:
+			handles = append(handles, `{"type":"`+string(id.kind)+`","value":`+jsonString(id.value)+`}`)
+		}
+	}
+	return `"person":{"name":` + jsonString(name) + `,"emails":[` + strings.Join(emails, ",") + `],"phones":[` + strings.Join(phones, ",") +
+		`],"handles":[` + strings.Join(handles, ",") + `]}`
+}
+
 // call calls a tool and returns the answer's text and whether it is a tool
 // error. It fails the test on a JSON-RPC error.
 func call(t *testing.T, session *sdkmcp.ClientSession, name, arguments string) (string, bool) {
@@ -157,7 +183,56 @@ func (f *fixture) holders(t *testing.T, kind repository.ContactMethodType, value
 	for _, m := range matches {
 		ids = append(ids, m.ContactID)
 	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
 	return ids
+}
+
+// namesakes are how many live contacts have a full name that normalizes
+// equal to name.
+func (f *fixture) namesakes(t *testing.T, name string) int {
+	t.Helper()
+	names, err := f.h.Database().Queries.ListLiveContactFullNames(f.ctx)
+	require.NoError(t, err)
+	n := 0
+	for _, stored := range names {
+		if matching.NormalizePersonName(stored) == matching.NormalizePersonName(name) {
+			n++
+		}
+	}
+	return n
+}
+
+// personState is what a submission about a person could change: the
+// contacts holding each of its identifiers, the live contacts of its name,
+// and each seeded contact's methods, notes and assertions.
+type personState struct {
+	Holders    map[identifier][]uuid.UUID
+	Namesakes  int
+	Methods    map[uuid.UUID][]repository.ContactMethod
+	Notes      map[uuid.UUID][]note
+	Assertions map[uuid.UUID][]repository.Assertion
+}
+
+// state reads personState for a submission naming name and ids, about the
+// seeded contacts.
+func (f *fixture) state(t *testing.T, name string, ids []identifier, seeded []uuid.UUID) personState {
+	t.Helper()
+	s := personState{
+		Holders:    map[identifier][]uuid.UUID{},
+		Namesakes:  f.namesakes(t, name),
+		Methods:    map[uuid.UUID][]repository.ContactMethod{},
+		Notes:      map[uuid.UUID][]note{},
+		Assertions: map[uuid.UUID][]repository.Assertion{},
+	}
+	for _, id := range ids {
+		s.Holders[id] = f.holders(t, id.kind, id.value)
+	}
+	for _, c := range seeded {
+		s.Methods[c] = f.methods(t, c)
+		s.Notes[c] = f.notes(t, c)
+		s.Assertions[c] = f.assertions(t, c)
+	}
+	return s
 }
 
 // methods are the contact's stored methods.

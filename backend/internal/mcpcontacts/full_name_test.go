@@ -15,7 +15,7 @@ import (
 
 // TestFullNameBoundMatchesREST holds validateFullName's bound, the one CON-002
 // rule the tools restate, equal to the REST contact requests' validate tags:
-// required, at least 1 and at most maxFullName characters.
+// required, at least 1 and at most MaxFullName characters.
 func TestFullNameBoundMatchesREST(t *testing.T) {
 	t.Parallel()
 	for _, wire := range []reflect.Type{reflect.TypeFor[handlers.CreateContactRequest](), reflect.TypeFor[handlers.UpdateContactRequest]()} {
@@ -26,7 +26,7 @@ func TestFullNameBoundMatchesREST(t *testing.T) {
 			rules := strings.Split(field.Tag.Get("validate"), ",")
 			assert.True(t, slices.Contains(rules, "required"), "full_name is required")
 			assert.True(t, slices.Contains(rules, "min=1"), "full_name holds at least one character")
-			assert.True(t, slices.Contains(rules, "max="+strconv.Itoa(maxFullName)), "full_name holds at most maxFullName characters")
+			assert.True(t, slices.Contains(rules, "max="+strconv.Itoa(MaxFullName)), "full_name holds at most MaxFullName characters")
 		})
 	}
 }

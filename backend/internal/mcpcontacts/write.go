@@ -17,11 +17,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// maxFullName is CON-002's bound on full_name, in characters. Its other copy
-// is the validate tags of handlers.CreateContactRequest and
-// UpdateContactRequest: package service holds no definition of it for both
-// to call.
-const maxFullName = 255
+// MaxFullName is CON-002's bound on a contact's full name, in characters,
+// for every tool that names a contact. Its other copy is the validate tags of
+// handlers.CreateContactRequest and UpdateContactRequest, which
+// TestFullNameBoundMatchesREST holds equal to it: package service holds no
+// definition of it for both to call.
+const MaxFullName = 255
 
 // validateFullName applies CON-002's full_name rule: required, 1 to 255
 // characters.
@@ -29,8 +30,8 @@ func validateFullName(name string) error {
 	if name == "" {
 		return &mcp.ToolError{Code: "invalid_full_name", Message: "full_name is empty. Give the contact's name."}
 	}
-	if utf8.RuneCountInString(name) > maxFullName {
-		return &mcp.ToolError{Code: "invalid_full_name", Message: fmt.Sprintf("full_name is longer than %d characters. Shorten it.", maxFullName)}
+	if utf8.RuneCountInString(name) > MaxFullName {
+		return &mcp.ToolError{Code: "invalid_full_name", Message: fmt.Sprintf("full_name is longer than %d characters. Shorten it.", MaxFullName)}
 	}
 	return nil
 }

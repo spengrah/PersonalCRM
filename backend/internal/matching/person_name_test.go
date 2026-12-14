@@ -29,7 +29,6 @@ func TestNormalizePersonName(t *testing.T) {
 	}
 
 	t.Run("punctuation only", func(t *testing.T) {
-		// spec: MCP-022.empty-normalized
 		t.Parallel()
 		assert.Empty(t, NormalizePersonName(" .-'!? "))
 	})

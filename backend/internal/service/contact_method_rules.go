@@ -78,12 +78,7 @@ func PrepareContactMethodInputs(methods []ContactMethodInput) ([]ContactMethodIn
 	prepared := make([]ContactMethodInput, 0, len(methods))
 	for _, method := range methods {
 		method.Type = strings.TrimSpace(method.Type)
-		value := strings.TrimSpace(method.Value)
-		if method.Type == string(repository.ContactMethodTelegram) ||
-			method.Type == string(repository.ContactMethodTwitter) ||
-			method.Type == string(repository.ContactMethodDiscord) {
-			value = strings.TrimSpace(strings.TrimLeft(value, "@"))
-		}
+		value := PrepareContactMethodValue(method.Type, method.Value)
 		if value == "" {
 			continue
 		}
@@ -133,6 +128,21 @@ func PrepareContactMethodInputs(methods []ContactMethodInput) ([]ContactMethodIn
 	}
 
 	return prepared, nil
+}
+
+// PrepareContactMethodValue is the value the create path stores for one
+// method entry of the trimmed type: the value trimmed of Unicode whitespace,
+// and a telegram, twitter or discord handle's leading "@" and the whitespace
+// after it removed. An empty result is a blank entry, which
+// PrepareContactMethodInputs drops.
+func PrepareContactMethodValue(methodType, value string) string {
+	value = strings.TrimSpace(value)
+	if methodType == string(repository.ContactMethodTelegram) ||
+		methodType == string(repository.ContactMethodTwitter) ||
+		methodType == string(repository.ContactMethodDiscord) {
+		value = strings.TrimSpace(strings.TrimLeft(value, "@"))
+	}
+	return value
 }
 
 // ContactMethodValueFormatError is a value ValidateContactMethodValueFormat

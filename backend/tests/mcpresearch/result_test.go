@@ -82,7 +82,9 @@ func TestReceivedIsUniform(t *testing.T) {
 // TestDropped observes each ambiguity answered with exactly the dropped
 // result as an ok call that changes nothing and keeps the submission whole in
 // its call row, and a retry replaying dropped after Spencer merges the two
-// contacts behind it.
+// contacts behind it. Changing nothing means no contact gained the submitted
+// name or a submitted identifier, and the seeded contacts' methods, notes and
+// assertions are as they were.
 func TestDropped(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -90,33 +92,37 @@ func TestDropped(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// setup stores the contacts that make the person ambiguous and
-		// returns the submission's person member.
-		setup func(t *testing.T, g *fixture) string
+		// returns the submission's name and identifiers and the contacts it
+		// stored.
+		setup func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID)
 	}{
-		{"one contact with a different name", func(t *testing.T, g *fixture) string {
-			email := newEmail()
-			g.seed(t, newName(), method(repository.ContactMethodEmail, email))
-			return personWithEmail(newName(), email)
+		{"one contact with a different name", func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID) {
+			email := identifier{repository.ContactMethodEmail, newEmail()}
+			c := g.seed(t, newName(), method(email.kind, email.value))
+			return newName(), []identifier{email}, []uuid.UUID{c}
 		}},
-		{"two contacts", func(t *testing.T, g *fixture) string {
-			name, email, phone := newName(), newEmail(), "+1"+newPhone()
-			g.seed(t, name, method(repository.ContactMethodEmail, email))
-			g.seed(t, name, method(repository.ContactMethodPhone, phone))
-			return `"person":{"name":` + jsonString(name) + `,"emails":[` + jsonString(email) + `],"phones":[` + jsonString(phone) + `]}`
-		}},
-		{"no contact but a live contact of the same name", func(t *testing.T, g *fixture) string {
+		{"two contacts", func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID) {
 			name := newName()
-			g.seed(t, name, method(repository.ContactMethodEmail, newEmail()))
-			return personWithEmail(name, newEmail())
+			email, phone := identifier{repository.ContactMethodEmail, newEmail()}, identifier{repository.ContactMethodPhone, "+1" + newPhone()}
+			a := g.seed(t, name, method(email.kind, email.value))
+			b := g.seed(t, name, method(phone.kind, phone.value))
+			return name, []identifier{email, phone}, []uuid.UUID{a, b}
+		}},
+		{"no contact but a live contact of the same name", func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID) {
+			name := newName()
+			c := g.seed(t, name, method(repository.ContactMethodEmail, newEmail()))
+			return name, []identifier{{repository.ContactMethodEmail, newEmail()}}, []uuid.UUID{c}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// spec: MCP-025.dropped-ambiguous, MCP-025.dropped-applies-nothing
 			t.Parallel()
 			g := f.own(t)
-			person := tc.setup(t, g)
-			submission := args(uuid.NewString(), person+`,"facts":[{"predicate":"job_title","value":"Engineer"}],"note":"Speaker bio."`)
+			name, ids, seeded := tc.setup(t, g)
+			submission := args(uuid.NewString(), personOf(name, ids...)+`,"facts":[{"predicate":"job_title","value":"Engineer"}],"note":"Speaker bio."`)
+			before := g.state(t, name, ids, seeded)
 			assert.Equal(t, droppedResult, g.submit(t, submission))
+			assert.Equal(t, before, g.state(t, name, ids, seeded), "the dropped submission changes nothing")
 
 			got := g.lastCall(t)
 			assert.Equal(t, "ok", got.Outcome)

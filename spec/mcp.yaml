@@ -606,6 +606,9 @@ behaviors:
         text: each submit_research operation returns received or dropped exactly as it would alone
       - key: named-targets-only
         text: no operation selects its targets by a filter or query
+    waivers:
+      - then: named-targets-only
+        reason: a structural property of the registry's write-tool inputs, each batchable tool naming its target by id, by a submitted person's identifiers, or creating one; no Go route test distinguishes it, so it is accepted by reading the inputs
     provenance: [MCP server design (2026-12-13)]
 
   # --- Tool text ---

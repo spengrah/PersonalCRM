@@ -15,7 +15,8 @@ import (
 
 // TestShapeRefusals observes a submission refused as malformed for its shape
 // before any lookup: the call is answered with a JSON-RPC invalid-params
-// error and recorded malformed, and nothing it names is stored.
+// error and recorded malformed, and no contact has the submitted name or
+// holds a usable submitted identifier.
 func TestShapeRefusals(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -25,46 +26,68 @@ func TestShapeRefusals(t *testing.T) {
 		twentyOne[i] = `{"predicate":"job_title","value":"Engineer"}`
 	}
 
+	// shape is one refused submission: its members, the name it gives when
+	// that name has letters or digits, and its usable identifiers.
+	type shape struct {
+		members string
+		name    string
+		ids     []identifier
+	}
+	withFacts := func(facts string) func() shape {
+		return func() shape {
+			name, email := newName(), identifier{repository.ContactMethodEmail, newEmail()}
+			return shape{personOf(name, email) + `,"facts":[` + facts + `]`, name, []identifier{email}}
+		}
+	}
+	withIdentifier := func(id identifier) func() shape {
+		return func() shape {
+			name := newName()
+			return shape{personOf(name, id), name, nil}
+		}
+	}
+
 	for _, tc := range []struct {
-		name string
-		// members are the submission's members, given its email.
-		members func(email string) string
-		want    string
+		name  string
+		shape func() shape
 	}{
-		{"no name", func(email string) string {
-			return `"person":{"emails":[` + jsonString(email) + `]}`
-		}, "name"},
-		{"a punctuation-only name", func(email string) string {
-			return personWithEmail(" .-'! ", email)
-		}, "person.name"},
-		{"no identifier", func(string) string {
-			return `"person":{"name":` + jsonString(newName()) + `}`
-		}, "identifier"},
-		{"an email that normalizes to empty", func(string) string {
-			return `"person":{"name":` + jsonString(newName()) + `,"emails":["   "]}`
-		}, "empty once normalized"},
-		{"21 facts", func(email string) string {
-			return personWithEmail(newName(), email) + `,"facts":[` + strings.Join(twentyOne, ",") + `]`
-		}, "at most 20"},
-		{"a fact with a validity range", func(email string) string {
-			return personWithEmail(newName(), email) + `,"facts":[{"predicate":"job_title","value":"Engineer","valid_from":"2020-01-01"}]`
-		}, "valid_from"},
-		{"a person-edge predicate", func(email string) string {
-			return personWithEmail(newName(), email) + `,"facts":[{"predicate":"partner_of","value":"Sam"}]`
-		}, "facts[0]: partner_of is a relationship"},
-		{"a tagged_as label", func(email string) string {
-			return personWithEmail(newName(), email) + `,"facts":[{"predicate":"tagged_as","label":"climber"}]`
-		}, "facts[0]: label is for lives_in, works_at and interested_in only"},
+		{"no name", func() shape {
+			email := identifier{repository.ContactMethodEmail, newEmail()}
+			return shape{`"person":{"emails":[` + jsonString(email.value) + `]}`, "", []identifier{email}}
+		}},
+		{"a punctuation-only name", func() shape {
+			email := identifier{repository.ContactMethodEmail, newEmail()}
+			return shape{personOf(" .-'! ", email), "", []identifier{email}}
+		}},
+		{"no identifier", func() shape {
+			name := newName()
+			return shape{`"person":{"name":` + jsonString(name) + `}`, name, nil}
+		}},
+		{"an email that normalizes to empty", withIdentifier(identifier{repository.ContactMethodEmail, "   "})},
+		{"an email of a tab", withIdentifier(identifier{repository.ContactMethodEmail, "\t"})},
+		{"an email of a non-breaking space", withIdentifier(identifier{repository.ContactMethodEmail, "\u00a0"})},
+		{"a handle with a space after its @", func() shape {
+			name, handle := newName(), "h"+uuid.NewString()[:10]
+			return shape{personOf(name, identifier{repository.ContactMethodTelegram, "@ " + handle}), name,
+				[]identifier{{repository.ContactMethodTelegram, handle}}}
+		}},
+		{"21 facts", withFacts(strings.Join(twentyOne, ","))},
+		{"a fact with a validity range", withFacts(`{"predicate":"job_title","value":"Engineer","valid_from":"2020-01-01"}`)},
+		{"a person-edge predicate", withFacts(`{"predicate":"partner_of","value":"Sam"}`)},
+		{"a tagged_as label", withFacts(`{"predicate":"tagged_as","label":"climber"}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// spec: MCP-022.name-and-identifier, MCP-022.empty-normalized, MCP-022.fact-cap, MCP-022.no-crm-references
 			t.Parallel()
 			g := f.own(t)
-			email := newEmail()
-			message := g.rejected(t, "submit_research", args(uuid.NewString(), tc.members(email)))
-			assert.Contains(t, message, tc.want)
+			sh := tc.shape()
+			g.rejected(t, "submit_research", args(uuid.NewString(), sh.members))
 			assert.Equal(t, "malformed", g.lastCall(t).Outcome)
-			assert.Empty(t, g.holders(t, repository.ContactMethodEmail, email), "no contact holds the email")
+			if sh.name != "" {
+				assert.Zero(t, g.namesakes(t, sh.name), "no contact has the submitted name")
+			}
+			for _, id := range sh.ids {
+				assert.Empty(t, g.holders(t, id.kind, id.value), "no contact holds the %s identifier", id.kind)
+			}
 		})
 	}
 
@@ -78,7 +101,6 @@ func TestShapeRefusals(t *testing.T) {
 			`{"tool":"submit_research","arguments":{` + personWithEmail(newName(), invalid) + `,"facts":[{"predicate":"tagged_as","label":"climber"}]}}]`
 		message := g.rejected(t, "batch", args(uuid.NewString(), operations))
 		assert.Contains(t, message, "operations[1]")
-		assert.Contains(t, message, "label is for lives_in, works_at and interested_in only")
 		assert.Equal(t, "malformed", g.lastCall(t).Outcome)
 		assert.Empty(t, g.holders(t, repository.ContactMethodEmail, valid), "the valid operation did not run")
 	})

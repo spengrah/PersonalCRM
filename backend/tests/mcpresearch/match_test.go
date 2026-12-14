@@ -65,49 +65,44 @@ func TestMatching(t *testing.T) {
 		attached(t, contact)
 	})
 
-	// Each ambiguous case returns a submission's members and the contacts it
-	// must leave untouched.
+	// Each ambiguous case stores the contacts that make the person
+	// ambiguous and returns the submission's name and identifiers and the
+	// contacts it stored.
 	for _, tc := range []struct {
 		name  string
-		setup func(t *testing.T, g *fixture) (members string, seeded []uuid.UUID)
+		setup func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID)
 	}{
-		{"one contact with a different name", func(t *testing.T, g *fixture) (string, []uuid.UUID) {
-			email := newEmail()
-			c := g.seed(t, newName(), method(repository.ContactMethodEmail, email))
-			return personWithEmail(newName(), email), []uuid.UUID{c}
+		{"one contact with a different name", func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID) {
+			email := identifier{repository.ContactMethodEmail, newEmail()}
+			c := g.seed(t, newName(), method(email.kind, email.value))
+			return newName(), []identifier{email}, []uuid.UUID{c}
 		}},
-		{"a nickname of a stored name", func(t *testing.T, g *fixture) (string, []uuid.UUID) {
-			email, surname := newEmail(), "Ellery"+strings.ToUpper(uuid.NewString()[:6])
-			c := g.seed(t, "Robert "+surname, method(repository.ContactMethodEmail, email))
-			return personWithEmail("Bob "+surname, email), []uuid.UUID{c}
+		{"a nickname of a stored name", func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID) {
+			email, surname := identifier{repository.ContactMethodEmail, newEmail()}, "Ellery"+strings.ToUpper(uuid.NewString()[:6])
+			c := g.seed(t, "Robert "+surname, method(email.kind, email.value))
+			return "Bob " + surname, []identifier{email}, []uuid.UUID{c}
 		}},
-		{"two contacts", func(t *testing.T, g *fixture) (string, []uuid.UUID) {
-			name, email, phone := newName(), newEmail(), "+1"+newPhone()
-			a := g.seed(t, name, method(repository.ContactMethodEmail, email))
-			b := g.seed(t, name, method(repository.ContactMethodPhone, phone))
-			members := `"person":{"name":` + jsonString(name) + `,"emails":[` + jsonString(email) + `],"phones":[` + jsonString(phone) + `]}`
-			return members, []uuid.UUID{a, b}
+		{"two contacts", func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID) {
+			name := newName()
+			email, phone := identifier{repository.ContactMethodEmail, newEmail()}, identifier{repository.ContactMethodPhone, "+1" + newPhone()}
+			a := g.seed(t, name, method(email.kind, email.value))
+			b := g.seed(t, name, method(phone.kind, phone.value))
+			return name, []identifier{email, phone}, []uuid.UUID{a, b}
 		}},
-		{"no contact but a live contact of the same name", func(t *testing.T, g *fixture) (string, []uuid.UUID) {
+		{"no contact but a live contact of the same name", func(t *testing.T, g *fixture) (string, []identifier, []uuid.UUID) {
 			name := newName()
 			c := g.seed(t, name, method(repository.ContactMethodEmail, newEmail()))
-			return personWithEmail(strings.ToLower(name), newEmail()), []uuid.UUID{c}
+			return strings.ToLower(name), []identifier{{repository.ContactMethodEmail, newEmail()}}, []uuid.UUID{c}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// spec: MCP-023.name-conflict-ambiguous, MCP-023.two-contacts-ambiguous, MCP-023.name-alone-ambiguous, MCP-023.no-fuzzy-choice
 			t.Parallel()
 			g := f.own(t)
-			members, seeded := tc.setup(t, g)
-			before := map[uuid.UUID][]repository.ContactMethod{}
-			for _, c := range seeded {
-				before[c] = g.methods(t, c)
-			}
-			assert.JSONEq(t, droppedResult, g.submit(t, args(uuid.NewString(), members+note)))
-			for _, c := range seeded {
-				assert.Equal(t, before[c], g.methods(t, c), "the contact's methods are unchanged")
-				assert.Empty(t, g.notes(t, c), "no note is attached")
-			}
+			name, ids, seeded := tc.setup(t, g)
+			before := g.state(t, name, ids, seeded)
+			assert.JSONEq(t, droppedResult, g.submit(t, args(uuid.NewString(), personOf(name, ids...)+note)))
+			assert.Equal(t, before, g.state(t, name, ids, seeded), "the research is attached to no contact")
 		})
 	}
 
