@@ -200,6 +200,13 @@ test('contacts tour — current ux behaviors', async ({ page, tour }) => {
   // RECORDED in this capture.
   await tour.waitForApi(page, 'GET', CONTACTS_LIST_PATH) // ids_only nav order
   await page.getByRole('button', { name: 'Edit' }).waitFor({ state: 'visible' })
+  // The household read is independent of the waits above: wait until the
+  // Holiday card line shows its state rather than "Loading…".
+  await page
+    .locator('dt', { hasText: /^Holiday card$/ })
+    .locator('..')
+    .getByText(/(Sending|Not sending|Sent) in \d{4}/)
+    .waitFor({ state: 'visible' })
   // The same capture shows the detail page's Location and Occasions rows,
   // the evidence OCC-001's judge reads for the contact page (OCC-024, OCC-025).
   await tour.capture(page, {
@@ -385,7 +392,7 @@ test('contacts tour — current ux behaviors', async ({ page, tour }) => {
   // Input-focus inertness (view mode, unconfounded from edit): the Add-Task
   // modal does NOT set isEditing, so nav stays enabled; the input-focus guard
   // alone suppresses the arrow.
-  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('heading', { name: /Add Task for/ }).waitFor({ state: 'visible' })
   await page
     .getByPlaceholder('Follow up about surgery next tuesday p2')
@@ -406,7 +413,7 @@ test('contacts tour — current ux behaviors', async ({ page, tour }) => {
   // capture above passes even without it, since focus never left an input.
   // The pass/fail assertion for this path lives in contact-navigation.spec.ts
   // (CON-040) — tours stay assertion-free and only capture evidence.
-  await page.getByRole('button', { name: 'Add' }).click()
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('heading', { name: /Add Task for/ }).waitFor({ state: 'visible' })
   await page.getByRole('button', { name: 'Reach out' }).click()
   await page.keyboard.press('Escape')

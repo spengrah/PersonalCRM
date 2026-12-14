@@ -63,10 +63,6 @@ export function HouseholdDrawer({
   // Whether the contact joined the household the drawer now edits; nothing is
   // stored until Save.
   const [joined, setJoined] = useState(false)
-  const { data: household, error, isFetchedAfterMount } = useHousehold(id)
-  // The form starts from a successful read made after the drawer opened, never
-  // from a cached household another page may have changed since.
-  const fresh = household && isFetchedAfterMount && !error ? household : null
 
   // A modal <dialog> makes the page behind it inert, keeps focus inside it,
   // and returns focus to the opener when it closes. The parent decides whether
@@ -108,36 +104,55 @@ export function HouseholdDrawer({
               <X className="h-5 w-5" />
             </button>
           </div>
-          {id && !fresh && !error && (
-            <p className="px-5 py-4 text-sm text-gray-600">Loading household…</p>
-          )}
-          {id && error && (
-            <p role="alert" className="px-5 py-4 text-sm text-red-700">
-              Failed to load the household.
-            </p>
-          )}
-          {(!id || fresh) && (
-            <HouseholdForm
-              key={id ?? 'new'}
-              initial={fresh}
-              currentYear={currentYear}
-              sendingYear={sendingYear}
-              onPickExisting={onPickExisting}
-              contact={contact}
-              joined={joined}
-              onJoin={householdToJoin => {
-                setId(householdToJoin)
-                setJoined(true)
-              }}
-              showHistory={showHistory}
-              onClose={onClose}
-              onCreated={created => setId(created.id)}
-            />
-          )}
+          {/* Keyed by household, so switching households (a create, or a
+              join) mounts a new read of the household it switched to. */}
+          <HouseholdBody
+            key={id ?? 'new'}
+            id={id}
+            currentYear={currentYear}
+            sendingYear={sendingYear}
+            onPickExisting={onPickExisting}
+            contact={contact}
+            joined={joined}
+            onJoin={householdToJoin => {
+              setId(householdToJoin)
+              setJoined(true)
+            }}
+            showHistory={showHistory}
+            onClose={onClose}
+            onCreated={created => setId(created.id)}
+          />
         </div>
       </div>
     </dialog>
   )
+}
+
+/**
+ * The drawer's body for one household, or for a new one when id is null. The
+ * form opens on a successful read made after this body mounted, never on a
+ * cached household another page may have changed since. Once open, it stays
+ * open: a failed background refresh never discards the user's edits.
+ */
+function HouseholdBody({
+  id,
+  ...formProps
+}: { id: string | null } & Omit<HouseholdFormProps, 'initial'>) {
+  const { data: household, error, isFetchedAfterMount } = useHousehold(id)
+  const fresh = household && isFetchedAfterMount && !error ? household : null
+  const [initial, setInitial] = useState<HouseholdResponse | null>(null)
+  if (fresh && !initial) setInitial(fresh)
+
+  if (id && !initial) {
+    return error ? (
+      <p role="alert" className="px-5 py-4 text-sm text-red-700">
+        Failed to load the household.
+      </p>
+    ) : (
+      <p className="px-5 py-4 text-sm text-gray-600">Loading household…</p>
+    )
+  }
+  return <HouseholdForm initial={initial} {...formProps} />
 }
 
 interface HouseholdFormProps {

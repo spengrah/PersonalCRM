@@ -923,7 +923,28 @@ test.describe('Occasions @area:occasions', () => {
     expect((await contactHousehold(request, priya.id)).card.sending).toBe(false)
     // Once joined, the editor makes the Location offer for Arjun as usual.
     await householdLine.getByRole('button', { name: existing.envelope_name, exact: true }).click()
-    await expect(editor.getByRole('button', { name: /^Set Location to / })).toBeVisible()
+    const adopt = editor.getByRole('button', { name: /^Set Location to / })
+    await expect(adopt).toBeVisible()
+
+    // spec: OCC-021.edits-survive-failed-refresh
+    // Adopting the city refreshes the household. When that refresh fails on
+    // every retry, the unsaved edit stays and no load error replaces the form.
+    const draftName = `${existing.envelope_name} draft`
+    await editor.getByLabel('Name on envelope').fill(draftName)
+    const detailPath = `**/api/v1/households/${existing.id}`
+    let failedReads = 0
+    await page.route(detailPath, route => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      failedReads++
+      return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' })
+    })
+    await adopt.click()
+    await expect(adopt).toHaveCount(0)
+    // The first try and its three retries.
+    await expect.poll(() => failedReads, { timeout: SLOW_TIMEOUT_MS }).toBe(4)
+    await page.unroute(detailPath)
+    await expect(editor.getByLabel('Name on envelope')).toHaveValue(draftName)
+    await expect(editor.getByRole('alert')).toHaveCount(0)
     await editor.getByRole('button', { name: 'Close' }).click()
     await expect(editor).toHaveCount(0)
 

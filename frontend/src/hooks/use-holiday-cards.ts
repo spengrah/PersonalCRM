@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { holidayCardsApi } from '@/lib/holiday-cards-api'
 import { householdKeys } from '@/lib/query-keys'
 import { invalidateFor } from '@/lib/query-invalidation'
-import { staleTime } from '@/lib/query-client'
 import type {
   HolidayCardLogReceivedRequest,
   HolidayCardPatchRequest,
@@ -24,11 +23,8 @@ export function useHousehold(id: string | null) {
     queryKey: householdKeys.detail(id ?? ''),
     queryFn: () => holidayCardsApi.getHousehold(id as string),
     enabled: !!id,
-    // The editor starts from a fresh read every time it opens, and every time
-    // it switches to another household: a cached detail is never fresh enough
-    // to skip the read, which the editor waits for.
+    // The editor starts from a fresh read every time it opens.
     refetchOnMount: 'always',
-    staleTime: staleTime(0),
   })
 }
 
