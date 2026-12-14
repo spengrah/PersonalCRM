@@ -46,6 +46,48 @@ func (q *Queries) BoundPendingSuccessor(ctx context.Context, arg BoundPendingSuc
 	return err
 }
 
+const ClaimAssertionState = `-- name: ClaimAssertionState :execrows
+UPDATE assertion
+SET status = status
+WHERE id = $1
+  AND status = $2
+  AND confidence = $3
+  AND trust_tier IS NOT DISTINCT FROM $4::text
+  AND valid_from IS NOT DISTINCT FROM $5::timestamptz
+  AND valid_to IS NOT DISTINCT FROM $6::timestamptz
+`
+
+type ClaimAssertionStateParams struct {
+	ID         uuid.UUID  `json:"id"`
+	Status     string     `json:"status"`
+	Confidence int16      `json:"confidence"`
+	TrustTier  *string    `json:"trust_tier"`
+	ValidFrom  *time.Time `json:"valid_from"`
+	ValidTo    *time.Time `json:"valid_to"`
+}
+
+// Checks, in one atomic statement, that an assertion the caller read without a
+// row lock still holds the state it read: status, confidence, trust tier and
+// validity, the state a change report records (KNW-095). The SET changes
+// nothing; the statement takes the row lock the caller's following writes to
+// the row take anyway, so no other writer changes the row between this check
+// and them. Zero rows means another writer changed the row since the read, and
+// the caller reads it again.
+func (q *Queries) ClaimAssertionState(ctx context.Context, arg ClaimAssertionStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, ClaimAssertionState,
+		arg.ID,
+		arg.Status,
+		arg.Confidence,
+		arg.TrustTier,
+		arg.ValidFrom,
+		arg.ValidTo,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const CloseAssertion = `-- name: CloseAssertion :exec
 UPDATE assertion
 SET valid_to = $2,

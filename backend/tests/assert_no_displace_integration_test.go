@@ -106,6 +106,7 @@ func TestAssertTx_NoDisplaceLanding(t *testing.T) {
 		assert.Equal(t, proposed.ID, out.Assertion.ID, "the write corroborates the proposed row")
 		assert.Empty(t, out.Changed)
 		h.requireUnchanged(t, ctx, proposed)
+		h.requireProvenanceCount(t, ctx, proposed.ID, 2)
 	})
 
 	t.Run("empty slot lands accepted", func(t *testing.T) {
@@ -203,6 +204,32 @@ func TestAssertTx_NoDisplaceLanding(t *testing.T) {
 		out := h.assertTx(t, ctx, noDisplace(successor))
 
 		assert.Equal(t, repository.AssertionStatusProposed, out.Assertion.Status)
+		assert.Empty(t, out.Changed)
+		h.requireUnchanged(t, ctx, current)
+	})
+
+	t.Run("reaffirmation capped at a future successor's bound corroborates the assertion", func(t *testing.T) {
+		// spec: KNW-093.otherwise-unchanged
+		t.Parallel()
+		gen, _ := migrationGenerator(t)
+		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
+		currentReq := textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "a")
+		currentReq.ValidFrom = day(2020, 1, 1)
+		currentID := h.assertTx(t, ctx, currentReq).Assertion.ID
+		successor := textFactReq(subject, "job_title", "Manager", gen.Prefix(), "b")
+		successor.ValidFrom = ptrTime(accelerated.GetCurrentTime().UTC().Truncate(time.Microsecond).Add(72 * time.Hour))
+		require.Equal(t, repository.AssertionStatusAccepted, h.assertTx(t, ctx, successor).Assertion.Status)
+		current := h.row(t, ctx, currentID)
+		require.NotNil(t, current.SupersededBy, "the successor bounds the current assertion")
+
+		// Accepting this write would widen the assertion past the successor's
+		// bound, which the store caps back to the assertion's own window.
+		reaffirm := textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "c")
+		reaffirm.ValidFrom = day(2021, 1, 1)
+		out := h.assertTx(t, ctx, noDisplace(reaffirm))
+
+		assert.Equal(t, current.ID, out.Assertion.ID, "the write corroborates the bounded assertion")
+		assert.Equal(t, repository.AssertionStatusAccepted, out.Assertion.Status)
 		assert.Empty(t, out.Changed)
 		h.requireUnchanged(t, ctx, current)
 	})

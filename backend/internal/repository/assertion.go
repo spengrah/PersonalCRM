@@ -576,6 +576,25 @@ func (r *AssertionRepository) UpdateAssertionConfidenceTrustTx(ctx context.Conte
 	})
 }
 
+// ClaimAssertionStateTx checks, in one atomic statement, that the assertion
+// still holds seen's status, confidence, trust tier and validity, and takes its
+// row lock. It returns false when another writer changed the row since seen
+// was read.
+func (r *AssertionRepository) ClaimAssertionStateTx(ctx context.Context, tx pgx.Tx, seen *Assertion) (bool, error) {
+	affected, err := db.New(tx).ClaimAssertionState(ctx, db.ClaimAssertionStateParams{
+		ID:         seen.ID,
+		Status:     seen.Status,
+		Confidence: seen.Confidence,
+		TrustTier:  seen.TrustTier,
+		ValidFrom:  seen.ValidFrom,
+		ValidTo:    seen.ValidTo,
+	})
+	if err != nil {
+		return false, err
+	}
+	return affected == 1, nil
+}
+
 // AcquirePropositionSlotLockTx takes the transaction-scoped advisory lock guarding
 // a single-cardinality slot. The caller passes the Go-computed int64 slot key; the
 // lock auto-releases at tx end.

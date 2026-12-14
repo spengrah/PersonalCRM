@@ -264,6 +264,23 @@ SET confidence = $2,
     trust_tier = $3
 WHERE id = $1;
 
+-- name: ClaimAssertionState :execrows
+-- Checks, in one atomic statement, that an assertion the caller read without a
+-- row lock still holds the state it read: status, confidence, trust tier and
+-- validity, the state a change report records (KNW-095). The SET changes
+-- nothing; the statement takes the row lock the caller's following writes to
+-- the row take anyway, so no other writer changes the row between this check
+-- and them. Zero rows means another writer changed the row since the read, and
+-- the caller reads it again.
+UPDATE assertion
+SET status = status
+WHERE id = sqlc.arg(id)
+  AND status = sqlc.arg(status)
+  AND confidence = sqlc.arg(confidence)
+  AND trust_tier IS NOT DISTINCT FROM sqlc.narg(trust_tier)::text
+  AND valid_from IS NOT DISTINCT FROM sqlc.narg(valid_from)::timestamptz
+  AND valid_to IS NOT DISTINCT FROM sqlc.narg(valid_to)::timestamptz;
+
 -- name: AcquirePropositionSlotLock :exec
 -- The transaction-scoped advisory lock guarding the single-cardinality conflict
 -- check. The caller passes the Go-computed int64 slot key (e.g.

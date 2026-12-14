@@ -154,6 +154,88 @@ func TestAssertService_ReportsChangedAssertions(t *testing.T) {
 		assert.EqualValues(t, 90, out.Changed[0].After.Confidence)
 	})
 
+	t.Run("corroboration that raises confidence within the existing validity", func(t *testing.T) {
+		// spec: KNW-095.changed-listed, KNW-095.prior-state
+		t.Parallel()
+		gen, _ := migrationGenerator(t)
+		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
+		lowReq := textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "a")
+		lowReq.ValidFrom = day(2020, 1, 1)
+		lowReq.Confidence = 60
+		prior := h.assertTx(t, ctx, lowReq).Assertion
+		within := textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "b")
+		within.ValidFrom = day(2021, 1, 1)
+		within.Confidence = 80
+
+		out := h.assertTx(t, ctx, within)
+
+		assert.Equal(t, prior.ID, out.Assertion.ID)
+		require.Len(t, out.Changed, 1)
+		h.requireChange(t, ctx, out.Changed, prior, service.AssertionChangeCorroborated)
+		assert.EqualValues(t, 80, out.Changed[0].After.Confidence)
+	})
+
+	t.Run("concurrent corroborations each report only what they replaced", func(t *testing.T) {
+		// spec: KNW-095.changed-listed, KNW-095.prior-state
+		t.Parallel()
+		gen, _ := migrationGenerator(t)
+		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
+		// preference is multi-valued, so no slot lock orders the two writers:
+		// each reads the row at 60 before either writes it.
+		extracted := textFactReq(subject, "preference", "tea", gen.Prefix(), "a")
+		extracted.Locators = []service.ProvenanceLocator{{
+			SourceKind:   repository.SourceKindAnarlogTranscript,
+			SourceID:     gen.Prefix() + "transcript",
+			ProducerKind: repository.ProducerKindExtractor,
+		}}
+		extracted.Confidence = 60
+		prior := h.assertTx(t, ctx, extracted).Assertion
+		agentWrite := func(suffix string) service.AssertRequest {
+			req := textFactReq(subject, "preference", "tea", gen.Prefix(), suffix)
+			req.Locators = []service.ProvenanceLocator{agentLocator(gen.Prefix(), suffix)}
+			return req
+		}
+
+		first, err := h.database.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = first.Rollback(ctx) }()
+		firstOut, err := h.svc.AssertTx(ctx, first, agentWrite("b"))
+		require.NoError(t, err)
+		firstPID, err := h.database.Queries.WithTx(first).TestBackendPID(ctx)
+		require.NoError(t, err)
+
+		second, err := h.database.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = second.Rollback(ctx) }()
+		type result struct {
+			out service.AssertOutcome
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			out, err := h.svc.AssertTx(ctx, second, agentWrite("c"))
+			done <- result{out, err}
+		}()
+		h.waitUntilBlocking(t, ctx, firstPID)
+		require.NoError(t, first.Commit(ctx))
+		var got result
+		select {
+		case got = <-done:
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "the second corroboration did not finish after the first committed")
+		}
+		require.NoError(t, got.err)
+		require.NoError(t, second.Commit(ctx))
+
+		require.Len(t, firstOut.Changed, 1)
+		assert.Equal(t, prior.ID, firstOut.Changed[0].AssertionID)
+		assert.Equal(t, stateOfRow(prior), firstOut.Changed[0].Before)
+		assert.EqualValues(t, 80, firstOut.Changed[0].After.Confidence)
+		assert.Equal(t, prior.ID, got.out.Assertion.ID)
+		assert.Empty(t, got.out.Changed, "the second write changed only provenance")
+		h.requireProvenanceCount(t, ctx, prior.ID, 3)
+	})
+
 	t.Run("corroboration that changes nothing", func(t *testing.T) {
 		// spec: KNW-095.changed-listed
 		t.Parallel()

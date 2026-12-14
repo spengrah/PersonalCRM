@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestAssertTx_OccurrencePolicy observes the review policy migration 110
@@ -56,9 +57,9 @@ func TestAssertTx_OccurrencePolicy(t *testing.T) {
 			a := h.assertTx(t, ctx, occurrence(subject, "ran a marathon", tc.locator(gen.Prefix()))).Assertion
 			b := h.assertTx(t, ctx, occurrence(subject, "moved house", tc.locator(gen.Prefix()))).Assertion
 
-			assert.Equal(t, repository.AssertionStatusAccepted, a.Status)
-			assert.Equal(t, repository.AssertionStatusAccepted, b.Status)
+			require.NotEqual(t, a.ID, b.ID, "two occurrences on one day are two assertions")
 			assert.Equal(t, repository.AssertionStatusAccepted, h.row(t, ctx, a.ID).Status, "the second occurrence leaves the first accepted")
+			assert.Equal(t, repository.AssertionStatusAccepted, h.row(t, ctx, b.ID).Status)
 		})
 	}
 

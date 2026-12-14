@@ -122,6 +122,31 @@ func TestAssertService_AcceptChecksReplaces(t *testing.T) {
 		h.requireUnchanged(t, ctx, successor)
 	})
 
+	t.Run("same-value stint added since the set was read is refused", func(t *testing.T) {
+		t.Parallel()
+		gen, _ := migrationGenerator(t)
+		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
+		stintReq := textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "a")
+		stintReq.ValidFrom, stintReq.ValidTo = day(2020, 1, 1), day(2040, 1, 1)
+		stint := h.assertTx(t, ctx, stintReq).Assertion
+		// Undated, the write would widen the stint's validity, so it lands proposed.
+		proposal := h.assertTx(t, ctx, noDisplace(textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "b"))).Assertion
+		require.Equal(t, repository.AssertionStatusProposed, proposal.Status)
+		expect := h.replacesTx(t, ctx, proposal.ID)
+		require.Empty(t, expect, "accepting it would only widen the stint")
+		laterReq := textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "c")
+		laterReq.ValidFrom = day(2041, 1, 1)
+		later := h.assertTx(t, ctx, laterReq).Assertion
+		require.Equal(t, repository.AssertionStatusAccepted, later.Status)
+		require.Equal(t, []uuid.UUID{later.ID}, h.replacesTx(t, ctx, proposal.ID), "accepting it would now merge the later stint")
+
+		h.acceptExpectingRefusal(t, ctx, proposal.ID, expect)
+
+		h.requireUnchanged(t, ctx, proposal)
+		h.requireUnchanged(t, ctx, stint)
+		h.requireUnchanged(t, ctx, later)
+	})
+
 	t.Run("no expectation given accepts as before", func(t *testing.T) {
 		t.Parallel()
 		gen, _ := migrationGenerator(t)

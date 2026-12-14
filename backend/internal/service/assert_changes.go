@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,8 +34,8 @@ func newChangeSet() *changeSet {
 // note records that the call is about to change a, as kind. Call it before
 // changing a, in memory or in the database. A row noted twice keeps its first
 // state and the higher-ranked kind (a status change over a validity change
-// over a confidence change), so a survivor that is both folded into and
-// widened is reported widened.
+// over a confidence change). outcome settles widened against corroborated from
+// the row's validity before and after.
 func (c *changeSet) note(a *repository.Assertion, kind AssertionChangeKind) {
 	if t, ok := c.touched[a.ID]; ok {
 		if changeKindRank(kind) > changeKindRank(t.kind) {
@@ -58,7 +59,10 @@ func changeKindRank(k AssertionChangeKind) int {
 }
 
 // outcome builds the call's AssertOutcome: the resulting assertion and, in the
-// order they were first touched, the noted rows whose state changed.
+// order they were first touched, the noted rows whose state changed. A row
+// noted widened or corroborated is reported widened when its validity changed
+// and corroborated when only its confidence or trust tier did, whatever the
+// call meant to do to it.
 func (s *AssertService) outcome(ctx context.Context, tx pgx.Tx, result *repository.Assertion, c *changeSet) (AssertOutcome, error) {
 	out := AssertOutcome{Assertion: result}
 	for _, id := range c.order {
@@ -71,9 +75,37 @@ func (s *AssertService) outcome(ctx context.Context, tx pgx.Tx, result *reposito
 		if t.before.equal(after) {
 			continue
 		}
-		out.Changed = append(out.Changed, AssertionChange{AssertionID: id, Kind: t.kind, Before: t.before, After: after})
+		kind := t.kind
+		if kind == AssertionChangeWidened || kind == AssertionChangeCorroborated {
+			kind = AssertionChangeCorroborated
+			if !t.before.sameValidity(after) {
+				kind = AssertionChangeWidened
+			}
+		}
+		out.Changed = append(out.Changed, AssertionChange{AssertionID: id, Kind: kind, Before: t.before, After: after})
 	}
 	return out, nil
+}
+
+// errAssertionChanged reports that another writer changed an assertion this
+// call read without a row lock before the call wrote it. AssertTx then runs
+// the write again from fresh reads.
+var errAssertionChanged = errors.New("assert: an assertion changed since it was read")
+
+// claimSeen checks, in one atomic statement, that row, read without a row
+// lock, still holds the state this call read, and takes the row lock the
+// call's writes to it take anyway. Call it before the call first writes such
+// a row, so the state noted as before is the state the writes replace and the
+// values the call computed from it are not stale (KNW-095).
+func (s *AssertService) claimSeen(ctx context.Context, tx pgx.Tx, row *repository.Assertion) error {
+	held, err := s.assertionRepo.ClaimAssertionStateTx(ctx, tx, row)
+	if err != nil {
+		return fmt.Errorf("claim assertion %s: %w", row.ID, err)
+	}
+	if !held {
+		return errAssertionChanged
+	}
+	return nil
 }
 
 // timePtrEqual compares two nullable instants.
