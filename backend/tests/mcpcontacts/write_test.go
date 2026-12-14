@@ -3,7 +3,6 @@
 package mcpcontacts
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -54,7 +53,7 @@ func TestCreateContact(t *testing.T) {
 	t.Run("create with methods", func(t *testing.T) {
 		// spec: MCP-014.create-rules
 		var got createdContact
-		f.ok(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Ada Example",`+
+		f.OK(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Ada Example",`+
 			`"methods":[{"type":"email","value":"ada@example.test","is_primary":true},{"type":"telegram","value":"@ada_example"}]}`, &got)
 		assert.Equal(t, "Ada Example", got.FullName)
 		stored := f.stored(t, got.ID)
@@ -73,7 +72,7 @@ func TestCreateContact(t *testing.T) {
 	t.Run("create without methods", func(t *testing.T) {
 		// spec: MCP-014.create-rules
 		var got createdContact
-		f.ok(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Bo Example"}`, &got)
+		f.OK(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Bo Example"}`, &got)
 		assert.Equal(t, "Bo Example", f.stored(t, got.ID).FullName)
 		assert.Empty(t, f.methodsOf(t, got.ID))
 	})
@@ -82,26 +81,26 @@ func TestCreateContact(t *testing.T) {
 		// spec: MCP-014.create-rules, MCP-007.is-error-result
 		name := strings.Repeat("é", 255)
 		var got createdContact
-		f.ok(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"`+name+`"}`, &got)
+		f.OK(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"`+name+`"}`, &got)
 		assert.Equal(t, name, f.stored(t, got.ID).FullName)
 
-		text := f.refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"`+name+`e"}`)
+		text := f.Refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"`+name+`e"}`)
 		assert.Contains(t, text, "255")
-		assert.Equal(t, "tool_error", f.lastCall(t).Outcome)
+		assert.Equal(t, "tool_error", f.LastCall(t).Outcome)
 	})
 
 	t.Run("an empty full_name", func(t *testing.T) {
 		// spec: MCP-014.create-rules, MCP-014.no-clearing
-		f.refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":""}`)
+		f.Refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":""}`)
 		c := f.seed(t)
-		f.refused(t, "update_contact", `{"intent":"fix a name","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","full_name":""}`)
+		f.Refused(t, "update_contact", `{"intent":"fix a name","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","full_name":""}`)
 		assert.Equal(t, c.FullName, f.stored(t, c.ID).FullName)
 	})
 
 	t.Run("create with an invalid method value", func(t *testing.T) {
 		// spec: MCP-014.create-rules, MCP-007.is-error-result
 		m := marker()
-		text := f.refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Cy `+m+`",`+
+		text := f.Refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Cy `+m+`",`+
 			`"methods":[{"type":"email","value":"not-an-email"}]}`)
 		assert.Contains(t, text, "email")
 		assert.Empty(t, f.search(t, `{"intent":"check","query":"`+m+`"}`).Items, "nothing is created")
@@ -112,7 +111,7 @@ func TestCreateContact(t *testing.T) {
 		// The database's normalization equates the two spellings, which the
 		// create path's own duplicate check tells apart.
 		m := marker()
-		text := f.refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Di `+m+`",`+
+		text := f.Refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Di `+m+`",`+
 			`"methods":[{"type":"phone","value":"+5055550199"},{"type":"phone","value":"5055550199"}]}`)
 		// The guidance names the duplicate value, and one of its sentences
 		// tells the agent to give each method once.
@@ -120,7 +119,7 @@ func TestCreateContact(t *testing.T) {
 		assert.True(t, slices.ContainsFunc(strings.Split(strings.ToLower(text), "."), func(sentence string) bool {
 			return strings.Contains(sentence, "each method") && strings.Contains(sentence, "once")
 		}), "a sentence tells the agent to give each method once: %q", text)
-		call := f.lastCall(t)
+		call := f.LastCall(t)
 		assert.Equal(t, "tool_error", call.Outcome)
 		assert.Equal(t, "invalid_method", call.ErrorCode, "a refusal the agent can correct, not a failure to retry")
 		assert.Empty(t, f.search(t, `{"intent":"check","query":"`+m+`"}`).Items, "nothing is created")
@@ -137,7 +136,7 @@ func TestUpdateContact(t *testing.T) {
 		// spec: MCP-014.patch-not-replace
 		c := f.seed(t, factory.WithEmail(), factory.WithPhone(), factory.WithCadence("monthly"), factory.WithLocation("Lisbon"))
 		var got createdContact
-		f.ok(t, "update_contact", `{"intent":"see more often","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":"weekly"}`, &got)
+		f.OK(t, "update_contact", `{"intent":"see more often","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":"weekly"}`, &got)
 		stored := f.stored(t, c.ID)
 		require.NotNil(t, stored.Cadence)
 		assert.Equal(t, "weekly", *stored.Cadence)
@@ -150,11 +149,11 @@ func TestUpdateContact(t *testing.T) {
 	t.Run("full_name omitted: unchanged; full_name null: refused", func(t *testing.T) {
 		// spec: MCP-014.patch-not-replace, MCP-014.no-clearing
 		c := f.seed(t, factory.WithCadence("monthly"))
-		f.ok(t, "update_contact", `{"intent":"see less often","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":"annual"}`, &createdContact{})
+		f.OK(t, "update_contact", `{"intent":"see less often","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":"annual"}`, &createdContact{})
 		assert.Equal(t, c.FullName, f.stored(t, c.ID).FullName)
 
-		f.malformed(t, "update_contact", `{"intent":"clear a name","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","full_name":null}`)
-		f.malformed(t, "update_contact", `{"intent":"clear a cadence","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":null}`)
+		f.Malformed(t, "update_contact", `{"intent":"clear a name","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","full_name":null}`)
+		f.Malformed(t, "update_contact", `{"intent":"clear a cadence","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":null}`)
 		stored := f.stored(t, c.ID)
 		assert.Equal(t, c.FullName, stored.FullName)
 		require.NotNil(t, stored.Cadence)
@@ -164,9 +163,9 @@ func TestUpdateContact(t *testing.T) {
 	t.Run("an unknown cadence", func(t *testing.T) {
 		// spec: MCP-007.is-error-result, MCP-014.no-clearing
 		c := f.seed(t, factory.WithCadence("monthly"))
-		text := f.refused(t, "update_contact", `{"intent":"see often","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":"daily"}`)
+		text := f.Refused(t, "update_contact", `{"intent":"see often","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":"daily"}`)
 		assert.Contains(t, text, "weekly")
-		f.refused(t, "update_contact", `{"intent":"clear a cadence","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":""}`)
+		f.Refused(t, "update_contact", `{"intent":"clear a cadence","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","cadence":""}`)
 		stored := f.stored(t, c.ID)
 		require.NotNil(t, stored.Cadence)
 		assert.Equal(t, "monthly", *stored.Cadence)
@@ -184,7 +183,7 @@ func TestContactMethods(t *testing.T) {
 		c := f.seed(t, factory.WithEmail())
 		require.NotNil(t, c.PrimaryMethod)
 		var got methodResult
-		f.ok(t, "add_contact_method", `{"intent":"new number","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"phone","value":"+15055550123"}`, &got)
+		f.OK(t, "add_contact_method", `{"intent":"new number","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"phone","value":"+15055550123"}`, &got)
 		assert.Equal(t, "created", got.Outcome)
 		assert.False(t, got.Method.IsPrimary)
 		stored := f.stored(t, c.ID)
@@ -192,13 +191,13 @@ func TestContactMethods(t *testing.T) {
 		require.NotNil(t, stored.PrimaryMethod)
 		assert.Equal(t, c.PrimaryMethod.ID, stored.PrimaryMethod.ID)
 		assert.Contains(t, f.methodsOf(t, c.ID), got.Method)
-		assert.Empty(t, f.lastCall(t).Changes)
+		assert.Empty(t, f.LastCall(t).Changes)
 	})
 
 	t.Run("add_contact_method asking for primary, refused by schema", func(t *testing.T) {
 		// spec: MCP-015.add-never-primary
 		c := f.seed(t, factory.WithEmail())
-		f.malformed(t, "add_contact_method", `{"intent":"new number","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"phone","value":"+15055550124","is_primary":true}`)
+		f.Malformed(t, "add_contact_method", `{"intent":"new number","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"phone","value":"+15055550124","is_primary":true}`)
 		assert.Len(t, f.stored(t, c.ID).Methods, 1)
 	})
 
@@ -207,11 +206,11 @@ func TestContactMethods(t *testing.T) {
 		c := f.seed(t, factory.WithEmail())
 		existing := c.Methods[0]
 		var got methodResult
-		f.ok(t, "add_contact_method", `{"intent":"new email","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"email","value":"`+strings.ToUpper(existing.Value)+`"}`, &got)
+		f.OK(t, "add_contact_method", `{"intent":"new email","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"email","value":"`+strings.ToUpper(existing.Value)+`"}`, &got)
 		assert.Equal(t, "matched_existing", got.Outcome)
 		assert.Equal(t, existing.ID, got.Method.ID)
 		assert.Equal(t, []gotMethod{{ID: existing.ID, Type: existing.Type, Value: existing.Value, IsPrimary: existing.IsPrimary}}, f.methodsOf(t, c.ID))
-		call := f.lastCall(t)
+		call := f.LastCall(t)
 		assert.Equal(t, "ok", call.Outcome)
 		assert.Empty(t, call.Changes)
 	})
@@ -230,11 +229,11 @@ func TestContactMethods(t *testing.T) {
 		}
 		// A second email holding the gchat address's value.
 		var added methodResult
-		f.ok(t, "add_contact_method", `{"intent":"work email","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"email","value":"`+gchat.Value+`"}`, &added)
+		f.OK(t, "add_contact_method", `{"intent":"work email","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","type":"email","value":"`+gchat.Value+`"}`, &added)
 		before := f.methodsOf(t, c.ID)
 
-		f.refused(t, "update_contact_method", `{"intent":"fix an email","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","method_id":"`+email.ID.String()+`","value":"`+strings.ToUpper(gchat.Value)+`"}`)
-		call := f.lastCall(t)
+		f.Refused(t, "update_contact_method", `{"intent":"fix an email","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","method_id":"`+email.ID.String()+`","value":"`+strings.ToUpper(gchat.Value)+`"}`)
+		call := f.LastCall(t)
 		assert.Equal(t, "tool_error", call.Outcome)
 		assert.Empty(t, call.Changes)
 		assert.ElementsMatch(t, before, f.methodsOf(t, c.ID))
@@ -263,8 +262,8 @@ func TestContactMethods(t *testing.T) {
 		}
 		done := make(chan answer, 1)
 		go func() {
-			res, err := f.session.CallTool(f.ctx, &sdkmcp.CallToolParams{Name: "update_contact_method", Arguments: json.RawMessage(
-				`{"intent":"new address","request_id":"` + requestID() + `","contact_id":"` + c.ID.String() + `","method_id":"` + email.ID.String() + `","value":"moved@example.test"}`)})
+			res, err := f.Do(f.ctx, "update_contact_method",
+				`{"intent":"new address","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","method_id":"`+email.ID.String()+`","value":"moved@example.test"}`)
 			done <- answer{res, err}
 		}()
 		// The GUI commits once the call waits on its row lock.
@@ -277,7 +276,7 @@ func TestContactMethods(t *testing.T) {
 		got := <-done
 		require.NoError(t, got.err)
 		assert.True(t, got.res.IsError)
-		call := f.lastCall(t)
+		call := f.LastCall(t)
 		assert.Equal(t, "tool_error", call.Outcome)
 		assert.Equal(t, "method_not_found", call.ErrorCode, "the agent is told to read the method again")
 		assert.Empty(t, call.Changes)
@@ -295,21 +294,21 @@ func TestGoneContacts(t *testing.T) {
 		t.Helper()
 		assert.Empty(t, f.search(t, `{"intent":"find","query":"`+m+`"}`).Items, "search does not find it")
 
-		text := f.refused(t, "get_contact", `{"intent":"read","contact_id":"`+id.String()+`"}`)
+		text := f.Refused(t, "get_contact", `{"intent":"read","contact_id":"`+id.String()+`"}`)
 		assert.Contains(t, text, "deleted or merged")
 
-		text = f.refused(t, "update_contact", `{"intent":"rename","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","full_name":"New Name"}`)
+		text = f.Refused(t, "update_contact", `{"intent":"rename","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","full_name":"New Name"}`)
 		assert.Contains(t, text, "deleted or merged")
-		assert.Equal(t, "tool_error", f.lastCall(t).Outcome)
+		assert.Equal(t, "tool_error", f.LastCall(t).Outcome)
 
-		f.refused(t, "add_contact_method", `{"intent":"new email","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","type":"email","value":"gone@example.test"}`)
-		assert.Equal(t, "tool_error", f.lastCall(t).Outcome)
+		f.Refused(t, "add_contact_method", `{"intent":"new email","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","type":"email","value":"gone@example.test"}`)
+		assert.Equal(t, "tool_error", f.LastCall(t).Outcome)
 
 		// A method id read before the contact went, with a value its type
 		// refuses: the contact is not found, and nothing about the method is
 		// told.
-		f.refused(t, "update_contact_method", `{"intent":"fix an address","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","method_id":"`+methodID.String()+`","value":"not-an-address"}`)
-		call := f.lastCall(t)
+		f.Refused(t, "update_contact_method", `{"intent":"fix an address","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","method_id":"`+methodID.String()+`","value":"not-an-address"}`)
+		call := f.LastCall(t)
 		assert.Equal(t, "tool_error", call.Outcome)
 		assert.Equal(t, "contact_not_found", call.ErrorCode)
 	}

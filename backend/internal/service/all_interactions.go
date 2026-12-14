@@ -377,7 +377,7 @@ func (s *InteractionContentService) readPage(ctx context.Context, page []*candid
 		}
 		for _, member := range members[i] {
 			r := member.representative
-			row.Members = append(row.Members, TimelineMember{Source: r.Source, SourceRef: r.SourceRef, Enrichment: enrichment[r.ID]})
+			row.Members = append(row.Members, TimelineMember{Source: r.Source, SourceRef: r.SourceRef, Description: r.Description, Enrichment: enrichment[r.ID]})
 		}
 		row.Preview = previews[i]
 		rows[i] = row

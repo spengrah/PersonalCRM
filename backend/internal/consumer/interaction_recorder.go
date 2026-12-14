@@ -554,10 +554,15 @@ func (r *InteractionRecorder) extractRequest(env *events.Envelope) (repository.R
 			d := p.Description
 			desc = &d
 		}
+		var ref *string
+		if p.SourceRef != "" {
+			r := p.SourceRef
+			ref = &r
+		}
 		return repository.RecordInteractionRequest{
 			ContactID:   p.ContactID,
 			Source:      repository.InteractionSourceManual,
-			SourceRef:   nil,
+			SourceRef:   ref,
 			OccurredAt:  p.OccurredAt,
 			Description: desc,
 			Direction:   direction,

@@ -9,10 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/matching"
-	"personal-crm/backend/internal/mcpcontacts"
 	"personal-crm/backend/internal/mcpserver"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
@@ -45,16 +43,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	h := synthetic.NewHarnessForNamespace(t, ctx, "r"+uuid.NewString()[:8], factory.DefaultSeed)
-	deps := mcpserver.ToolDeps{
-		Calls: repository.NewMCPRepository(h.Database()),
-		Contacts: mcpcontacts.ContactToolDeps{
-			Contacts:   h.ContactService(),
-			Methods:    mcptest.ContactMethodService(t, h),
-			Households: service.NewHouseholdService(h.Database(), h.ContactService(), accelerated.GetCurrentTime),
-		},
-		Knowledge: mcptest.KnowledgeToolDeps(t, h),
-		Research:  mcptest.ResearchToolDeps(t, h),
-	}
+	deps := mcptest.ToolDeps(t, h, repository.NewMCPRepository(h.Database()))
 	f := &fixture{ctx: ctx, h: h, srv: mcptest.New(t, h, mcpserver.Tools(deps)), assert: mcptest.AssertService(t, h)}
 	f.research = f.srv.Agent(t, "research:submit")
 	f.researcher = f.research.Session(t)

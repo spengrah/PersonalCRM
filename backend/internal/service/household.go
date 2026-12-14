@@ -110,6 +110,17 @@ func addressOf(h *db.Household) Address {
 	return Address{Address1: h.Address1, Address2: h.Address2, City: h.City, State: h.State, Zip: h.Zip, Country: h.Country}
 }
 
+// Household is a household's envelope name and mailing address.
+type Household struct {
+	ID           uuid.UUID
+	EnvelopeName string
+	Address      Address
+}
+
+func householdOf(h *db.Household) Household {
+	return Household{ID: h.ID, EnvelopeName: h.EnvelopeName, Address: addressOf(h)}
+}
+
 // HouseholdMember is a live contact in a household.
 type HouseholdMember struct {
 	ContactID uuid.UUID
@@ -184,9 +195,7 @@ type CardYear struct {
 
 // HouseholdDetail is what the household editor and the contact page read.
 type HouseholdDetail struct {
-	ID            uuid.UUID
-	EnvelopeName  string
-	Address       Address
+	Household
 	HasAddress    bool
 	Members       []HouseholdMember
 	Stale         []StaleLocation
@@ -447,7 +456,7 @@ func (s *HouseholdService) LogReceived(ctx context.Context, year int, householdI
 		if householdID != nil {
 			target = *householdID
 		} else {
-			h, err := householdForContact(ctx, repo, *contactID)
+			h, _, err := householdForContact(ctx, repo, *contactID)
 			if err != nil {
 				return err
 			}
@@ -463,25 +472,26 @@ func (s *HouseholdService) LogReceived(ctx context.Context, year int, householdI
 }
 
 // householdForContact returns a live contact's household, creating a
-// one-person household named for the contact when it has none. It locks the
-// contact first, so two first writes for one contact make one household.
-func householdForContact(ctx context.Context, repo *repository.HouseholdRepository, contactID uuid.UUID) (*db.Household, error) {
+// one-person household named for the contact when it has none; created says
+// whether it did. It locks the contact first, so two first writes for one
+// contact make one household.
+func householdForContact(ctx context.Context, repo *repository.HouseholdRepository, contactID uuid.UUID) (h *db.Household, created bool, err error) {
 	contact, err := repo.LockLiveContact(ctx, contactID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	h, err := repo.GetForContact(ctx, contactID)
+	h, err = repo.GetForContact(ctx, contactID)
 	if !errors.Is(err, db.ErrNotFound) {
-		return h, err
+		return h, false, err
 	}
 	h, err = repo.Create(ctx, repository.HouseholdFields{EnvelopeName: contact.FullName})
 	if err != nil {
-		return nil, fmt.Errorf("create household: %w", err)
+		return nil, false, fmt.Errorf("create household: %w", err)
 	}
 	if err := repo.SetMembers(ctx, h.ID, []uuid.UUID{contactID}); err != nil {
-		return nil, fmt.Errorf("add household member: %w", err)
+		return nil, false, fmt.Errorf("add household member: %w", err)
 	}
-	return h, nil
+	return h, true, nil
 }
 
 // Export builds the year's mailing list: one CSV row per household that is
@@ -591,12 +601,12 @@ func (s *HouseholdService) detail(ctx context.Context, h *db.Household) (*Househ
 	if err != nil {
 		return nil, fmt.Errorf("list card history: %w", err)
 	}
-	addr := addressOf(h)
+	household := householdOf(h)
 	d := &HouseholdDetail{
-		ID: h.ID, EnvelopeName: h.EnvelopeName, Address: addr, HasAddress: h.HasAddress,
+		Household: household, HasAddress: h.HasAddress,
 		Members: members, Stale: staleLocations(h.City, members),
 		Suggestions: make([]RelatedContact, 0, len(related)), History: make([]CardYear, 0, len(history)),
-		LocationLabel: addr.cityLabel(),
+		LocationLabel: household.Address.cityLabel(),
 	}
 	for _, r := range related {
 		d.Suggestions = append(d.Suggestions, RelatedContact{
@@ -785,7 +795,7 @@ func (s *HouseholdService) SetContactMailingAddress(ctx context.Context, contact
 				return err
 			}
 		} else {
-			h, err = householdForContact(ctx, repo, contactID)
+			h, _, err = householdForContact(ctx, repo, contactID)
 		}
 		if err != nil {
 			return err

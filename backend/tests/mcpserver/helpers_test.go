@@ -12,14 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/mcpadmin"
-	"personal-crm/backend/internal/mcpcontacts"
 	"personal-crm/backend/internal/mcpserver"
 	"personal-crm/backend/internal/repository"
-	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic"
 	"personal-crm/backend/internal/synthetic/factory"
 	"personal-crm/backend/tests/mcptest"
@@ -54,20 +51,11 @@ func newHarness(t *testing.T) *synthetic.Harness {
 }
 
 // mountOn is the fixture whose credential lookups and call pipeline use
-// database, a pool on h's database clone; the contact tools use h's own.
+// database, a pool on h's database clone; the tools use h's own.
 func mountOn(t *testing.T, h *synthetic.Harness, database *db.Database) *fixture {
 	t.Helper()
 	calls := repository.NewMCPRepository(database)
-	deps := mcpserver.ToolDeps{
-		Calls: calls,
-		Contacts: mcpcontacts.ContactToolDeps{
-			Contacts:   h.ContactService(),
-			Methods:    mcptest.ContactMethodService(t, h),
-			Households: service.NewHouseholdService(h.Database(), h.ContactService(), accelerated.GetCurrentTime),
-		},
-		Knowledge: mcptest.KnowledgeToolDeps(t, h),
-		Research:  mcptest.ResearchToolDeps(t, h),
-	}
+	deps := mcptest.ToolDeps(t, h, calls)
 	router := gin.New()
 	mcpserver.Mount(router, mcpserver.Deps{Database: database, ToolDeps: deps})
 	srv := httptest.NewServer(router)

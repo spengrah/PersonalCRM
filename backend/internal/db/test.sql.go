@@ -3207,6 +3207,27 @@ func (q *Queries) TestCountBackendsWaitingOn(ctx context.Context, blockerPid int
 	return column_1, err
 }
 
+const TestCountManualInteractionEvents = `-- name: TestCountManualInteractionEvents :one
+SELECT COUNT(*) FROM event
+WHERE kind = 'interaction.manual'
+  AND payload->>'source_ref' = $1::text
+  AND (payload->>'contact_id')::uuid = $2::uuid
+`
+
+type TestCountManualInteractionEventsParams struct {
+	SourceRef string    `json:"source_ref"`
+	ContactID uuid.UUID `json:"contact_id"`
+}
+
+// Test-only: counts the interaction.manual events published for a contact
+// with the given source_ref.
+func (q *Queries) TestCountManualInteractionEvents(ctx context.Context, arg TestCountManualInteractionEventsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, TestCountManualInteractionEvents, arg.SourceRef, arg.ContactID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const TestCountPlainViews = `-- name: TestCountPlainViews :one
 SELECT count(*)::bigint FROM information_schema.views
 WHERE table_schema = 'public' AND table_name = $1::text
@@ -4034,4 +4055,22 @@ func (q *Queries) TestRegprocedureExists(ctx context.Context, signature string) 
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const TestSetContactInteractionDescriptions = `-- name: TestSetContactInteractionDescriptions :exec
+UPDATE interaction SET description = $1::text || source
+WHERE contact_id = $2 AND deleted_at IS NULL
+`
+
+type TestSetContactInteractionDescriptionsParams struct {
+	Prefix    string    `json:"prefix"`
+	ContactID uuid.UUID `json:"contact_id"`
+}
+
+// Test-only: gives each of a contact's live interactions the description
+// prefix || source, so a test observes which sources' descriptions a read
+// omits whatever a source writes there.
+func (q *Queries) TestSetContactInteractionDescriptions(ctx context.Context, arg TestSetContactInteractionDescriptionsParams) error {
+	_, err := q.db.Exec(ctx, TestSetContactInteractionDescriptions, arg.Prefix, arg.ContactID)
+	return err
 }

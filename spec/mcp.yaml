@@ -158,7 +158,7 @@ behaviors:
   - id: MCP-011
     title: Notes read newest first, the notepad among them
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:read
     when: it calls list_notes or get_note
@@ -172,7 +172,7 @@ behaviors:
   - id: MCP-012
     title: Interactions read as metadata, without message content
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:read
     when: it calls list_interactions for a contact
@@ -187,7 +187,7 @@ behaviors:
   - id: MCP-013
     title: Holiday card state reads per household and year
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:read
     when: it calls get_holiday_cards for a contact or a household
@@ -236,7 +236,7 @@ behaviors:
   - id: MCP-016
     title: An added note is a new note, never the notepad
     type: data
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls add_note
@@ -251,7 +251,7 @@ behaviors:
   - id: MCP-034
     title: Appending to the notepad only adds
     type: data
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls append_to_notepad for a contact
@@ -289,7 +289,7 @@ behaviors:
   - id: MCP-018
     title: A logged interaction follows the GUI's manual path
     type: business-logic
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls log_interaction
@@ -305,7 +305,7 @@ behaviors:
   - id: MCP-019
     title: Holiday card changes are explicit transitions
     type: business-logic
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls set_holiday_card for a household and year, or a contact and year
@@ -545,7 +545,7 @@ behaviors:
   - id: MCP-032
     title: A contact's mailing address is set on its household
     type: business-logic
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls set_mailing_address for a contact
@@ -563,7 +563,7 @@ behaviors:
   - id: MCP-033
     title: Households are created and updated by additions only
     type: business-logic
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls create_household or update_household

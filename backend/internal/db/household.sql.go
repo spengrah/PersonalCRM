@@ -12,6 +12,43 @@ import (
 	"github.com/google/uuid"
 )
 
+const AddFirstHouseholdMemberships = `-- name: AddFirstHouseholdMemberships :many
+INSERT INTO household_member (contact_id, household_id)
+SELECT c.id, $1 FROM live_contact c
+WHERE c.id = ANY($2::uuid[])
+ON CONFLICT (contact_id) DO NOTHING
+RETURNING contact_id
+`
+
+type AddFirstHouseholdMembershipsParams struct {
+	HouseholdID uuid.UUID   `json:"household_id"`
+	ContactIds  []uuid.UUID `json:"contact_ids"`
+}
+
+// Puts each listed live contact that belongs to no household in the
+// household, and returns the contacts it put there. A contact whose first
+// membership another transaction committed meanwhile is skipped, not moved,
+// so the caller can read the household it joined.
+func (q *Queries) AddFirstHouseholdMemberships(ctx context.Context, arg AddFirstHouseholdMembershipsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, AddFirstHouseholdMemberships, arg.HouseholdID, arg.ContactIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var contact_id uuid.UUID
+		if err := rows.Scan(&contact_id); err != nil {
+			return nil, err
+		}
+		items = append(items, contact_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const AddHouseholdMembers = `-- name: AddHouseholdMembers :exec
 INSERT INTO household_member (contact_id, household_id)
 SELECT c.id, $1 FROM live_contact c
@@ -89,6 +126,24 @@ func (q *Queries) CreateHousehold(ctx context.Context, arg CreateHouseholdParams
 		&i.UpdatedAt,
 	)
 	return &i, err
+}
+
+const EnsureHolidayCard = `-- name: EnsureHolidayCard :exec
+INSERT INTO holiday_card (household_id, year)
+VALUES ($1, $2)
+ON CONFLICT (household_id, year) DO NOTHING
+`
+
+type EnsureHolidayCardParams struct {
+	HouseholdID uuid.UUID `json:"household_id"`
+	Year        int32     `json:"year"`
+}
+
+// Inserts a household's card row for a year with nothing stored, when it has
+// none. Such a row reads as no row does in holiday_card_effective.
+func (q *Queries) EnsureHolidayCard(ctx context.Context, arg EnsureHolidayCardParams) error {
+	_, err := q.db.Exec(ctx, EnsureHolidayCard, arg.HouseholdID, arg.Year)
+	return err
 }
 
 const GetHolidayCardEffective = `-- name: GetHolidayCardEffective :one
@@ -388,6 +443,86 @@ func (q *Queries) ListRelatedContactsForHousehold(ctx context.Context, arg ListR
 			&i.OtherHouseholdID,
 			&i.OtherEnvelopeName,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const LockHolidayCard = `-- name: LockHolidayCard :one
+SELECT household_id, year, sending, sent, received, updated_at FROM holiday_card
+WHERE household_id = $1 AND year = $2
+FOR UPDATE
+`
+
+type LockHolidayCardParams struct {
+	HouseholdID uuid.UUID `json:"household_id"`
+	Year        int32     `json:"year"`
+}
+
+// Locks a household's card row for a year and returns its stored values.
+func (q *Queries) LockHolidayCard(ctx context.Context, arg LockHolidayCardParams) (*HolidayCard, error) {
+	row := q.db.QueryRow(ctx, LockHolidayCard, arg.HouseholdID, arg.Year)
+	var i HolidayCard
+	err := row.Scan(
+		&i.HouseholdID,
+		&i.Year,
+		&i.Sending,
+		&i.Sent,
+		&i.Received,
+		&i.UpdatedAt,
+	)
+	return &i, err
+}
+
+const LockHousehold = `-- name: LockHousehold :one
+SELECT id, envelope_name, address_1, address_2, city, state, zip, country, has_address, created_at, updated_at FROM household WHERE id = $1 FOR UPDATE
+`
+
+// Locks a household for the rest of the transaction and returns it, so a
+// write reads the values it replaces under the lock it updates them under.
+func (q *Queries) LockHousehold(ctx context.Context, id uuid.UUID) (*Household, error) {
+	row := q.db.QueryRow(ctx, LockHousehold, id)
+	var i Household
+	err := row.Scan(
+		&i.ID,
+		&i.EnvelopeName,
+		&i.Address1,
+		&i.Address2,
+		&i.City,
+		&i.State,
+		&i.Zip,
+		&i.Country,
+		&i.HasAddress,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return &i, err
+}
+
+const LockHouseholdMemberships = `-- name: LockHouseholdMemberships :many
+SELECT contact_id, household_id FROM household_member
+WHERE contact_id = ANY($1::uuid[])
+ORDER BY contact_id
+FOR UPDATE
+`
+
+// Locks the memberships of the given contacts and returns the household each
+// belongs to. A contact in no household has no row.
+func (q *Queries) LockHouseholdMemberships(ctx context.Context, contactIds []uuid.UUID) ([]*HouseholdMember, error) {
+	rows, err := q.db.Query(ctx, LockHouseholdMemberships, contactIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*HouseholdMember{}
+	for rows.Next() {
+		var i HouseholdMember
+		if err := rows.Scan(&i.ContactID, &i.HouseholdID); err != nil {
 			return nil, err
 		}
 		items = append(items, &i)

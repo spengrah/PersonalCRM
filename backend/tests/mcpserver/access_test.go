@@ -64,6 +64,17 @@ var toolPolicy = map[string][]mcp.Permission{
 	"assert_fact":           {mcp.PermissionCRMWrite},
 	"review_proposal":       {mcp.PermissionCRMWrite},
 	"submit_research":       {mcp.PermissionResearchSubmit},
+	"list_notes":            {mcp.PermissionCRMRead},
+	"get_note":              {mcp.PermissionCRMRead},
+	"list_interactions":     {mcp.PermissionCRMRead},
+	"get_holiday_cards":     {mcp.PermissionCRMRead},
+	"add_note":              {mcp.PermissionCRMWrite},
+	"append_to_notepad":     {mcp.PermissionCRMWrite},
+	"log_interaction":       {mcp.PermissionCRMWrite},
+	"set_mailing_address":   {mcp.PermissionCRMWrite},
+	"create_household":      {mcp.PermissionCRMWrite},
+	"update_household":      {mcp.PermissionCRMWrite},
+	"set_holiday_card":      {mcp.PermissionCRMWrite},
 }
 
 // TestAccessOverTheRegistry observes, for every valid grant set and every

@@ -284,43 +284,25 @@ func (h *InteractionHandler) CreateInteraction(c *gin.Context) {
 		}
 	}
 
-	occurredAt := accelerated.GetCurrentTime()
-	if req.OccurredAt != nil {
-		parsed, err := time.Parse(time.RFC3339, *req.OccurredAt)
-		if err != nil {
-			// Try date-only format
-			parsed, err = time.Parse("2006-01-02", *req.OccurredAt)
-			if err != nil {
-				api.SendValidationError(c, "Invalid date format", "Use RFC3339 or YYYY-MM-DD format")
-				return
-			}
-		}
-
-		now := accelerated.GetCurrentTime()
-		if parsed.After(now) {
-			api.SendValidationError(c, "Invalid date", "Interaction date cannot be in the future")
-			return
-		}
-		occurredAt = parsed
+	entry, err := service.ParseManualInteraction(service.ManualInteractionInput{
+		Direction: req.Direction, OccurredAt: req.OccurredAt, Description: req.Description,
+	}, accelerated.GetCurrentTime())
+	switch {
+	case errors.Is(err, service.ErrManualOccurredAtFormat):
+		api.SendValidationError(c, "Invalid date format", "Use RFC3339 or YYYY-MM-DD format")
+		return
+	case errors.Is(err, service.ErrManualOccurredAtFuture):
+		api.SendValidationError(c, "Invalid date", "Interaction date cannot be in the future")
+		return
+	case errors.Is(err, service.ErrManualDirection):
+		api.SendValidationError(c, "Invalid direction", "must be one of: outbound, inbound, mutual")
+		return
+	case err != nil:
+		api.RespondError(c, err, "Contact")
+		return
 	}
 
-	var direction string
-	if req.Direction != nil {
-		switch *req.Direction {
-		case "outbound", "inbound", "mutual":
-			direction = *req.Direction
-		default:
-			api.SendValidationError(c, "Invalid direction", "must be one of: outbound, inbound, mutual")
-			return
-		}
-	}
-
-	description := ""
-	if req.Description != nil {
-		description = *req.Description
-	}
-
-	interaction, err := h.manualHandler.Run(c.Request.Context(), contactID, direction, occurredAt, description)
+	interaction, err := h.manualHandler.Run(c.Request.Context(), contactID, entry.Direction, entry.OccurredAt, entry.Description)
 	if err != nil {
 		api.RespondError(c, err, "Contact")
 		return

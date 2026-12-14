@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"personal-crm/backend/internal/events"
@@ -13,6 +14,72 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// The Log Interaction rules' refusals. Each route answers them in its own
+// form.
+var (
+	// ErrManualOccurredAtFormat: occurred_at is neither RFC 3339 nor a
+	// YYYY-MM-DD date.
+	ErrManualOccurredAtFormat = errors.New("occurred_at is neither RFC 3339 nor YYYY-MM-DD")
+	// ErrManualOccurredAtFuture: occurred_at is after the current time.
+	ErrManualOccurredAtFuture = errors.New("occurred_at is in the future")
+	// ErrManualDirection: direction is not outbound, inbound or mutual.
+	ErrManualDirection = errors.New("direction is not outbound, inbound or mutual")
+)
+
+// manualDirections are the directions a logged interaction may have.
+var manualDirections = []string{
+	repository.InteractionDirectionOutbound, repository.InteractionDirectionInbound, repository.InteractionDirectionMutual,
+}
+
+// ManualInteractionInput is a Log Interaction entry as a route receives it.
+// A nil field was left out.
+type ManualInteractionInput struct {
+	Direction   *string
+	OccurredAt  *string
+	Description *string
+}
+
+// ManualInteraction is a Log Interaction entry as Run and RunTx take it. An
+// empty Direction is the default, mutual.
+type ManualInteraction struct {
+	Direction   string
+	OccurredAt  time.Time
+	Description string
+}
+
+// ParseManualInteraction applies the Log Interaction rules to an entry.
+// occurred_at is RFC 3339 or a YYYY-MM-DD date, not after now, and now when
+// left out. direction is outbound, inbound or mutual, and the default when
+// left out. description is empty when left out. A value given, the empty
+// string included, either follows its rule or is refused: occurred_at is
+// checked before direction.
+func ParseManualInteraction(in ManualInteractionInput, now time.Time) (ManualInteraction, error) {
+	out := ManualInteraction{OccurredAt: now}
+	if in.OccurredAt != nil {
+		parsed, err := time.Parse(time.RFC3339, *in.OccurredAt)
+		if err != nil {
+			// best-effort: a value RFC 3339 refuses may be a date; the returned error names both forms.
+			if parsed, err = time.Parse(time.DateOnly, *in.OccurredAt); err != nil {
+				return ManualInteraction{}, ErrManualOccurredAtFormat
+			}
+		}
+		if parsed.After(now) {
+			return ManualInteraction{}, ErrManualOccurredAtFuture
+		}
+		out.OccurredAt = parsed
+	}
+	if in.Direction != nil {
+		if !slices.Contains(manualDirections, *in.Direction) {
+			return ManualInteraction{}, ErrManualDirection
+		}
+		out.Direction = *in.Direction
+	}
+	if in.Description != nil {
+		out.Description = *in.Description
+	}
+	return out, nil
+}
 
 // manualInteractionRecorder is the subset of *consumer.InteractionRecorder
 // the manual handler depends on. Interface defined here so the api/handlers
@@ -66,8 +133,8 @@ func NewManualInteractionHandler(pool *pgxpool.Pool, bus manualInteractionBus, r
 	}
 }
 
-// Run executes the publish + inline-consumer flow. Returns the persisted
-// interaction row for the HTTP response.
+// Run executes the publish + inline-consumer flow in its own transaction.
+// Returns the persisted interaction row for the HTTP response.
 //
 // Error mapping:
 //   - db.ErrNotFound → contact doesn't exist (propagated for 404 mapping).
@@ -86,22 +153,11 @@ func (s *ManualInteractionHandler) Run(
 		return nil, errors.New("manual interaction handler missing dependencies")
 	}
 
-	env, err := buildManualEnvelope(contactID, direction, occurredAt, description)
-	if err != nil {
-		return nil, fmt.Errorf("build manual envelope: %w", err)
-	}
-
 	var interaction *repository.Interaction
-	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		if pubErr := s.bus.PublishTx(ctx, tx, env); pubErr != nil {
-			return fmt.Errorf("publish interaction.manual: %w", pubErr)
-		}
-		row, invErr := s.recorder.HandleEvent(ctx, tx, env)
-		if invErr != nil {
-			return fmt.Errorf("inline consumer: %w", invErr)
-		}
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		row, err := s.RunTx(ctx, tx, contactID, direction, occurredAt, description, "")
 		interaction = row
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -111,15 +167,44 @@ func (s *ManualInteractionHandler) Run(
 	return interaction, nil
 }
 
+// RunTx is Run inside the caller's transaction: it publishes
+// interaction.manual and records the interaction in tx, and never begins,
+// commits or rolls back a transaction. A non-empty sourceRef becomes the
+// interaction's source_ref, which deduplicates retries of one sourceRef in
+// place of the 30-minute window; Run passes none.
+func (s *ManualInteractionHandler) RunTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	contactID uuid.UUID,
+	direction string,
+	occurredAt time.Time,
+	description string,
+	sourceRef string,
+) (*repository.Interaction, error) {
+	env, err := buildManualEnvelope(contactID, direction, occurredAt, description, sourceRef)
+	if err != nil {
+		return nil, fmt.Errorf("build manual envelope: %w", err)
+	}
+	if pubErr := s.bus.PublishTx(ctx, tx, env); pubErr != nil {
+		return nil, fmt.Errorf("publish interaction.manual: %w", pubErr)
+	}
+	row, invErr := s.recorder.HandleEvent(ctx, tx, env)
+	if invErr != nil {
+		return nil, fmt.Errorf("inline consumer: %w", invErr)
+	}
+	return row, nil
+}
+
 // buildManualEnvelope constructs the interaction.manual envelope. SourceID
 // is left empty because manual interactions have no stable external key —
 // consumer dedup uses FindInWindow (30 min window) instead of the
-// (source, source_id) unique index.
+// (source, source_id) unique index, unless the payload carries a sourceRef.
 func buildManualEnvelope(
 	contactID uuid.UUID,
 	direction string,
 	occurredAt time.Time,
 	description string,
+	sourceRef string,
 ) (*events.Envelope, error) {
 	if direction == "" {
 		direction = repository.InteractionDirectionMutual
@@ -130,6 +215,7 @@ func buildManualEnvelope(
 		Direction:   direction,
 		OccurredAt:  occurredAt,
 		Description: description,
+		SourceRef:   sourceRef,
 	}
 	raw, err := events.Marshal(events.KindInteractionManual, payload)
 	if err != nil {

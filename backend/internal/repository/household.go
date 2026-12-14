@@ -179,3 +179,49 @@ func (r *HouseholdRepository) TransferMembershipForMerge(ctx context.Context, so
 		SourceContactID: sourceID, TargetContactID: targetID,
 	})
 }
+
+// Lock locks a household for the rest of the transaction and returns it, or
+// db.ErrNotFound.
+func (r *HouseholdRepository) Lock(ctx context.Context, id uuid.UUID) (*db.Household, error) {
+	h, err := r.queries.LockHousehold(ctx, id)
+	return h, noRowsAsNotFound(err)
+}
+
+// LockMemberships locks the memberships of the given contacts for the rest
+// of the transaction and returns the household each belongs to. A contact in
+// no household is absent from the map.
+func (r *HouseholdRepository) LockMemberships(ctx context.Context, contactIDs []uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	rows, err := r.queries.LockHouseholdMemberships(ctx, contactIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]uuid.UUID, len(rows))
+	for _, row := range rows {
+		out[row.ContactID] = row.HouseholdID
+	}
+	return out, nil
+}
+
+// AddMembers puts each listed live contact in the household, moving it out
+// of any other household, and removes no member.
+func (r *HouseholdRepository) AddMembers(ctx context.Context, householdID uuid.UUID, contactIDs []uuid.UUID) error {
+	return r.queries.AddHouseholdMembers(ctx, db.AddHouseholdMembersParams{HouseholdID: householdID, ContactIds: contactIDs})
+}
+
+// AddFirstMembers puts each listed live contact that belongs to no household
+// in the household and returns the contacts it put there. A contact whose
+// first membership another transaction committed meanwhile is skipped, not
+// moved.
+func (r *HouseholdRepository) AddFirstMembers(ctx context.Context, householdID uuid.UUID, contactIDs []uuid.UUID) ([]uuid.UUID, error) {
+	return r.queries.AddFirstHouseholdMemberships(ctx, db.AddFirstHouseholdMembershipsParams{HouseholdID: householdID, ContactIds: contactIDs})
+}
+
+// LockCard locks a household's card row for a year, inserting one with
+// nothing stored when it has none, and returns its stored values. The
+// inserted row reads as no row does in holiday_card_effective.
+func (r *HouseholdRepository) LockCard(ctx context.Context, householdID uuid.UUID, year int32) (*db.HolidayCard, error) {
+	if err := r.queries.EnsureHolidayCard(ctx, db.EnsureHolidayCardParams{HouseholdID: householdID, Year: year}); err != nil {
+		return nil, err
+	}
+	return r.queries.LockHolidayCard(ctx, db.LockHolidayCardParams{HouseholdID: householdID, Year: year})
+}

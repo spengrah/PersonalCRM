@@ -268,6 +268,27 @@ type InteractionManualPayload struct {
 	Direction   string    `json:"direction"` // "outbound" | "inbound" | "mutual"
 	OccurredAt  time.Time `json:"occurred_at"`
 	Description string    `json:"description,omitempty"`
+	// SourceRef names what logged the interaction, such as mcp:<call id>; the
+	// GUI's Log Interaction modal leaves it empty. A non-empty SourceRef
+	// deduplicates by source_ref instead of by the 30-minute window. Only
+	// crm-api's own manual handler sets it: the ingest route's contract for
+	// this payload leaves it out (interactionManualIngestPayload).
+	SourceRef string `json:"source_ref,omitempty"`
+}
+
+// interactionManualIngestPayload is interaction.manual's payload as the
+// ingest route validates it: InteractionManualPayload without SourceRef.
+// The shallower SourceRef takes the key from the embedded one and accepts
+// any JSON value, as the route did before SourceRef existed.
+type interactionManualIngestPayload struct {
+	InteractionManualPayload
+	SourceRef json.RawMessage `json:"source_ref,omitempty"`
+}
+
+// ingestPayloadTypes overrides kindPayloadTypes in ValidatePayload for a kind
+// whose payload holds a field outside the ingest route's contract.
+var ingestPayloadTypes = map[Kind]reflect.Type{
+	KindInteractionManual: reflect.TypeOf(interactionManualIngestPayload{}),
 }
 
 // ContactMethodRef is a normalized reference to a contact method used in
@@ -727,6 +748,9 @@ func ValidatePayload(env *Envelope) error {
 	// struct" contract.
 	if isJSONNull(env.Payload) {
 		return fmt.Errorf("validate %s: payload must be an object, got null", env.Kind)
+	}
+	if ingest, ok := ingestPayloadTypes[env.Kind]; ok {
+		expected = ingest
 	}
 	dst := reflect.New(expected).Interface() // *P
 	if err := json.Unmarshal(env.Payload, dst); err != nil {

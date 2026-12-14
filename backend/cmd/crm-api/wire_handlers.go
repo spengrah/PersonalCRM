@@ -28,10 +28,14 @@ type coreHandlers struct {
 	ContactMethod     *handlers.ContactMethodHandler
 	Household         *handlers.HouseholdHandler
 
-	// ContactMethods and Households are the services behind ContactMethod
-	// and Household, which the MCP contact tools call too.
-	ContactMethods *service.ContactMethodService
-	Households     *service.HouseholdService
+	// The services behind ContactMethod, Household, Note and Interaction,
+	// which the MCP tools call too. ManualInteractions is nil in
+	// interaction-mode off.
+	ContactMethods     *service.ContactMethodService
+	Households         *service.HouseholdService
+	Notes              *service.NoteService
+	InteractionContent *service.InteractionContentService
+	ManualInteractions *service.ManualInteractionHandler
 }
 
 // buildCoreHandlers constructs the contact / note / interaction / interaction
@@ -88,19 +92,22 @@ func buildCoreHandlers(
 	householdService := service.NewHouseholdService(database, contactService, accelerated.GetCurrentTime)
 
 	return coreHandlers{
-		Contact:           handlers.NewContactHandler(contactService),
-		Note:              handlers.NewNoteHandler(noteService),
-		Interaction:       handlers.NewInteractionHandler(manualHandler, contentService),
-		Correction:        handlers.NewInteractionCorrectionHandler(correctionService),
-		TimelineAssertion: handlers.NewTimelineAssertionHandler(service.NewTimelineAssertionService(contentService, graph.GraphAssertion)),
-		AllInteractions:   handlers.NewAllInteractionsHandler(contentService),
-		Thread:            handlers.NewThreadHandler(threads),
-		Judgment:          handlers.NewJudgmentHandler(judgments),
-		System:            handlers.NewSystemHandler(contactRepo, cfg.Runtime),
-		Rematch:           handlers.NewRematchHandler(rematchService, contactService),
-		ContactMethod:     handlers.NewContactMethodHandler(contactMethodService),
-		Household:         handlers.NewHouseholdHandler(householdService),
-		ContactMethods:    contactMethodService,
-		Households:        householdService,
+		Contact:            handlers.NewContactHandler(contactService),
+		Note:               handlers.NewNoteHandler(noteService),
+		Interaction:        handlers.NewInteractionHandler(manualHandler, contentService),
+		Correction:         handlers.NewInteractionCorrectionHandler(correctionService),
+		TimelineAssertion:  handlers.NewTimelineAssertionHandler(service.NewTimelineAssertionService(contentService, graph.GraphAssertion)),
+		AllInteractions:    handlers.NewAllInteractionsHandler(contentService),
+		Thread:             handlers.NewThreadHandler(threads),
+		Judgment:           handlers.NewJudgmentHandler(judgments),
+		System:             handlers.NewSystemHandler(contactRepo, cfg.Runtime),
+		Rematch:            handlers.NewRematchHandler(rematchService, contactService),
+		ContactMethod:      handlers.NewContactMethodHandler(contactMethodService),
+		Household:          handlers.NewHouseholdHandler(householdService),
+		ContactMethods:     contactMethodService,
+		Households:         householdService,
+		Notes:              noteService,
+		InteractionContent: contentService,
+		ManualInteractions: manualHandler,
 	}
 }

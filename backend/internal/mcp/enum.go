@@ -49,13 +49,13 @@ const (
 	FieldAssertionState = "state"
 
 	// The fields of EntityHousehold.
-	FieldHouseholdEnvelopeName = "envelope_name"
-	FieldHouseholdAddress1     = "address_1"
-	FieldHouseholdAddress2     = "address_2"
-	FieldHouseholdCity         = "city"
-	FieldHouseholdState        = "state"
-	FieldHouseholdZip          = "zip"
-	FieldHouseholdCountry      = "country"
+	FieldHouseholdEnvelopeName = service.HouseholdFieldEnvelopeName
+	FieldHouseholdAddress1     = service.HouseholdFieldAddress1
+	FieldHouseholdAddress2     = service.HouseholdFieldAddress2
+	FieldHouseholdCity         = service.HouseholdFieldCity
+	FieldHouseholdState        = service.HouseholdFieldState
+	FieldHouseholdZip          = service.HouseholdFieldZip
+	FieldHouseholdCountry      = service.HouseholdFieldCountry
 
 	// FieldHouseholdMemberHouseholdID is the field of EntityHouseholdMember,
 	// whose entity id is the contact's id. Its previous value is the
@@ -64,7 +64,7 @@ const (
 
 	// The fields of EntityHolidayCard, whose entity id is the household's id.
 	// Previous and current values are {"year": <year>, "value": <bool or null>}.
-	FieldHolidayCardSending  = "sending"
-	FieldHolidayCardSent     = "sent"
-	FieldHolidayCardReceived = "received"
+	FieldHolidayCardSending  = service.CardFieldSending
+	FieldHolidayCardSent     = service.CardFieldSent
+	FieldHolidayCardReceived = service.CardFieldReceived
 )

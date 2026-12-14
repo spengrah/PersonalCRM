@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,15 +30,15 @@ func TestListCallsFilters(t *testing.T) {
 	a, b, reader := srv.Agent(t), srv.Agent(t, "calls:read"), srv.Agent(t, "calls:read")
 	labels := map[uuid.UUID]string{a.ID: "a", b.ID: "b", reader.ID: "reader"}
 
-	aSession := a.Session(t)
-	callTool(t, aSession, "send_feedback", `{"intent":"report","request_id":"a-1","text":"A gap."}`)
-	_, err := aSession.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "no_such_tool", Arguments: json.RawMessage(`{"intent":"try"}`)})
+	aSession := a.Client(t)
+	aSession.OK(t, "send_feedback", `{"intent":"report","request_id":"a-1","text":"A gap."}`, &struct{}{})
+	_, err := aSession.Do(t.Context(), "no_such_tool", `{"intent":"try"}`)
 	require.Error(t, err)
-	bSession := b.Session(t)
-	callTool(t, bSession, "send_feedback", `{"intent":"report","request_id":"b-1","text":"Another gap."}`)
-	callTool(t, bSession, "list_calls", `{"intent":"look"}`)
+	bSession := b.Client(t)
+	bSession.OK(t, "send_feedback", `{"intent":"report","request_id":"b-1","text":"Another gap."}`, &struct{}{})
+	bSession.OK(t, "list_calls", `{"intent":"look"}`, &struct{}{})
 
-	session := reader.Session(t)
+	session := reader.Client(t)
 	// listed names each call of a page by its agent, tool and outcome. It
 	// leaves out the reader's own calls, which each case adds to.
 	listed := func(t *testing.T, filter string) []string {
@@ -78,9 +77,7 @@ func TestListCallsFilters(t *testing.T) {
 
 	t.Run("a filter on another field", func(t *testing.T) {
 		// spec: MCP-030.list-filters
-		_, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{
-			Name: "list_calls", Arguments: json.RawMessage(`{"intent":"audit","intent_contains":"report"}`),
-		})
+		_, err := session.Do(t.Context(), "list_calls", `{"intent":"audit","intent_contains":"report"}`)
 		var rpcErr *jsonrpc.Error
 		require.ErrorAs(t, err, &rpcErr)
 		assert.EqualValues(t, jsonrpc.CodeInvalidParams, rpcErr.Code)
@@ -111,7 +108,7 @@ func TestListCallsPages(t *testing.T) {
 	// Newest first is created_at descending, then id descending.
 	slices.SortFunc(stored, func(x, y uuid.UUID) int { return -bytes.Compare(x[:], y[:]) })
 
-	session := srv.Agent(t, "calls:read").Session(t)
+	session := srv.Agent(t, "calls:read").Client(t)
 	filter := `"intent":"audit","agent_id":"` + agent.ID.String() + `"`
 
 	t.Run("no limit", func(t *testing.T) {
@@ -154,15 +151,15 @@ func TestListCallsPages(t *testing.T) {
 func TestListCallsItems(t *testing.T) {
 	t.Parallel()
 	_, srv := newServer(t, overwriteTool())
-	reader := srv.Agent(t, "calls:read").Session(t)
+	reader := srv.Agent(t, "calls:read").Client(t)
 	agent := srv.Agent(t, "crm:read", "crm:write")
-	session := agent.Session(t)
+	session := agent.Client(t)
 	contact := uuid.New().String()
 	long := strings.Repeat("é", 2500)
 	// Each call runs in its own transaction, so each gets its own created_at.
 	for i, current := range []string{"B", "C", long} {
-		callTool(t, session, "overwrite", `{"intent":"rename","request_id":"ow-`+strconv.Itoa(i+1)+
-			`","contact_id":"`+contact+`","previous":"A","current":"`+current+`"}`)
+		session.OK(t, "overwrite", `{"intent":"rename","request_id":"ow-`+strconv.Itoa(i+1)+
+			`","contact_id":"`+contact+`","previous":"A","current":"`+current+`"}`, &struct{}{})
 	}
 
 	page := listCalls(t, reader, `{"intent":"audit","agent_id":"`+agent.ID.String()+`"}`)
@@ -216,7 +213,7 @@ func TestListCallsItems(t *testing.T) {
 func TestListCallsTruncatesLongText(t *testing.T) {
 	t.Parallel()
 	_, srv := newServer(t)
-	reader := srv.Agent(t, "calls:read").Session(t)
+	reader := srv.Agent(t, "calls:read").Client(t)
 	long := strings.Repeat("é", 2500)
 	cut := &mcp.Text{Text: strings.Repeat("é", 2000), Truncated: true}
 
@@ -232,7 +229,7 @@ func TestListCallsTruncatesLongText(t *testing.T) {
 	t.Run("arguments over 2,000 characters", func(t *testing.T) {
 		// spec: MCP-030.get-whole
 		agent := srv.Agent(t)
-		callTool(t, agent.Session(t), "send_feedback", `{"intent":"report","request_id":"long-1","text":"`+long+`"}`)
+		agent.Client(t).OK(t, "send_feedback", `{"intent":"report","request_id":"long-1","text":"`+long+`"}`, &struct{}{})
 		item, whole := only(t, agent)
 		require.NotNil(t, item.Arguments)
 		assert.True(t, item.Arguments.Truncated)
@@ -243,9 +240,7 @@ func TestListCallsTruncatesLongText(t *testing.T) {
 	t.Run("a malformed call's intent over 2,000 characters", func(t *testing.T) {
 		// spec: MCP-030.get-whole
 		agent := srv.Agent(t)
-		_, err := agent.Session(t).CallTool(t.Context(), &sdkmcp.CallToolParams{
-			Name: "send_feedback", Arguments: json.RawMessage(`{"intent":"` + long + `","request_id":"long-2","text":"x"}`),
-		})
+		_, err := agent.Client(t).Do(t.Context(), "send_feedback", `{"intent":"`+long+`","request_id":"long-2","text":"x"}`)
 		require.Error(t, err)
 		item, whole := only(t, agent)
 		assert.Equal(t, "malformed", item.Outcome)
@@ -256,9 +251,7 @@ func TestListCallsTruncatesLongText(t *testing.T) {
 
 	t.Run("a denied call's tool name over 2,000 characters", func(t *testing.T) {
 		agent := srv.Agent(t)
-		_, err := agent.Session(t).CallTool(t.Context(), &sdkmcp.CallToolParams{
-			Name: long, Arguments: json.RawMessage(`{"intent":"try"}`),
-		})
+		_, err := agent.Client(t).Do(t.Context(), long, `{"intent":"try"}`)
 		require.Error(t, err)
 		item, _ := only(t, agent)
 		assert.Equal(t, "denied", item.Outcome)
