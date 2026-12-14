@@ -188,7 +188,7 @@ export function BirthdaysTab() {
   const pastBirthdays = birthdayInfos.filter(info => info.isPastThisYear)
 
   return (
-    <div className="max-w-4xl">
+    <div className="mx-auto max-w-4xl">
       {/* Header */}
       <div className="mb-8">
         <div className="flex items-center space-x-3 mb-2">
