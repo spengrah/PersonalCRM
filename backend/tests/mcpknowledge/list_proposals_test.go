@@ -3,6 +3,7 @@
 package mcpknowledge
 
 import (
+	"bytes"
 	"fmt"
 	"testing"
 	"time"
@@ -124,6 +125,41 @@ func TestListProposals(t *testing.T) {
 		require.NotNil(t, replaced.Subject, "a replaced edge of two other contacts names both")
 		assert.ElementsMatch(t, []uuid.UUID{partner, partnersPartner}, []uuid.UUID{*replaced.Subject.ContactID, *replaced.Object.ContactID})
 	})
+
+	// The store keeps a partner_of edge with its ends in UUID order, so the
+	// deleted end is its subject in one case and its object in the other.
+	for _, order := range []struct {
+		name         string
+		deletedFirst bool
+	}{{"first", true}, {"last", false}} {
+		t.Run("a partner_of proposal over the proposed partner's partner since deleted, stored "+order.name+": the replaced edge names the proposed partner as its subject", func(t *testing.T) {
+			// spec: MCP-020.list-evidence
+			t.Parallel()
+			c, partner, deleted := f.seed(t), f.seed(t), f.seed(t)
+			if (bytes.Compare(deleted[:], partner[:]) < 0) != order.deletedFirst {
+				partner, deleted = deleted, partner
+			}
+			edge := f.assertFact(t, partner, `"predicate":"partner_of","object_contact_id":"`+deleted.String()+`"`)
+			f.ok(t, "review_proposal", reviewArgs(edge.ID, `"accept":true,`+replaces()), &asserted{})
+			gone, err := f.h.ContactService().GetContact(f.ctx, deleted)
+			require.NoError(t, err)
+			require.NoError(t, f.h.ContactService().DeleteContact(f.ctx, deleted))
+			proposal := f.assertFact(t, c, `"predicate":"partner_of","object_contact_id":"`+partner.String()+`"`)
+
+			result, isError := f.call(t, "list_proposals", `{"intent":"review what is pending","limit":25,"contact_id":"`+c.String()+`"}`)
+			require.False(t, isError, result)
+			assert.NotContains(t, result, gone.FullName, "the deleted contact is not named")
+			assert.NotContains(t, result, deleted.String(), "the deleted contact is not named")
+			got := f.proposalAbout(t, c, proposal.ID)
+			assert.Equal(t, &partner, got.Object.ContactID, "the proposal names the proposed partner as its object")
+			require.Len(t, got.Replaces, 1)
+			replaced := got.Replaces[0]
+			assert.Equal(t, edge.ID, replaced.ID)
+			require.NotNil(t, replaced.Subject, "an omitted subject would read as the contact, making the replaced edge the proposed one")
+			assert.Equal(t, &partner, replaced.Subject.ContactID)
+			assert.Nil(t, replaced.Object)
+		})
+	}
 
 	t.Run("a multi-valued proposal replaces nothing", func(t *testing.T) {
 		// spec: MCP-020.list-evidence

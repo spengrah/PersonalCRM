@@ -5,6 +5,7 @@ package mcpknowledge
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -42,14 +43,18 @@ func TestAssertionChanges(t *testing.T) {
 	}
 	// requireStates requires the call's change rows to be exactly one per
 	// assertion in want, each holding that assertion's state before and after.
+	// Each row consumes its assertion, so a second row of one assertion fails
+	// even when the count matches.
 	requireStates := func(t *testing.T, call gotCall, want map[uuid.UUID][2]service.AssertionState) {
 		t.Helper()
 		require.Len(t, call.Changes, len(want))
+		unmatched := maps.Clone(want)
 		for _, c := range call.Changes {
 			assert.Equal(t, string(mcp.EntityAssertion), c.Entity)
 			assert.Equal(t, mcp.FieldAssertionState, c.Field)
-			states, ok := want[c.EntityID]
-			require.True(t, ok, "a change row of assertion %s", c.EntityID)
+			states, ok := unmatched[c.EntityID]
+			require.True(t, ok, "one change row of assertion %s", c.EntityID)
+			delete(unmatched, c.EntityID)
 			assert.JSONEq(t, stateJSON(t, states[0]), stateJSON(t, c.Previous), "previous state of %s", c.EntityID)
 			assert.JSONEq(t, stateJSON(t, states[1]), stateJSON(t, c.Current), "current state of %s", c.EntityID)
 		}

@@ -19,13 +19,15 @@ type fact struct {
 	ID        uuid.UUID `json:"id"`
 	Predicate string    `json:"predicate"`
 	// Subject is set only for an edge that names neither end as the contact,
-	// as a replaced partner_of of the proposed partner can.
+	// as a replaced partner_of of the proposed partner can. An omitted
+	// subject means the contact, so a deleted end is left out only as the
+	// object.
 	Subject *node `json:"subject,omitempty"`
 	// Value is a text value as mcp.Text, a number, true or false, or a date
 	// as YYYY-MM-DD.
 	Value any `json:"value,omitempty"`
-	// Object is an edge's other end; Subject and Object are nil for an end
-	// that was deleted, which no tool names (KNW-019).
+	// Object is an edge's other end, nil when that end was deleted, which no
+	// tool names (KNW-019).
 	Object    *node   `json:"object,omitempty"`
 	ValidFrom *string `json:"valid_from,omitempty"`
 	ValidTo   *string `json:"valid_to,omitempty"`
@@ -76,6 +78,11 @@ func toFact(side uuid.UUID, a *repository.Assertion, p pairing, labels map[uuid.
 		}
 	case a.ObjectNodeID != nil:
 		out.Subject, out.Object = label(a.SubjectNodeID), label(*a.ObjectNodeID)
+		// A symmetric edge's ends are unordered, so its live end is the
+		// subject: an omitted subject reads as the contact.
+		if p.symmetric && out.Subject == nil {
+			out.Subject, out.Object = out.Object, nil
+		}
 	case a.ValueText != nil:
 		out.Value = mcp.ListText(*a.ValueText)
 	case a.ValueNum != nil:
