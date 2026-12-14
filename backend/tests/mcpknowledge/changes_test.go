@@ -64,7 +64,7 @@ func TestAssertionChanges(t *testing.T) {
 	dated := `"predicate":"job_title","value":"Engineer","valid_from":"2024-01-01","valid_to":"` + fmt.Sprintf("%d-01-01", accelerated.GetCurrentTime().UTC().Year()+5) + `"`
 
 	t.Run("an assertion superseding another", func(t *testing.T) {
-		// spec: MCP-027.kinds, MCP-027.same-transaction
+		// spec: MCP-027.kinds
 		t.Parallel()
 		f := f.own(t)
 		c := f.seed(t)
@@ -81,7 +81,7 @@ func TestAssertionChanges(t *testing.T) {
 	})
 
 	t.Run("an acceptance that supersedes", func(t *testing.T) {
-		// spec: MCP-027.kinds, MCP-027.same-transaction
+		// spec: MCP-027.kinds
 		t.Parallel()
 		f := f.own(t)
 		c := f.seed(t)

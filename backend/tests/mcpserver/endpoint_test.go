@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"personal-crm/backend/internal/db"
+	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/synthetic"
 
 	"github.com/jackc/pgx/v5"
@@ -158,8 +159,9 @@ func tracedDatabase(t *testing.T, h *synthetic.Harness, rec *queryRecorder) *db.
 // TestRequestDeadline observes, through POST /mcp, that a request's
 // 30-second deadline starts before its credential is looked up, so a wait
 // for the lookup counts against it: the lookup and every query the call
-// makes after it run under one deadline, at most 30 seconds after the
-// lookup began.
+// makes after it run within one deadline, at most 30 seconds after the
+// lookup began. The call's work runs under the deadline less
+// mcp.RecordReserve, so its call row is written in the time that remains.
 func TestRequestDeadline(t *testing.T) {
 	// spec: MCP-038.body-and-deadline
 	t.Parallel()
@@ -180,8 +182,10 @@ func TestRequestDeadline(t *testing.T) {
 	const deadline = 30 * time.Second // MCP-038.body-and-deadline
 	assert.False(t, lookup.deadline.Before(sent.Add(deadline)), "the deadline is at least 30 seconds")
 	assert.False(t, lookup.deadline.After(lookup.start.Add(deadline)), "the deadline is at most 30 seconds and started before the lookup's wait")
+	work := lookup.deadline.Add(-mcp.RecordReserve)
 	for _, q := range queries[1:] {
 		require.True(t, q.hasDeadline, q.name)
-		assert.True(t, q.deadline.Equal(lookup.deadline), "%s runs under the deadline the lookup ran under", q.name)
+		assert.True(t, q.deadline.Equal(lookup.deadline) || q.deadline.Equal(work),
+			"%s runs under the deadline the lookup ran under, or under the call's work deadline RecordReserve before it", q.name)
 	}
 }

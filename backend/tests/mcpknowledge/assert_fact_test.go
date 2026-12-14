@@ -92,6 +92,30 @@ func TestAssertFactPredicates(t *testing.T) {
 		})
 	}
 
+	// The store keys an assertion by its value and an entity by its label in
+	// indexes whose entries hold at most 2,704 bytes. Characters of four bytes
+	// each make the longest text the check accepts the largest the store
+	// receives.
+	longest := strings.Repeat("𝄞", 500)
+	for _, tc := range []struct {
+		name, fields string
+	}{
+		{"an occurrence value", `"predicate":"occurrence","occurred_on":"2026-03-01","value":`},
+		{"a label", `"predicate":"works_at","label":`},
+	} {
+		t.Run(tc.name+" of 500 characters is stored, and of 501 refused", func(t *testing.T) {
+			// spec: MCP-017.predicates-offered, MCP-007.is-error-result
+			t.Parallel()
+			c := f.seed(t)
+			f.assertFact(t, c, tc.fields+jsonString(longest))
+			before := f.count(t, c)
+			message := f.refused(t, "assert_fact", factArgs(c, tc.fields+jsonString(longest+"x")))
+			assert.Contains(t, message, "500 characters")
+			assert.Contains(t, message, "note", "the refusal says where the detail goes")
+			assert.Equal(t, before, f.count(t, c), "nothing is asserted")
+		})
+	}
+
 	t.Run("a soft-deleted subject contact", func(t *testing.T) {
 		// spec: MCP-017.predicates-offered
 		t.Parallel()

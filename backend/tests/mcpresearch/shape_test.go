@@ -104,6 +104,28 @@ func TestShapeRefusals(t *testing.T) {
 		assert.Equal(t, "malformed", g.lastCall(t).Outcome)
 		assert.Empty(t, g.holders(t, repository.ContactMethodEmail, valid), "the valid operation did not run")
 	})
+
+	// The store cannot hold a text value or a label much longer than the 500
+	// characters the shared fact check accepts.
+	tooLong := jsonString(strings.Repeat("x", 501))
+	for _, tc := range []struct {
+		name, fact string
+	}{
+		{"an occurrence value of 501 characters", `{"predicate":"occurrence","occurred_on":"2026-03-01","value":` + tooLong + `}`},
+		{"a works_at label of 501 characters", `{"predicate":"works_at","label":` + tooLong + `}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// spec: MCP-022.shape-only
+			t.Parallel()
+			g := f.own(t)
+			sh := withFacts(tc.fact)()
+			message := g.rejected(t, "submit_research", args(uuid.NewString(), sh.members))
+			assert.Contains(t, message, "500 characters")
+			assert.Contains(t, message, "note", "the refusal says where the detail goes")
+			assert.Equal(t, "malformed", g.lastCall(t).Outcome)
+			assert.Zero(t, g.namesakes(t, sh.name), "no contact has the submitted name")
+		})
+	}
 }
 
 // TestShapeRefusalIgnoresTheCRM observes one malformed submission refused

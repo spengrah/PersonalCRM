@@ -188,11 +188,15 @@ func TestSetHolidayCard(t *testing.T) {
 	})
 }
 
-// assertNamesFieldValue asserts that a refusal names field and value, each as
-// a whole word, whatever wording joins them, so that the message tells the
-// agent which field to set to what.
+// assertNamesFieldValue asserts that a refusal's corrective instruction
+// names field together with value: the field, then the value, joined by a
+// colon, an equals sign or "to", each name optionally quoted, as in
+// "sent: false" or "set sent to false". Wording around the pair is free,
+// and a field or a value named elsewhere in the message does not satisfy
+// it.
 func assertNamesFieldValue(t *testing.T, text, field, value string) {
 	t.Helper()
-	assert.Regexp(t, regexp.MustCompile(`\b`+regexp.QuoteMeta(field)+`\b`), text, "the refusal names the field")
-	assert.Regexp(t, regexp.MustCompile(`\b`+regexp.QuoteMeta(value)+`\b`), text, "the refusal names the value")
+	quote := "[`\"']?"
+	pair := regexp.MustCompile(`\b` + regexp.QuoteMeta(field) + `\b` + quote + `\s*(?::|=|\sto\s)\s*` + quote + regexp.QuoteMeta(value) + `\b`)
+	assert.Regexp(t, pair, text, "the refusal tells the agent to set %s to %s", field, value)
 }

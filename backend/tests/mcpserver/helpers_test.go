@@ -200,3 +200,38 @@ func (f *fixture) calls(t *testing.T, a *agent) []repository.MCPCall {
 	require.NoError(t, err)
 	return rows
 }
+
+// listedTool is a tool of the assembled registry as tools/list gives it to an
+// agent, and that agent's session.
+type listedTool struct {
+	*sdkmcp.Tool
+	session *sdkmcp.ClientSession
+}
+
+// everyTool lists the registry mcpserver.Tools assembles through two agents
+// that list the whole registry between them: one holding crm:read,
+// crm:write, messages:read and calls:read, and one holding research:submit,
+// which a valid set holds alone. It returns each tool each agent lists, so
+// a tool both list comes twice, and requires that every declared tool is
+// listed. A grant change that alters which tools an agent lists is made here
+// alone.
+func everyTool(t *testing.T, f *fixture) []listedTool {
+	t.Helper()
+	writer := f.agent(t, string(mcp.PermissionCRMRead), string(mcp.PermissionCRMWrite), string(mcp.PermissionMessagesRead), string(mcp.PermissionCallsRead))
+	researcher := f.agent(t, string(mcp.PermissionResearchSubmit))
+	var out []listedTool
+	listed := map[string]bool{}
+	for _, a := range []*agent{writer, researcher} {
+		session := f.session(t, a.token)
+		tools, err := session.ListTools(t.Context(), nil)
+		require.NoError(t, err)
+		for _, tool := range tools.Tools {
+			listed[tool.Name] = true
+			out = append(out, listedTool{Tool: tool, session: session})
+		}
+	}
+	for _, d := range mcp.Declarations(mcpserver.Tools(f.deps)) {
+		require.True(t, listed[d.Name], "%s was listed", d.Name)
+	}
+	return out
+}

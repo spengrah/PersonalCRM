@@ -97,6 +97,17 @@ func TestCreateContact(t *testing.T) {
 		assert.Equal(t, c.FullName, f.stored(t, c.ID).FullName)
 	})
 
+	t.Run("a full_name of only whitespace", func(t *testing.T) {
+		// spec: MCP-014.create-rules, MCP-014.no-clearing
+		blank := "   "
+		text := f.Refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"`+blank+`"}`)
+		assert.Contains(t, text, "whitespace")
+		c := f.seed(t)
+		f.Refused(t, "update_contact", `{"intent":"fix a name","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","full_name":"`+blank+`"}`)
+		f.Refused(t, "update_contact", `{"intent":"fix a name","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","full_name":"\t\n"}`)
+		assert.Equal(t, c.FullName, f.stored(t, c.ID).FullName, "the stored name survives")
+	})
+
 	t.Run("create with an invalid method value", func(t *testing.T) {
 		// spec: MCP-014.create-rules, MCP-007.is-error-result
 		m := marker()

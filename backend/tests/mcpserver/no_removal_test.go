@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"personal-crm/backend/internal/mcp"
-	"personal-crm/backend/internal/mcpserver"
 	"personal-crm/backend/internal/service"
 
 	"github.com/google/uuid"
@@ -16,40 +14,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// callEveryTool calls every tool of the registry mcpserver.Tools assembles
-// with each argument set, each tool receiving the arguments its input schema
-// declares, and runs check after each call with the tool's name and the
-// argument set. Two agents, one holding every
-// permission research:submit admits beside it and one holding
-// research:submit, list the whole registry between them.
+// callEveryTool calls every tool everyTool lists with each argument set,
+// each tool receiving the arguments its input schema declares, and runs
+// check after each call with the tool's name and the argument set.
 func callEveryTool(t *testing.T, f *fixture, argSets []map[string]any, check func(tool string, args map[string]any)) {
 	t.Helper()
-	writer := f.agent(t, string(mcp.PermissionCRMRead), string(mcp.PermissionCRMWrite), string(mcp.PermissionMessagesRead), string(mcp.PermissionCallsRead))
-	researcher := f.agent(t, string(mcp.PermissionResearchSubmit))
-	listed := map[string]bool{}
-	for _, a := range []*agent{writer, researcher} {
-		session := f.session(t, a.token)
-		tools, err := session.ListTools(t.Context(), nil)
-		require.NoError(t, err)
-		for _, tool := range tools.Tools {
-			listed[tool.Name] = true
-			for _, args := range argSets {
-				args["request_id"] = uuid.NewString()
-				// The server answers each call: a result, or a JSON-RPC
-				// error when the arguments do not suit the tool. A call the
-				// server never answered would prove nothing.
-				res, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool.Name, Arguments: declared(t, tool, args)})
-				if err != nil {
-					requireRPCError(t, err)
-				} else {
-					require.NotNil(t, res, tool.Name)
-				}
-				check(tool.Name, args)
+	for _, tool := range everyTool(t, f) {
+		for _, args := range argSets {
+			args["request_id"] = uuid.NewString()
+			// The server answers each call: a result, or a JSON-RPC
+			// error when the arguments do not suit the tool. A call the
+			// server never answered would prove nothing.
+			res, err := tool.session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool.Name, Arguments: declared(t, tool.Tool, args)})
+			if err != nil {
+				requireRPCError(t, err)
+			} else {
+				require.NotNil(t, res, tool.Name)
 			}
+			check(tool.Name, args)
 		}
-	}
-	for _, d := range mcp.Declarations(mcpserver.Tools(f.deps)) {
-		assert.True(t, listed[d.Name], "%s was called", d.Name)
 	}
 }
 

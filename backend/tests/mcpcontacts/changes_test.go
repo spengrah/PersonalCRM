@@ -44,7 +44,7 @@ func TestOverwriteChanges(t *testing.T) {
 	}
 
 	t.Run("name", func(t *testing.T) {
-		// spec: MCP-014.patch-not-replace, MCP-027.same-transaction, MCP-027.kinds
+		// spec: MCP-014.patch-not-replace, MCP-027.kinds
 		c := f.seed(t)
 		call := update(t, c.ID, `"full_name":"Renamed Example"`)
 		assert.Equal(t, []mcptest.Change{{
@@ -54,7 +54,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("cadence", func(t *testing.T) {
-		// spec: MCP-027.same-transaction, MCP-027.kinds
+		// spec: MCP-027.kinds
 		c := f.seed(t, factory.WithCadence("monthly"))
 		call := update(t, c.ID, `"cadence":"quarterly"`)
 		assert.Equal(t, []mcptest.Change{{
@@ -63,7 +63,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("both in one call", func(t *testing.T) {
-		// spec: MCP-027.same-transaction, MCP-027.kinds
+		// spec: MCP-027.kinds
 		c := f.seed(t)
 		call := update(t, c.ID, `"full_name":"Both Example","cadence":"weekly"`)
 		assert.ElementsMatch(t, []mcptest.Change{
@@ -93,7 +93,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("a method's value", func(t *testing.T) {
-		// spec: MCP-015.change, MCP-027.same-transaction, MCP-027.kinds
+		// spec: MCP-015.change, MCP-027.kinds
 		c := f.seed(t, factory.WithEmail())
 		email := methodOf(t, c, "email")
 		var got methodResult
@@ -106,7 +106,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("make primary", func(t *testing.T) {
-		// spec: MCP-015.change, MCP-027.same-transaction, MCP-027.kinds
+		// spec: MCP-015.change, MCP-027.kinds
 		c := f.seed(t, factory.WithEmail(), factory.WithPhone())
 		email, phone := methodOf(t, c, "email"), methodOf(t, c, "phone")
 		require.True(t, email.IsPrimary)

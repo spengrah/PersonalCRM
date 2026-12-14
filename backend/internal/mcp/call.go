@@ -166,34 +166,40 @@ func (p *pipeline) reject(ctx context.Context, c *call, r *rejection) (*sdkmcp.C
 }
 
 // run takes an admitted call through schema validation, the tool's own
-// check, and its read or write path.
-func (p *pipeline) run(ctx context.Context, c *call, t Tool) (*sdkmcp.CallToolResult, error) {
+// check, and its read or write path. ctx carries the request's deadline, and
+// every call row is written under it. The call's work runs under
+// workDeadline, which ends RecordReserve earlier, so a call whose work runs
+// out of time still writes its row.
+func (p *pipeline) run(ctx context.Context, workDeadline time.Time, c *call, t Tool) (*sdkmcp.CallToolResult, error) {
+	work, cancel := context.WithDeadline(ctx, workDeadline)
+	defer cancel()
 	if c.digest == nil {
 		return p.reject(ctx, c, malformed(fmt.Sprintf("arguments of %s must be a JSON object", t.name)))
 	}
 	if err := validateArguments(t.validate, c.args); err != nil {
 		return p.reject(ctx, c, malformed(fmt.Sprintf("invalid arguments for %s: %v", t.name, err)))
 	}
-	if r := t.shapeRejection(ctx, c.args, "invalid arguments for "+t.name, ""); r != nil {
+	if r := t.shapeRejection(work, c.args, "invalid arguments for "+t.name, ""); r != nil {
 		return p.reject(ctx, c, r)
 	}
 	if t.check != nil {
-		if r := t.check(ctx, c.caller, c.args); r != nil {
+		if r := t.check(work, c.caller, c.args); r != nil {
 			return p.reject(ctx, c, r)
 		}
 	}
 	if t.read != nil {
-		return p.runRead(ctx, c, t)
+		return p.runRead(ctx, work, c, t)
 	}
-	return p.runWrite(ctx, c, t)
+	return p.runWrite(ctx, work, c, t)
 }
 
-// runRead runs a read handler, then writes the call's row in its own
-// statement before the answer leaves the server. A read's result is encoded
-// as it is, not canonicalized: no replay compares it, and canonical JSON
-// would round a number a stored JSON value holds beyond float64's precision.
-func (p *pipeline) runRead(ctx context.Context, c *call, t Tool) (*sdkmcp.CallToolResult, error) {
-	out, err := t.read(ctx, ReadEnv{CallID: c.id, AgentID: c.caller.AgentID}, c.args)
+// runRead runs a read handler under work, then writes the call's row under
+// ctx, in its own statement, before the answer leaves the server. A read's
+// result is encoded as it is, not canonicalized: no replay compares it, and
+// canonical JSON would round a number a stored JSON value holds beyond
+// float64's precision.
+func (p *pipeline) runRead(ctx, work context.Context, c *call, t Tool) (*sdkmcp.CallToolResult, error) {
+	out, err := t.read(work, ReadEnv{CallID: c.id, AgentID: c.caller.AgentID}, c.args)
 	var result json.RawMessage
 	if err == nil {
 		result, err = json.Marshal(out)
@@ -297,11 +303,11 @@ type committed struct {
 }
 
 // runWrite runs a write in one transaction under its request-id lock. A
-// handler error, or a failure before the handler finished, rolls the
-// transaction back and records tool_error in its own statement, so the
-// request id stays unclaimed.
-func (p *pipeline) runWrite(ctx context.Context, c *call, t Tool) (*sdkmcp.CallToolResult, error) {
-	done, err := p.writeTx(ctx, c, t)
+// handler error, or a failure before the handler finished, its work running
+// out of time among them, rolls the transaction back and records tool_error
+// under ctx in its own statement, so the request id stays unclaimed.
+func (p *pipeline) runWrite(ctx, work context.Context, c *call, t Tool) (*sdkmcp.CallToolResult, error) {
+	done, err := p.writeTx(ctx, work, c, t)
 	if err != nil {
 		row, message := c.failure(err)
 		row.Result = mustJSON(map[string]string{"error": message})
@@ -314,19 +320,20 @@ func (p *pipeline) runWrite(ctx context.Context, c *call, t Tool) (*sdkmcp.CallT
 }
 
 // writeTx returns an error when the write must be recorded tool_error, and
-// otherwise the committed answer.
-func (p *pipeline) writeTx(ctx context.Context, c *call, t Tool) (committed, error) {
-	tx, err := p.deps.Database.Pool.Begin(ctx)
+// otherwise the committed answer. The lock, the replay check and the handler
+// run under work; the rows and the commit are written under ctx.
+func (p *pipeline) writeTx(ctx, work context.Context, c *call, t Tool) (committed, error) {
+	tx, err := p.deps.Database.Pool.Begin(work)
 	if err != nil {
 		return committed{}, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
 	requestID := *c.requestID // the schema requires it of every write
-	if err := p.deps.Calls.LockRequestTx(ctx, tx, c.caller.AgentID, requestID); err != nil {
+	if err := p.deps.Calls.LockRequestTx(work, tx, c.caller.AgentID, requestID); err != nil {
 		return committed{}, fmt.Errorf("lock request id: %w", err)
 	}
-	prior, err := p.deps.Calls.FindOKCallTx(ctx, tx, c.caller.AgentID, requestID)
+	prior, err := p.deps.Calls.FindOKCallTx(work, tx, c.caller.AgentID, requestID)
 	if err != nil {
 		return committed{}, fmt.Errorf("find request id: %w", err)
 	}
@@ -335,7 +342,7 @@ func (p *pipeline) writeTx(ctx context.Context, c *call, t Tool) (committed, err
 	}
 
 	w := &writeScope{tx: tx, caller: c.caller}
-	out, err := t.write(ctx, w, c.id, c.args)
+	out, err := t.write(work, w, c.id, c.args)
 	if err != nil {
 		return committed{}, err
 	}

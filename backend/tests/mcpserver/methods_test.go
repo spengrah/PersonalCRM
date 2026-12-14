@@ -68,9 +68,7 @@ func (f *fixture) methods(t *testing.T, contactID uuid.UUID) []methodState {
 // TestNoToolRemovesAMethod observes, for every tool of the registry
 // mcpserver.Tools assembles, that a call asking it to remove a contact's
 // method or clear its primary leaves every method and the primary as they
-// were. Two agents, one holding every permission research:submit admits
-// beside it and one holding research:submit, list the whole registry
-// between them.
+// were.
 //
 // spec: MCP-015.no-removal
 func TestNoToolRemovesAMethod(t *testing.T) {

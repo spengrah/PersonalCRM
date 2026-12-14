@@ -5,9 +5,6 @@ package mcpserver
 import (
 	"testing"
 
-	"personal-crm/backend/internal/mcp"
-	"personal-crm/backend/internal/mcpserver"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -56,41 +53,31 @@ var wantAnnotations = map[string]annotation{
 }
 
 // TestToolAnnotations observes, for every tool of the registry
-// mcpserver.Tools assembles, the annotations tools/list gives it. Two
-// agents, one holding every permission research:submit admits beside it and
-// one holding research:submit, list the whole registry between them.
+// mcpserver.Tools assembles, the annotations tools/list gives it, and that
+// the registry and the table name the same tools.
 //
 // spec: MCP-037.read-only-hint, MCP-037.additive-not-destructive, MCP-037.overwrite-destructive
 func TestToolAnnotations(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	writer := f.agent(t, string(mcp.PermissionCRMRead), string(mcp.PermissionCRMWrite), string(mcp.PermissionMessagesRead), string(mcp.PermissionCallsRead))
-	researcher := f.agent(t, string(mcp.PermissionResearchSubmit))
 
 	listed := map[string]bool{}
-	for _, a := range []*agent{writer, researcher} {
-		tools, err := f.session(t, a.token).ListTools(t.Context(), nil)
-		require.NoError(t, err)
-		for _, tool := range tools.Tools {
-			listed[tool.Name] = true
-			want, ok := wantAnnotations[tool.Name]
-			if !assert.True(t, ok, "%s is in the table", tool.Name) {
-				continue
-			}
-			require.NotNil(t, tool.Annotations, tool.Name)
-			switch want {
-			case readOnly:
-				assert.True(t, tool.Annotations.ReadOnlyHint, "%s carries readOnlyHint", tool.Name)
-			case additive, destructive:
-				assert.False(t, tool.Annotations.ReadOnlyHint, "%s carries no readOnlyHint", tool.Name)
-				if assert.NotNil(t, tool.Annotations.DestructiveHint, "%s carries destructiveHint", tool.Name) {
-					assert.Equal(t, want == destructive, *tool.Annotations.DestructiveHint, "%s destructiveHint", tool.Name)
-				}
+	for _, tool := range everyTool(t, f) {
+		listed[tool.Name] = true
+		want, ok := wantAnnotations[tool.Name]
+		if !assert.True(t, ok, "%s is in the table", tool.Name) {
+			continue
+		}
+		require.NotNil(t, tool.Annotations, tool.Name)
+		switch want {
+		case readOnly:
+			assert.True(t, tool.Annotations.ReadOnlyHint, "%s carries readOnlyHint", tool.Name)
+		case additive, destructive:
+			assert.False(t, tool.Annotations.ReadOnlyHint, "%s carries no readOnlyHint", tool.Name)
+			if assert.NotNil(t, tool.Annotations.DestructiveHint, "%s carries destructiveHint", tool.Name) {
+				assert.Equal(t, want == destructive, *tool.Annotations.DestructiveHint, "%s destructiveHint", tool.Name)
 			}
 		}
-	}
-	for _, d := range mcp.Declarations(mcpserver.Tools(f.deps)) {
-		assert.True(t, listed[d.Name], "%s was listed", d.Name)
 	}
 	for name := range wantAnnotations {
 		assert.True(t, listed[name], "%s, in the table, was listed", name)

@@ -46,7 +46,7 @@ CREATE TRIGGER research_test_fail_note BEFORE INSERT ON note FOR EACH ROW EXECUT
 	require.NoError(t, err)
 
 	t.Run("a match with one new identifier", func(t *testing.T) {
-		// spec: MCP-024.methods-added, MCP-024.note-inserted, MCP-024.one-transaction
+		// spec: MCP-024.methods-added, MCP-024.note-inserted
 		t.Parallel()
 		g := f.own(t)
 		name, email, phone := newName(), newEmail(), "+1"+newPhone()

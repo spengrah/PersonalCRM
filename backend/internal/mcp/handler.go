@@ -24,6 +24,11 @@ import (
 const (
 	maxRequestBody = 1 << 20
 	RequestTimeout = 30 * time.Second
+	// RecordReserve is the end of a request's deadline that a call's work
+	// cannot use: reading the body and running a tool end this long before
+	// the deadline, so a call whose work ran out of time still has time to
+	// write its call row (MCP-028.one-row-per-attempt).
+	RecordReserve = 5 * time.Second
 )
 
 // instructions is what the server tells every client about itself (spec
@@ -82,7 +87,9 @@ func NewHandler(deps HandlerDeps, tools []Tool) http.Handler {
 		deadline, _ := ctx.Deadline()
 		// The SDK reads the whole body before any method runs, and a read
 		// ignores the context: the connection's read deadline bounds it.
-		if err := http.NewResponseController(w).SetReadDeadline(deadline); err != nil {
+		// Reading the body is the call's work, so it ends RecordReserve
+		// before the request's deadline.
+		if err := http.NewResponseController(w).SetReadDeadline(deadline.Add(-RecordReserve)); err != nil {
 			logger.Warn().Err(err).Str("agent_id", caller.AgentID.String()).
 				Msg("mcp: the request body's read has no deadline")
 		}
@@ -127,12 +134,19 @@ func (b *receivedBody) whole() []byte {
 // requestState is what an HTTP request shares with the server built for it:
 // the request's deadline, which the SDK does not pass to the methods it
 // dispatches, whether any message was dispatched, and the JSON-RPC ids of
-// the tools/call requests dispatched.
+// the tools/call requests dispatched. A call row is written under deadline;
+// the call's work runs under workDeadline.
 type requestState struct {
 	deadline   time.Time
 	dispatched atomic.Bool
 	mu         sync.Mutex
 	calls      map[jsonrpc.ID]bool
+}
+
+// workDeadline is when a call's work must end: RecordReserve before the
+// request's deadline.
+func (s *requestState) workDeadline() time.Time {
+	return s.deadline.Add(-RecordReserve)
 }
 
 func (s *requestState) dispatchedCall(id jsonrpc.ID) bool {
@@ -241,7 +255,7 @@ func (p *pipeline) server(caller Caller, registry []Tool, state *requestState) *
 		}
 		admitted[t.name] = true
 		s.AddTool(t.sdkTool(), func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-			return p.run(ctx, newCall(caller, t.name, req.Params.Arguments), t)
+			return p.run(ctx, state.workDeadline(), newCall(caller, t.name, req.Params.Arguments), t)
 		})
 	}
 	s.AddReceivingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
