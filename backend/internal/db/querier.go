@@ -168,6 +168,14 @@ type Querier interface {
 	// local cursor cache on next heartbeat. Currently used only by the
 	// repository layer; no admin endpoint is wired to it yet.
 	BumpMacHostCursorEpoch(ctx context.Context, id uuid.UUID) (int64, error)
+	// Checks, in one atomic statement, that an assertion the caller read without a
+	// row lock still holds the state it read: status, confidence, trust tier and
+	// validity, the state a change report records (KNW-095). The SET changes
+	// nothing; the statement takes the row lock the caller's following writes to
+	// the row take anyway, so no other writer changes the row between this check
+	// and them. Zero rows means another writer changed the row since the read, and
+	// the caller reads it again.
+	ClaimAssertionState(ctx context.Context, arg ClaimAssertionStateParams) (int64, error)
 	// Race-safe conditional claim — mirror of ClaimMessagesMessages. No @source
 	// filter needed: id is the PK and globally unique; the caller already scoped to
 	// source when it listed the rows. Returns the IDs actually claimed so the engine

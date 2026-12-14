@@ -74,14 +74,14 @@ func TestCorrectionPredicateCatalog(t *testing.T) {
 		var a *repository.Assertion
 		e.inTx(t, func(tx pgx.Tx) error {
 			yes := true
-			var err error
-			a, err = e.asserts.AssertTx(e.ctx, tx, service.AssertRequest{
+			out, err := e.asserts.AssertTx(e.ctx, tx, service.AssertRequest{
 				SubjectNodeID: *x.InteractionNodeID,
 				PredicateKey:  "removed_for_everyone",
 				ValueBool:     &yes,
 				Confidence:    100,
 				Locators:      []service.ProvenanceLocator{userLocator(uuid.New(), strPtr("duplicate"))},
 			})
+			a = out.Assertion
 			return err
 		})
 		assert.Equal(t, repository.AssertionStatusAccepted, a.Status)
@@ -95,14 +95,14 @@ func TestCorrectionPredicateCatalog(t *testing.T) {
 
 		var a *repository.Assertion
 		e.inTx(t, func(tx pgx.Tx) error {
-			var err error
-			a, err = e.asserts.AssertTx(e.ctx, tx, service.AssertRequest{
+			out, err := e.asserts.AssertTx(e.ctx, tx, service.AssertRequest{
 				SubjectNodeID: *x.InteractionNodeID,
 				PredicateKey:  "same_interaction_as",
 				ObjectNodeID:  y.InteractionNodeID,
 				Confidence:    100,
 				Locators:      []service.ProvenanceLocator{userLocator(uuid.New(), nil)},
 			})
+			a = out.Assertion
 			return err
 		})
 		assert.Equal(t, repository.AssertionStatusAccepted, a.Status)
@@ -327,7 +327,7 @@ func TestClosureAndReplacementSerializeOnCorrectionLocks(t *testing.T) {
 	closedPrior, err := e.assertions.GetAssertion(e.ctx, prior.ID)
 	require.NoError(t, err)
 	assert.Equal(t, repository.AssertionStatusSuperseded, closedPrior.Status)
-	closedReplacement, err := e.assertions.GetAssertion(e.ctx, replacement.ID)
+	closedReplacement, err := e.assertions.GetAssertion(e.ctx, replacement.Assertion.ID)
 	require.NoError(t, err)
 	assert.Equal(t, repository.AssertionStatusSuperseded, closedReplacement.Status)
 	require.NotNil(t, closedReplacement.ClosureReason)

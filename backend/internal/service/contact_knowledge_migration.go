@@ -151,7 +151,7 @@ func (s *ContactKnowledgeMigrationService) ensurePlaceNode(ctx context.Context, 
 		return uuid.Nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	placeID, err := s.assertSvc.EnsurePlaceTx(ctx, tx, label)
+	placeID, err := s.assertSvc.EnsureEntityTx(ctx, tx, repository.EntitySubtypePlace, label)
 	if err != nil {
 		return uuid.Nil, err
 	}

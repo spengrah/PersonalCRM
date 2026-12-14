@@ -206,7 +206,7 @@ func WithHowMet(s string) ContactOption {
 
 // WithLocation sets the contact's location (a flat place label). It routes
 // through the contact-create authority flip into an accepted `lives_in` edge to a
-// place entity node (EnsurePlaceTx find-or-creates the flat place node from the
+// place entity node (EnsureEntityTx find-or-creates the flat place node from the
 // label — no synonym/hierarchy resolution, so no `within` edge). The label must
 // be namespace-prefixed so the entity teardown's label-prefix sweep catches the
 // auto-created place node. A blank string is normalized away by the service, so

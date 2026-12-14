@@ -174,7 +174,7 @@ func (w *knowledgeWriter) assertLocation(ctx context.Context, tx pgx.Tx, contact
 	if strings.TrimSpace(label) == "" {
 		return nil
 	}
-	placeID, err := w.assertSvc.EnsurePlaceTx(ctx, tx, label)
+	placeID, err := w.assertSvc.EnsureEntityTx(ctx, tx, repository.EntitySubtypePlace, label)
 	if err != nil {
 		return fmt.Errorf("ensure place node: %w", err)
 	}

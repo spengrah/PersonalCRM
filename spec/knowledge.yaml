@@ -1325,7 +1325,7 @@ behaviors:
   - id: KNW-093
     title: A write that must not displace lands proposed instead
     type: business-logic
-    status: proposed
+    status: current
     surface: none
     given: an assert request with NoDisplace set
     when: AssertTx decides its landing under the slot locks it takes
@@ -1361,7 +1361,7 @@ behaviors:
   - id: KNW-095
     title: Assert, accept and reject report every assertion they changed, as it was before
     type: data
-    status: proposed
+    status: current
     surface: none
     when: AssertTx, AcceptTx or RejectTx commits a change to existing assertions
     then:

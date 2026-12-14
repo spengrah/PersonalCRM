@@ -115,7 +115,7 @@ func (h *Harness) ReplayAssertion(ctx context.Context, subjectNodeID uuid.UUID, 
 		}
 	}()
 
-	a, err := h.assertService().AssertTx(ctx, tx, req)
+	out, err := h.assertService().AssertTx(ctx, tx, req)
 	if err != nil {
 		return AssertionResult{}, fmt.Errorf("replay assertion %s: %w", spec.PredicateKey, err)
 	}
@@ -138,9 +138,9 @@ func (h *Harness) ReplayAssertion(ctx context.Context, subjectNodeID uuid.UUID, 
 	// the root event rows the contact-scoped read misses.
 	h.track(func(c *created) { c.addDirectSource("assertion") })
 	return AssertionResult{
-		AssertionID:   a.ID,
+		AssertionID:   out.Assertion.ID,
 		SubjectNodeID: subjectNodeID,
-		PredicateKey:  a.PredicateKey,
+		PredicateKey:  out.Assertion.PredicateKey,
 	}, nil
 }
 

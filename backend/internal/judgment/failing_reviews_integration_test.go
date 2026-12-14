@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"personal-crm/backend/internal/judgment"
-	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 
 	"github.com/jackc/pgx/v5"
@@ -28,7 +27,7 @@ func (f *failingReviews) failOn(n int) {
 	f.left = n
 }
 
-func (f *failingReviews) AssertTx(ctx context.Context, tx pgx.Tx, req service.AssertRequest) (*repository.Assertion, error) {
+func (f *failingReviews) AssertTx(ctx context.Context, tx pgx.Tx, req service.AssertRequest) (service.AssertOutcome, error) {
 	if req.PredicateKey == "judgment_review" {
 		f.mu.Lock()
 		fail := false
@@ -38,7 +37,7 @@ func (f *failingReviews) AssertTx(ctx context.Context, tx pgx.Tx, req service.As
 		}
 		f.mu.Unlock()
 		if fail {
-			return nil, errors.New("injected review failure")
+			return service.AssertOutcome{}, errors.New("injected review failure")
 		}
 	}
 	return f.Asserter.AssertTx(ctx, tx, req)

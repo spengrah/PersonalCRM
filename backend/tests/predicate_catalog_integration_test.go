@@ -71,7 +71,7 @@ var expectedCuratedCatalog = map[string]expectedCuratedPredicate{
 	"job_seeking":      {"fact", "person", "", "bool", "single", false, "", "bounded", nil, i32p(180), 60, "auto-if-confident", "day"},
 	"on_sabbatical":    {"fact", "person", "", "bool", "single", false, "", "bounded", nil, i32p(180), 55, "auto-if-confident", "day"},
 	"traveling":        {"fact", "person", "", "bool", "single", false, "", "bounded", nil, i32p(30), 50, "auto-if-confident", "day"},
-	"occurrence":       {"fact", "person", "", "text", "multi", false, "", "bounded", nil, i32p(7), 80, "always-confirm", "day"},
+	"occurrence":       {"fact", "person", "", "text", "multi", false, "", "bounded", nil, i32p(7), 80, "auto-if-confident", "day"}, // policy from migration 110 (KNW-094)
 	"within":           {"edge", "place", "place", "", "single", false, "", "permanent", nil, nil, 30, "auto-if-confident", "none"},
 
 	// The correction predicates (migration 089).
