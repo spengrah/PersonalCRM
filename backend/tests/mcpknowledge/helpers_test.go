@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -290,6 +291,17 @@ func jsonString(s string) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+// assertNotNamed requires that result, a tool's JSON result, names the
+// contact by neither its id nor its full name. The name is matched as a whole
+// JSON string, quoted as the tool quotes it: the generator gives a repeated
+// name a sequence-number suffix, so another contact's correct label can start
+// with this contact's name.
+func assertNotNamed(t *testing.T, result string, contact uuid.UUID, fullName string) {
+	t.Helper()
+	assert.NotContains(t, result, contact.String(), "the contact is named by its id")
+	assert.NotContains(t, result, jsonString(fullName), "the contact is named by its full name")
 }
 
 // propose writes req through the assert service as a proposal awaiting

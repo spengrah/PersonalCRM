@@ -86,8 +86,7 @@ func TestListProposals(t *testing.T) {
 
 		result, isError := f.call(t, "list_proposals", `{"intent":"review what is pending","limit":25,"contact_id":"`+a.String()+`"}`)
 		require.False(t, isError, result)
-		assert.NotContains(t, result, gone.FullName, "the deleted contact is not named")
-		assert.NotContains(t, result, deleted.String(), "the deleted contact is not named")
+		assertNotNamed(t, result, deleted, gone.FullName)
 		got := f.proposalAbout(t, a, proposal.ID)
 		require.Len(t, got.Replaces, 1, "the edge an acceptance supersedes is listed")
 		assert.Equal(t, edge.ID, got.Replaces[0].ID)
@@ -148,8 +147,7 @@ func TestListProposals(t *testing.T) {
 
 			result, isError := f.call(t, "list_proposals", `{"intent":"review what is pending","limit":25,"contact_id":"`+c.String()+`"}`)
 			require.False(t, isError, result)
-			assert.NotContains(t, result, gone.FullName, "the deleted contact is not named")
-			assert.NotContains(t, result, deleted.String(), "the deleted contact is not named")
+			assertNotNamed(t, result, deleted, gone.FullName)
 			got := f.proposalAbout(t, c, proposal.ID)
 			assert.Equal(t, &partner, got.Object.ContactID, "the proposal names the proposed partner as its object")
 			require.Len(t, got.Replaces, 1)
