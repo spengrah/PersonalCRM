@@ -4,7 +4,6 @@ package mcpagent
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"time"
@@ -88,12 +87,12 @@ func listCalls(calls *repository.MCPRepository) func(context.Context, mcp.ReadEn
 			f.Outcome = &in.Outcome
 		}
 		if in.Cursor != "" {
-			after, err := decodeCursor(in.Cursor)
+			var after cursor
 			// best-effort: the decode error is replaced by a tool error that tells the agent what to pass.
-			if err != nil {
+			if err := mcp.DecodeCursor(in.Cursor, &after); err != nil {
 				return mcp.Page[listedCall]{}, &mcp.ToolError{Code: "invalid_cursor", Message: "cursor is not a next_cursor from list_calls. Pass one unchanged, or omit cursor for the first page."}
 			}
-			f.After = &after
+			f.After = &repository.MCPCallCursor{CreatedAt: after.CreatedAt, ID: after.ID}
 		}
 		rows, err := calls.ListCalls(ctx, f)
 		if err != nil {
@@ -104,7 +103,7 @@ func listCalls(calls *repository.MCPRepository) func(context.Context, mcp.ReadEn
 		if len(rows) > in.Size() {
 			rows = rows[:in.Size()]
 			last := rows[len(rows)-1]
-			page.NextCursor = encodeCursor(repository.MCPCallCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+			page.NextCursor = mcp.EncodeCursor(cursor{CreatedAt: last.CreatedAt, ID: last.ID})
 		}
 		for _, r := range rows {
 			page.Items = append(page.Items, listedCall{
@@ -144,26 +143,6 @@ func listJSON(raw json.RawMessage) *mcp.Text {
 type cursor struct {
 	CreatedAt time.Time `json:"t"`
 	ID        uuid.UUID `json:"id"`
-}
-
-func encodeCursor(c repository.MCPCallCursor) string {
-	b, err := json.Marshal(cursor(c))
-	if err != nil {
-		panic(err) // a time and a UUID always encode
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func decodeCursor(s string) (repository.MCPCallCursor, error) {
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return repository.MCPCallCursor{}, err
-	}
-	var c cursor
-	if err := json.Unmarshal(b, &c); err != nil {
-		return repository.MCPCallCursor{}, err
-	}
-	return repository.MCPCallCursor(c), nil
 }
 
 type getCallInput struct {

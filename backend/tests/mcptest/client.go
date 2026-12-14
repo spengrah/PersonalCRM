@@ -1,6 +1,7 @@
 package mcptest
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -24,16 +25,30 @@ func (a *Agent) Client(t *testing.T) *Client {
 	return &Client{AgentID: a.ID, session: a.Session(t)}
 }
 
-// Call calls a tool with raw JSON arguments. It fails the test on a JSON-RPC
-// error and returns the result's text and whether it is a tool error.
-func (c *Client) Call(t *testing.T, name, args string) (string, bool) {
+// Do calls a tool with raw JSON arguments and returns what the server
+// answered. It checks nothing, so a goroutine other than the test's may call
+// it; the test checks the answer with Result.
+func (c *Client) Do(ctx context.Context, name, args string) (*sdkmcp.CallToolResult, error) {
+	return c.session.CallTool(ctx, &sdkmcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)})
+}
+
+// Result requires a call's answer to be a tool result holding one text, and
+// returns the text and whether it is a tool error.
+func Result(t *testing.T, res *sdkmcp.CallToolResult, err error) (string, bool) {
 	t.Helper()
-	res, err := c.session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)})
 	require.NoError(t, err)
 	require.Len(t, res.Content, 1)
 	text, ok := res.Content[0].(*sdkmcp.TextContent)
 	require.True(t, ok)
 	return text.Text, res.IsError
+}
+
+// Call calls a tool with raw JSON arguments. It fails the test on a JSON-RPC
+// error and returns the result's text and whether it is a tool error.
+func (c *Client) Call(t *testing.T, name, args string) (string, bool) {
+	t.Helper()
+	res, err := c.Do(t.Context(), name, args)
+	return Result(t, res, err)
 }
 
 // OK calls a tool, requires a result that is not an error, and decodes it
@@ -57,7 +72,7 @@ func (c *Client) Refused(t *testing.T, name, args string) string {
 // JSON-RPC invalid-params error, and the call recorded malformed.
 func (c *Client) Malformed(t *testing.T, name, args string) {
 	t.Helper()
-	_, err := c.session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)})
+	_, err := c.Do(t.Context(), name, args)
 	var rpcErr *jsonrpc.Error
 	require.ErrorAs(t, err, &rpcErr)
 	require.EqualValues(t, jsonrpc.CodeInvalidParams, rpcErr.Code)

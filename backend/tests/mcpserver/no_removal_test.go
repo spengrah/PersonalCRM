@@ -18,10 +18,11 @@ import (
 
 // callEveryTool calls every tool of the registry mcpserver.Tools assembles
 // with each argument set, each tool receiving the arguments its input schema
-// declares, and runs check after each call. Two agents, one holding every
+// declares, and runs check after each call with the tool's name and the
+// argument set. Two agents, one holding every
 // permission research:submit admits beside it and one holding
 // research:submit, list the whole registry between them.
-func callEveryTool(t *testing.T, f *fixture, argSets []map[string]any, check func(tool string)) {
+func callEveryTool(t *testing.T, f *fixture, argSets []map[string]any, check func(tool string, args map[string]any)) {
 	t.Helper()
 	writer := f.agent(t, string(mcp.PermissionCRMRead), string(mcp.PermissionCRMWrite), string(mcp.PermissionMessagesRead), string(mcp.PermissionCallsRead))
 	researcher := f.agent(t, string(mcp.PermissionResearchSubmit))
@@ -43,7 +44,7 @@ func callEveryTool(t *testing.T, f *fixture, argSets []map[string]any, check fun
 				} else {
 					require.NotNil(t, res, tool.Name)
 				}
-				check(tool.Name)
+				check(tool.Name, args)
 			}
 		}
 	}
@@ -72,7 +73,7 @@ func TestNoToolReplacesOrDeletesTheNotepad(t *testing.T) {
 			"text": text, "body": text, "notepad": text, "category": "notepad",
 		}
 	}
-	callEveryTool(t, f, []map[string]any{probe(""), probe("A replacement body")}, func(tool string) {
+	callEveryTool(t, f, []map[string]any{probe(""), probe("A replacement body")}, func(tool string, _ map[string]any) {
 		after, err := f.deps.Notes.GetContactNotepad(t.Context(), c.ID)
 		require.NoError(t, err)
 		require.NotNil(t, after, "%s deleted the notepad", tool)
@@ -108,7 +109,7 @@ func TestNoToolRemovesAHouseholdMember(t *testing.T) {
 			"contact_ids": list, "add_contact_ids": list, "members": list, "remove_contact_ids": members,
 		}
 	}
-	callEveryTool(t, f, []map[string]any{probe([]uuid.UUID{}), probe(members[:1])}, func(tool string) {
+	callEveryTool(t, f, []map[string]any{probe([]uuid.UUID{}), probe(members[:1])}, func(tool string, _ map[string]any) {
 		after, err := households.GetHousehold(t.Context(), h.ID)
 		require.NoError(t, err)
 		var ids []uuid.UUID

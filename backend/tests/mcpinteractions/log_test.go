@@ -12,8 +12,10 @@ import (
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/synthetic/factory"
+	"personal-crm/backend/tests/mcptest"
 
 	"github.com/google/uuid"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -73,23 +75,60 @@ func TestLogInteraction(t *testing.T) {
 		assert.Equal(t, repository.ContactCadenceFieldsFromContact(guiAfter), repository.ContactCadenceFieldsFromContact(agentAfter))
 	})
 
+	t.Run("an agent's outbound call creates the pending follow-up the same GUI call creates", func(t *testing.T) {
+		// spec: MCP-018.cadence-and-follow-up
+		gui, _ := f.seed(t, factory.WithCadence("monthly"))
+		agent, _ := f.seed(t, factory.WithCadence("monthly"))
+		at := accelerated.GetCurrentTime().UTC().Add(-time.Hour).Truncate(time.Second)
+		_, err := f.h.ManualInteractionHandler().Run(f.ctx, gui.ID, repository.InteractionDirectionOutbound, at, "a call")
+		require.NoError(t, err)
+		f.OK(t, "log_interaction", logArgs(agent.ID, uuid.NewString(), `"direction":"outbound","occurred_at":"`+at.Format(time.RFC3339)+`","description":"a call"`), &struct{}{})
+
+		tasks := repository.NewContactTaskRepository(f.h.Database().Queries)
+		guiTask, err := tasks.FindPendingFollowUp(f.ctx, gui.ID)
+		require.NoError(t, err)
+		agentTask, err := tasks.FindPendingFollowUp(f.ctx, agent.ID)
+		require.NoError(t, err)
+		require.NotNil(t, guiTask)
+		require.NotNil(t, agentTask)
+		assert.Equal(t, guiTask.Kind, agentTask.Kind)
+		assert.Equal(t, guiTask.Lifecycle, agentTask.Lifecycle)
+		assert.Equal(t, guiTask.State, agentTask.State)
+		assert.Equal(t, guiTask.Metadata["due_date"], agentTask.Metadata["due_date"])
+	})
+
 	t.Run("two agents logging at one moment record two interactions", func(t *testing.T) {
 		// spec: MCP-018.source-ref-call-id
 		c, _ := f.seed(t)
 		other := f.srv.Agent(t, "crm:read", "crm:write", "calls:read").Client(t)
 		at := `"occurred_at":"2026-02-01T09:00:00Z","description":"Group call"`
 
+		clients := []*mcptest.Client{f.Client, other}
+		results := make([]*sdkmcp.CallToolResult, len(clients))
+		errs := make([]error, len(clients))
 		var wg sync.WaitGroup
-		for _, client := range []interface {
-			OK(*testing.T, string, string, any)
-		}{f.Client, other} {
-			wg.Go(func() { client.OK(t, "log_interaction", logArgs(c.ID, "same-request-id", at), &struct{}{}) })
+		for i, client := range clients {
+			wg.Go(func() {
+				results[i], errs[i] = client.Do(f.ctx, "log_interaction", logArgs(c.ID, "same-request-id", at))
+			})
 		}
 		wg.Wait()
+		for i := range clients {
+			text, isError := mcptest.Result(t, results[i], errs[i])
+			require.False(t, isError, text)
+		}
 
 		rows := f.interactions(t, c.ID)
 		require.Len(t, rows, 2)
 		assert.NotEqual(t, *rows[0].SourceRef, *rows[1].SourceRef)
+	})
+
+	t.Run("an empty direction or occurred_at is refused, as the Log Interaction route refuses it", func(t *testing.T) {
+		// spec: MCP-018.manual-source
+		c, _ := f.seed(t)
+		assert.Contains(t, f.Refused(t, "log_interaction", logArgs(c.ID, uuid.NewString(), `"direction":""`)), "direction")
+		assert.Contains(t, f.Refused(t, "log_interaction", logArgs(c.ID, uuid.NewString(), `"occurred_at":""`)), "occurred_at")
+		assert.Empty(t, f.interactions(t, c.ID))
 	})
 
 	t.Run("a replayed call adds no second interaction", func(t *testing.T) {

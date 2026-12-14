@@ -3,12 +3,17 @@
 package mcpinteractions
 
 import (
+	"slices"
 	"sort"
 	"testing"
+	"time"
 
+	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/repository"
+	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
+	"personal-crm/backend/tests/mcptest"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -42,6 +47,18 @@ func TestListInteractions(t *testing.T) {
 	// whatever a source writes there.
 	require.NoError(t, f.h.Database().Queries.TestSetContactInteractionDescriptions(f.ctx, db.TestSetContactInteractionDescriptionsParams{Prefix: "text recorded by ", ContactID: c.ID}))
 	f.OK(t, "log_interaction", logArgs(c.ID, uuid.NewString(), `"direction":"outbound","occurred_at":"2026-01-02","description":"Called about the trip"`), &struct{}{})
+	// A processed missed call without voicemail, newest of all: ingest records
+	// no interaction for it, and the contact page lists it apart.
+	phones := repository.NewPhoneCallRepository(f.h.Database().Queries)
+	answered := false
+	missedAt := accelerated.GetCurrentTime().UTC().Truncate(time.Second)
+	missed, err := phones.UpsertCall(f.ctx, repository.UpsertPhoneCallParams{
+		CallUniqueID: "missed-" + uuid.NewString(), PeerHandle: "synthetic-peer", PeerNormalized: "synthetic-peer",
+		Service: repository.PhoneCallServiceVoice, Direction: repository.PhoneCallDirectionInbound, Answered: &answered,
+		StartedAt: missedAt, MatchedContactID: &c.ID,
+	})
+	require.NoError(t, err)
+	require.NoError(t, phones.MarkProcessed(f.ctx, repository.MarkProcessedParams{ID: missed.ID}))
 
 	var all interactionPage
 	f.OK(t, "list_interactions", `{"intent":"prepare for a call","limit":25,"contact_id":"`+c.ID.String()+`"}`, &all)
@@ -83,25 +100,40 @@ func TestListInteractions(t *testing.T) {
 		}, described)
 	})
 
+	t.Run("a missed call without voicemail is not listed; the contact page still lists it", func(t *testing.T) {
+		// spec: MCP-012.metadata
+		for _, item := range all.Items {
+			for _, s := range item.Sources {
+				assert.NotEqual(t, repository.InteractionSourcePhoneCalls, s.Source)
+			}
+		}
+		timeline, err := mcptest.InteractionContentService(f.h).ListTimeline(f.ctx, repository.InteractionListFilterParams{ContactID: c.ID, Limit: 25})
+		require.NoError(t, err)
+		require.NotEmpty(t, timeline.Items)
+		assert.Equal(t, service.TimelineIdentity{Kind: service.TimelineKindMissedCall, ID: missed.ID}, timeline.Items[0].Identity)
+		assert.Len(t, timeline.Items, len(all.Items)+1)
+	})
+
 	t.Run("a second page", func(t *testing.T) {
 		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
-		var pages []gotInteraction
-		cursor := ""
-		for range 3 {
+		page := func(cursor string) interactionPage {
 			args := `{"intent":"prepare for a call","limit":3,"contact_id":"` + c.ID.String() + `"`
 			if cursor != "" {
 				args += `,"cursor":"` + cursor + `"`
 			}
-			var page interactionPage
-			f.OK(t, "list_interactions", args+"}", &page)
-			pages = append(pages, page.Items...)
-			cursor = page.NextCursor
-			if cursor == "" {
-				break
-			}
+			var p interactionPage
+			f.OK(t, "list_interactions", args+"}", &p)
+			return p
 		}
-		assert.Empty(t, cursor)
-		assert.Equal(t, all.Items, pages)
+		first := page("")
+		require.Len(t, first.Items, 3)
+		require.NotEmpty(t, first.NextCursor)
+		second := page(first.NextCursor)
+		require.Len(t, second.Items, 3)
+		require.NotEmpty(t, second.NextCursor)
+		third := page(second.NextCursor)
+		assert.Empty(t, third.NextCursor)
+		assert.Equal(t, all.Items, slices.Concat(first.Items, second.Items, third.Items))
 	})
 
 	t.Run("a soft-deleted contact", func(t *testing.T) {

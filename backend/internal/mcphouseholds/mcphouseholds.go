@@ -86,36 +86,10 @@ func (a addressInput) patch() service.AddressPatch {
 
 func (a addressInput) empty() bool { return a.patch() == service.AddressPatch{} }
 
-// address is a household's mailing address, each line as stored.
-type address struct {
-	Address1 string `json:"address_1,omitempty"`
-	Address2 string `json:"address_2,omitempty"`
-	City     string `json:"city,omitempty"`
-	State    string `json:"state,omitempty"`
-	Zip      string `json:"zip,omitempty"`
-	Country  string `json:"country,omitempty"`
-}
-
 // member is a live contact in a household.
 type member struct {
 	ID       uuid.UUID `json:"id"`
 	FullName string    `json:"full_name"`
-}
-
-// household is a household as the tools return it: omitted address lines
-// are empty.
-type household struct {
-	ID           uuid.UUID `json:"id"`
-	EnvelopeName string    `json:"envelope_name"`
-	Address      *address  `json:"address,omitempty"`
-}
-
-func toHousehold(h *db.Household) household {
-	out := household{ID: h.ID, EnvelopeName: h.EnvelopeName}
-	if a := (address{Address1: h.Address1, Address2: h.Address2, City: h.City, State: h.State, Zip: h.Zip, Country: h.Country}); a != (address{}) {
-		out.Address = &a
-	}
-	return out
 }
 
 func toMembers(ms []service.HouseholdMember, except uuid.UUID) []member {
@@ -170,8 +144,8 @@ func toCard(c service.CardState) card {
 // holidayCards is get_holiday_cards' result. Household is omitted, and Cards
 // empty, for a contact in no household.
 type holidayCards struct {
-	Household *household `json:"household,omitempty"`
-	Cards     []card     `json:"cards"`
+	Household *mcpcontacts.Household `json:"household,omitempty"`
+	Cards     []card                 `json:"cards"`
 }
 
 var errOneTarget = &mcp.ToolError{Code: "invalid_target", Message: "Give exactly one of contact_id and household_id."}
@@ -199,7 +173,7 @@ func getHolidayCards(households *service.HouseholdService) func(context.Context,
 		}
 		out := holidayCards{Cards: make([]card, len(read.Cards))}
 		if read.Household != nil {
-			h := toHousehold(read.Household)
+			h := mcpcontacts.ToHousehold(*read.Household)
 			out.Household = &h
 		}
 		for i, c := range read.Cards {
@@ -274,8 +248,8 @@ type mailingInput struct {
 // mailingResult is the household whose address set_mailing_address set, and
 // the other members who share it; SharedWith is empty when no one does.
 type mailingResult struct {
-	Household  household `json:"household"`
-	SharedWith []member  `json:"shared_with"`
+	Household  mcpcontacts.Household `json:"household"`
+	SharedWith []member              `json:"shared_with"`
 }
 
 var errNoAddressLine = &mcp.ToolError{Code: "nothing_to_change", Message: "Give at least one address line: address_1, address_2, city, state, zip or country."}
@@ -290,19 +264,19 @@ func setMailingAddress(households *service.HouseholdService) func(context.Contex
 			return mailingResult{}, householdError(err, mcpcontacts.ErrContactNotFound)
 		}
 		recordHousehold(env, w)
-		return mailingResult{Household: toHousehold(w.Household), SharedWith: toMembers(w.Members, in.ContactID)}, nil
+		return mailingResult{Household: mcpcontacts.ToHousehold(w.Household), SharedWith: toMembers(w.Members, in.ContactID)}, nil
 	}
 }
 
 // householdResult is a household and its members, as create_household and
 // update_household leave it.
 type householdResult struct {
-	household
+	mcpcontacts.Household
 	Members []member `json:"members"`
 }
 
 func toHouseholdResult(w *service.HouseholdWrite) householdResult {
-	return householdResult{household: toHousehold(w.Household), Members: toMembers(w.Members, uuid.Nil)}
+	return householdResult{Household: mcpcontacts.ToHousehold(w.Household), Members: toMembers(w.Members, uuid.Nil)}
 }
 
 type createInput struct {

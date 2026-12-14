@@ -32,6 +32,10 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	h := synthetic.NewHarnessForNamespace(t, ctx, "i"+uuid.NewString()[:8], factory.DefaultSeed)
+	// A logged interaction enqueues cadence and follow-up jobs. Teardown stops
+	// the harness's River client before it waits for them, so they finalize
+	// first.
+	t.Cleanup(func() { require.NoError(t, h.DrainGateB(ctx)) })
 	tools := append(mcpinteractions.InteractionTools(mcpinteractions.InteractionToolDeps{
 		Contacts: h.ContactService(), Content: mcptest.InteractionContentService(h), Log: h.ManualInteractionHandler(),
 	}), mcpagent.AgentTools(repository.NewMCPRepository(h.Database()))...)

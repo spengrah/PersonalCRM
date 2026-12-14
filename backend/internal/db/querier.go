@@ -53,6 +53,11 @@ type Querier interface {
 	// commit/rollback.
 	AcquireVenueContainerLock(ctx context.Context, lockKey string) error
 	AddContactTag(ctx context.Context, arg AddContactTagParams) error
+	// Puts each listed live contact that belongs to no household in the
+	// household, and returns the contacts it put there. A contact whose first
+	// membership another transaction committed meanwhile is skipped, not moved,
+	// so the caller can read the household it joined.
+	AddFirstHouseholdMemberships(ctx context.Context, arg AddFirstHouseholdMembershipsParams) ([]uuid.UUID, error)
 	// Puts each listed live contact in the household, moving it out of any other
 	// household it belonged to.
 	AddHouseholdMembers(ctx context.Context, arg AddHouseholdMembersParams) error
@@ -1484,9 +1489,9 @@ type Querier interface {
 	// names its linked address-book records carry.
 	ListContactNamesForMasking(ctx context.Context) ([]*ListContactNamesForMaskingRow, error)
 	ListContactNotes(ctx context.Context, arg ListContactNotesParams) ([]*Note, error)
-	// One page of a contact's notes of every category, newest first with the id
-	// as tie-breaker. A page after the first starts after the given note's
-	// (created_at, id).
+	// One page of a live contact's notes of every category, newest first with
+	// the id as tie-breaker. A page after the first starts after the given
+	// note's (created_at, id). A soft-deleted contact's notes are not read.
 	ListContactNotesPage(ctx context.Context, arg ListContactNotesPageParams) ([]*Note, error)
 	// ListContactTagsWithLiveContact returns every contact_tag whose contact is NOT
 	// soft-deleted (the `crm-admin --migrate-tags` source set). Deleted contacts are

@@ -2,9 +2,7 @@ package mcpcontacts
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
-	"strconv"
 	"time"
 
 	"personal-crm/backend/internal/db"
@@ -62,7 +60,7 @@ func searchContacts(contacts *service.ContactService) func(context.Context, mcp.
 		if in.Cursor != "" {
 			var err error
 			// best-effort: the decode error says nothing the agent can act on; the tool error tells it what to pass.
-			if offset, err = decodeCursor(in.Cursor); err != nil {
+			if offset, err = mcp.DecodeOffset(in.Cursor); err != nil {
 				return mcp.Page[foundContact]{}, &mcp.ToolError{Code: "invalid_cursor", Message: "cursor is not a next_cursor from search_contacts. Pass one unchanged with the same query, or omit cursor for the first page."}
 			}
 		}
@@ -81,7 +79,7 @@ func searchContacts(contacts *service.ContactService) func(context.Context, mcp.
 		page := mcp.Page[foundContact]{Items: make([]foundContact, 0, min(len(rows), size))}
 		if len(rows) > size {
 			rows = rows[:size]
-			page.NextCursor = encodeCursor(offset + size)
+			page.NextCursor = mcp.EncodeOffset(offset + size)
 		}
 		for _, c := range rows {
 			item := foundContact{ID: c.ID, FullName: mcp.ListText(c.FullName), LastContacted: c.LastContacted}
@@ -96,24 +94,6 @@ func searchContacts(contacts *service.ContactService) func(context.Context, mcp.
 		}
 		return page, nil
 	}
-}
-
-func encodeCursor(offset int) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.Itoa(offset)))
-}
-
-func decodeCursor(s string) (int, error) {
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return 0, err
-	}
-	// 30 bits keeps the offset and the page after it inside the int32 the
-	// query takes.
-	offset, err := strconv.ParseUint(string(b), 10, 30)
-	if err != nil {
-		return 0, err
-	}
-	return int(offset), nil
 }
 
 type getContactInput struct {
@@ -134,23 +114,37 @@ type profile struct {
 	Location      *string    `json:"location,omitempty"`
 	Birthday      *string    `json:"birthday,omitempty"`
 	HowMet        *string    `json:"how_met,omitempty"`
-	Household     *household `json:"household,omitempty"`
+	Household     *Household `json:"household,omitempty"`
 }
 
-type household struct {
+// Household is a household as every MCP tool returns it: its envelope name
+// and mailing address, the address omitted when every line is empty.
+type Household struct {
 	ID           uuid.UUID `json:"id"`
 	EnvelopeName string    `json:"envelope_name"`
-	Address      *address  `json:"address,omitempty"`
+	Address      *Address  `json:"address,omitempty"`
 }
 
-// address is a household's mailing address, each line as stored.
-type address struct {
+// Address is a household's mailing address, each line as stored.
+type Address struct {
 	Address1 string `json:"address_1,omitempty"`
 	Address2 string `json:"address_2,omitempty"`
 	City     string `json:"city,omitempty"`
 	State    string `json:"state,omitempty"`
 	Zip      string `json:"zip,omitempty"`
 	Country  string `json:"country,omitempty"`
+}
+
+// ToHousehold is h as the MCP tools return it.
+func ToHousehold(h service.Household) Household {
+	out := Household{ID: h.ID, EnvelopeName: h.EnvelopeName}
+	if a := (Address{
+		Address1: h.Address.Address1, Address2: h.Address.Address2, City: h.Address.City,
+		State: h.Address.State, Zip: h.Address.Zip, Country: h.Address.Country,
+	}); a != (Address{}) {
+		out.Address = &a
+	}
+	return out
 }
 
 func getContact(contacts *service.ContactService, households *service.HouseholdService) func(context.Context, mcp.ReadEnv, getContactInput) (profile, error) {
@@ -179,13 +173,8 @@ func getContact(contacts *service.ContactService, households *service.HouseholdS
 			out.Methods[i] = toMethod(m)
 		}
 		if d := h.Household; d != nil {
-			out.Household = &household{ID: d.ID, EnvelopeName: d.EnvelopeName}
-			if a := (address{
-				Address1: d.Address.Address1, Address2: d.Address.Address2, City: d.Address.City,
-				State: d.Address.State, Zip: d.Address.Zip, Country: d.Address.Country,
-			}); a != (address{}) {
-				out.Household.Address = &a
-			}
+			household := ToHousehold(d.Household)
+			out.Household = &household
 		}
 		return out, nil
 	}

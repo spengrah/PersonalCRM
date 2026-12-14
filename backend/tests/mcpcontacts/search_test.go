@@ -48,7 +48,7 @@ type gotMethod struct {
 func (f *fixture) search(t *testing.T, args string) mcp.Page[foundContact] {
 	t.Helper()
 	var page mcp.Page[foundContact]
-	f.ok(t, "search_contacts", args, &page)
+	f.OK(t, "search_contacts", args, &page)
 	return page
 }
 
@@ -167,7 +167,7 @@ func TestSearchContacts(t *testing.T) {
 			Location string      `json:"location"`
 			Methods  []gotMethod `json:"methods"`
 		}
-		f.ok(t, "get_contact", `{"intent":"read a friend","contact_id":"`+c.ID.String()+`"}`, &whole)
+		f.OK(t, "get_contact", `{"intent":"read a friend","contact_id":"`+c.ID.String()+`"}`, &whole)
 		assert.Equal(t, name, whole.FullName)
 		assert.Equal(t, location, whole.Location)
 		require.Len(t, whole.Methods, 1)

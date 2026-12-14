@@ -269,11 +269,12 @@ func (q *Queries) ListContactNotes(ctx context.Context, arg ListContactNotesPara
 }
 
 const ListContactNotesPage = `-- name: ListContactNotesPage :many
-SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note
-WHERE contact_id = $1
+SELECT note.id, note.contact_id, note.body, note.category, note.created_at, note.updated_at, note.source_ref FROM note
+JOIN live_contact c ON c.id = note.contact_id
+WHERE note.contact_id = $1
   AND ($2::timestamptz IS NULL
-       OR (created_at, id) < ($2::timestamptz, $3::uuid))
-ORDER BY created_at DESC, id DESC
+       OR (note.created_at, note.id) < ($2::timestamptz, $3::uuid))
+ORDER BY note.created_at DESC, note.id DESC
 LIMIT $4
 `
 
@@ -284,9 +285,9 @@ type ListContactNotesPageParams struct {
 	RowLimit       int32      `json:"row_limit"`
 }
 
-// One page of a contact's notes of every category, newest first with the id
-// as tie-breaker. A page after the first starts after the given note's
-// (created_at, id).
+// One page of a live contact's notes of every category, newest first with
+// the id as tie-breaker. A page after the first starts after the given
+// note's (created_at, id). A soft-deleted contact's notes are not read.
 func (q *Queries) ListContactNotesPage(ctx context.Context, arg ListContactNotesPageParams) ([]*Note, error) {
 	rows, err := q.db.Query(ctx, ListContactNotesPage,
 		arg.ContactID,

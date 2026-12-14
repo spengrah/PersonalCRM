@@ -209,6 +209,17 @@ WHERE contact_id = ANY(sqlc.arg(contact_ids)::uuid[])
 ORDER BY contact_id
 FOR UPDATE;
 
+-- name: AddFirstHouseholdMemberships :many
+-- Puts each listed live contact that belongs to no household in the
+-- household, and returns the contacts it put there. A contact whose first
+-- membership another transaction committed meanwhile is skipped, not moved,
+-- so the caller can read the household it joined.
+INSERT INTO household_member (contact_id, household_id)
+SELECT c.id, sqlc.arg(household_id) FROM live_contact c
+WHERE c.id = ANY(sqlc.arg(contact_ids)::uuid[])
+ON CONFLICT (contact_id) DO NOTHING
+RETURNING contact_id;
+
 -- name: EnsureHolidayCard :exec
 -- Inserts a household's card row for a year with nothing stored, when it has
 -- none. Such a row reads as no row does in holiday_card_effective.

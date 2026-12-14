@@ -3,14 +3,19 @@
 package mcphouseholds
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
+	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
 	"personal-crm/backend/tests/mcptest"
 
 	"github.com/google/uuid"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -163,6 +168,48 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 		assert.Equal(t, []mcptest.Change{memberChange(c.ID, &left, got.ID)}, call.Changes)
 		assert.Empty(t, f.stored(t, left).Members)
 		assert.Equal(t, before, f.untouched(t, c.ID))
+	})
+
+	t.Run("create with a contact whose first household another transaction commits meanwhile", func(t *testing.T) {
+		// spec: MCP-033.create, MCP-033.adding-moves
+		// TODO: cite MCP-027.previous-from-service in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		c := f.seed(t)
+		// The GUI's first addition of the contact, left uncommitted.
+		tx, err := f.h.Database().Pool.Begin(f.ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(f.ctx) }()
+		gui := repository.NewHouseholdRepository(db.New(tx))
+		first, err := gui.Create(f.ctx, repository.HouseholdFields{EnvelopeName: "The First Household"})
+		require.NoError(t, err)
+		require.NoError(t, gui.AddMembers(f.ctx, first.ID, []uuid.UUID{c.ID}))
+		pid, err := db.New(tx).TestBackendPID(f.ctx)
+		require.NoError(t, err)
+
+		type answer struct {
+			res *sdkmcp.CallToolResult
+			err error
+		}
+		done := make(chan answer, 1)
+		go func() {
+			res, err := f.Do(f.ctx, "create_household", `{"intent":"keep households current","request_id":"`+uuid.NewString()+`","envelope_name":"The Second Household","contact_ids":["`+c.ID.String()+`"]}`)
+			done <- answer{res, err}
+		}()
+		// The call waits on the uncommitted membership; without the wait the
+		// commit below would not race it.
+		require.Eventually(t, func() bool {
+			n, err := f.h.Database().Queries.TestCountBackendsBlockedBy(f.ctx, pid)
+			return err == nil && n == 1
+		}, 5*time.Second, 10*time.Millisecond, "create_household never waited on the uncommitted membership")
+		require.NoError(t, tx.Commit(f.ctx))
+
+		a := <-done
+		text, isError := mcptest.Result(t, a.res, a.err)
+		require.False(t, isError, text)
+		var got gotHousehold
+		require.NoError(t, json.Unmarshal([]byte(text), &got))
+		assert.Equal(t, []gotMember{{ID: c.ID, FullName: c.FullName}}, got.Members)
+		assert.Equal(t, []mcptest.Change{memberChange(c.ID, &first.ID, got.ID)}, f.LastCall(t).Changes)
+		assert.Empty(t, f.stored(t, first.ID).Members)
 	})
 
 	t.Run("update of the envelope name alone records its previous value", func(t *testing.T) {

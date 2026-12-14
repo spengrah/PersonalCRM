@@ -56,7 +56,7 @@ func TestGetContact(t *testing.T) {
 		require.NotNil(t, stored.LastContacted, "the interaction sets last contacted")
 		require.NotNil(t, stored.ContactBy)
 
-		text, isError := f.call(t, "get_contact", `{"intent":"prepare for a call","contact_id":"`+c.ID.String()+`"}`)
+		text, isError := f.Call(t, "get_contact", `{"intent":"prepare for a call","contact_id":"`+c.ID.String()+`"}`)
 		require.False(t, isError, text)
 		for _, absent := range []string{noteBody, fact.ValueText, description} {
 			assert.NotContains(t, text, absent, "get_contact returns no notes, facts or interactions")

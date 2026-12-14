@@ -54,14 +54,15 @@ DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()
 RETURNING *;
 
 -- name: ListContactNotesPage :many
--- One page of a contact's notes of every category, newest first with the id
--- as tie-breaker. A page after the first starts after the given note's
--- (created_at, id).
-SELECT * FROM note
-WHERE contact_id = sqlc.arg(contact_id)
+-- One page of a live contact's notes of every category, newest first with
+-- the id as tie-breaker. A page after the first starts after the given
+-- note's (created_at, id). A soft-deleted contact's notes are not read.
+SELECT note.* FROM note
+JOIN live_contact c ON c.id = note.contact_id
+WHERE note.contact_id = sqlc.arg(contact_id)
   AND (sqlc.narg(after_created_at)::timestamptz IS NULL
-       OR (created_at, id) < (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
-ORDER BY created_at DESC, id DESC
+       OR (note.created_at, note.id) < (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))
+ORDER BY note.created_at DESC, note.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: CreateNoteWithSourceRef :one

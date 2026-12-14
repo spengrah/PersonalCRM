@@ -7,12 +7,10 @@ import (
 	"testing"
 
 	"personal-crm/backend/internal/mcp"
-	"personal-crm/backend/internal/mcpserver"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,7 +77,6 @@ func TestNoToolRemovesAMethod(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	writer := f.agent(t, string(mcp.PermissionCRMRead), string(mcp.PermissionCRMWrite), string(mcp.PermissionMessagesRead), string(mcp.PermissionCallsRead))
-	researcher := f.agent(t, string(mcp.PermissionResearchSubmit))
 
 	res, err := callTool(t, f.session(t, writer.token), "create_contact", `{"intent":"seed","request_id":"`+uuid.NewString()+`","full_name":"Probe Contact","methods":[`+
 		`{"type":"`+string(repository.ContactMethodEmail)+`","value":"first-`+uuid.NewString()[:8]+`@example.com","is_primary":true},`+
@@ -94,31 +91,11 @@ func TestNoToolRemovesAMethod(t *testing.T) {
 	require.Len(t, before, 2)
 	require.True(t, before[0].IsPrimary != before[1].IsPrimary, "one of the two methods is primary: %+v", before)
 
-	listed := map[string]bool{}
-	for _, a := range []*agent{writer, researcher} {
-		session := f.session(t, a.token)
-		tools, err := session.ListTools(t.Context(), nil)
-		require.NoError(t, err)
-		for _, tool := range tools.Tools {
-			listed[tool.Name] = true
-			for _, m := range before {
-				// The server answers each call: a result, or a JSON-RPC
-				// error when the arguments do not suit the tool. A call
-				// the server never answered would prove nothing.
-				res, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{
-					Name:      tool.Name,
-					Arguments: declared(t, tool, clearing(created.ID, m.ID)),
-				})
-				if err != nil {
-					requireRPCError(t, err)
-				} else {
-					require.NotNil(t, res, tool.Name)
-				}
-				require.ElementsMatch(t, before, f.methods(t, created.ID), "%s on method %s", tool.Name, m.ID)
-			}
-		}
+	argSets := make([]map[string]any, len(before))
+	for i, m := range before {
+		argSets[i] = clearing(created.ID, m.ID)
 	}
-	for _, d := range mcp.Declarations(mcpserver.Tools(f.deps)) {
-		assert.True(t, listed[d.Name], "%s was called", d.Name)
-	}
+	callEveryTool(t, f, argSets, func(tool string, args map[string]any) {
+		require.ElementsMatch(t, before, f.methods(t, created.ID), "%s on method %s", tool, args["method_id"])
+	})
 }

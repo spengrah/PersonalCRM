@@ -12,6 +12,43 @@ import (
 	"github.com/google/uuid"
 )
 
+const AddFirstHouseholdMemberships = `-- name: AddFirstHouseholdMemberships :many
+INSERT INTO household_member (contact_id, household_id)
+SELECT c.id, $1 FROM live_contact c
+WHERE c.id = ANY($2::uuid[])
+ON CONFLICT (contact_id) DO NOTHING
+RETURNING contact_id
+`
+
+type AddFirstHouseholdMembershipsParams struct {
+	HouseholdID uuid.UUID   `json:"household_id"`
+	ContactIds  []uuid.UUID `json:"contact_ids"`
+}
+
+// Puts each listed live contact that belongs to no household in the
+// household, and returns the contacts it put there. A contact whose first
+// membership another transaction committed meanwhile is skipped, not moved,
+// so the caller can read the household it joined.
+func (q *Queries) AddFirstHouseholdMemberships(ctx context.Context, arg AddFirstHouseholdMembershipsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, AddFirstHouseholdMemberships, arg.HouseholdID, arg.ContactIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var contact_id uuid.UUID
+		if err := rows.Scan(&contact_id); err != nil {
+			return nil, err
+		}
+		items = append(items, contact_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const AddHouseholdMembers = `-- name: AddHouseholdMembers :exec
 INSERT INTO household_member (contact_id, household_id)
 SELECT c.id, $1 FROM live_contact c

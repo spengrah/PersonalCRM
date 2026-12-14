@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"personal-crm/backend/internal/db"
@@ -81,7 +82,7 @@ type MembershipChange struct {
 // each field it changed on a household that existed before it, and each
 // contact it put in the household.
 type HouseholdWrite struct {
-	Household   *db.Household
+	Household   Household
 	Members     []HouseholdMember
 	Created     bool
 	Fields      []FieldChange
@@ -129,7 +130,11 @@ func (p HouseholdPatch) apply(h *db.Household) (repository.HouseholdFields, []Fi
 // addMembersTx puts the listed contacts in the household, moving each out of
 // any other household, and removes no member. It refuses any id that does
 // not name a live contact with ErrHouseholdUnknownContacts, and returns each
-// contact whose household changed.
+// contact whose household changed, with the household it left read under the
+// lock of the membership it replaced. A contact in no household joins only
+// while it still has no membership: when another transaction commits the
+// contact's first membership meanwhile, that membership is locked, read and
+// moved like any other, so no move goes unreported.
 func addMembersTx(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, contactIDs []uuid.UUID) ([]MembershipChange, error) {
 	if len(contactIDs) == 0 {
 		return nil, nil
@@ -138,24 +143,43 @@ func addMembersTx(ctx context.Context, repo *repository.HouseholdRepository, hou
 	if err != nil {
 		return nil, err
 	}
-	before, err := repo.LockMemberships(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	if err := repo.AddMembers(ctx, householdID, ids); err != nil {
-		return nil, err
-	}
 	var changes []MembershipChange
-	for _, id := range ids {
-		previous, ok := before[id]
-		if ok && previous == householdID {
-			continue
+	for len(ids) > 0 {
+		before, err := repo.LockMemberships(ctx, ids)
+		if err != nil {
+			return nil, err
 		}
-		change := MembershipChange{ContactID: id, Current: householdID}
-		if ok {
-			change.Previous = &previous
+		var members, absent []uuid.UUID
+		for _, id := range ids {
+			if _, ok := before[id]; ok {
+				members = append(members, id)
+			} else {
+				absent = append(absent, id)
+			}
 		}
-		changes = append(changes, change)
+		if len(members) > 0 {
+			if err := repo.AddMembers(ctx, householdID, members); err != nil {
+				return nil, err
+			}
+		}
+		for _, id := range members {
+			if previous := before[id]; previous != householdID {
+				changes = append(changes, MembershipChange{ContactID: id, Previous: &previous, Current: householdID})
+			}
+		}
+		if len(absent) == 0 {
+			break
+		}
+		added, err := repo.AddFirstMembers(ctx, householdID, absent)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range added {
+			changes = append(changes, MembershipChange{ContactID: id, Current: householdID})
+		}
+		// The contacts left gained a first membership after the lock above
+		// found none; the next pass locks and reads it.
+		ids = slices.DeleteFunc(absent, func(id uuid.UUID) bool { return slices.Contains(added, id) })
 	}
 	return changes, nil
 }
@@ -170,7 +194,7 @@ func written(ctx context.Context, repo *repository.HouseholdRepository, id uuid.
 	if err != nil {
 		return nil, fmt.Errorf("list household members: %w", err)
 	}
-	w.Household = h
+	w.Household = householdOf(h)
 	w.Members = membersByHousehold(rows)[id]
 	return w, nil
 }
@@ -371,7 +395,7 @@ func equalBool(a, b *bool) bool {
 // get_holiday_cards reads it. Household is nil for a contact in no
 // household, which has no card state.
 type HouseholdCards struct {
-	Household *db.Household
+	Household *Household
 	Cards     []CardState
 }
 
@@ -426,7 +450,8 @@ func (s *HouseholdService) householdCards(ctx context.Context, h *db.Household, 
 	for _, c := range history {
 		byYear[int(c.Year)] = c
 	}
-	out := &HouseholdCards{Household: h, Cards: make([]CardState, len(years))}
+	household := householdOf(h)
+	out := &HouseholdCards{Household: &household, Cards: make([]CardState, len(years))}
 	for i, y := range years {
 		out.Cards[i] = CardState{Year: y}
 		if c, ok := byYear[y]; ok {

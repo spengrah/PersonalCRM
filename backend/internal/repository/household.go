@@ -208,6 +208,14 @@ func (r *HouseholdRepository) AddMembers(ctx context.Context, householdID uuid.U
 	return r.queries.AddHouseholdMembers(ctx, db.AddHouseholdMembersParams{HouseholdID: householdID, ContactIds: contactIDs})
 }
 
+// AddFirstMembers puts each listed live contact that belongs to no household
+// in the household and returns the contacts it put there. A contact whose
+// first membership another transaction committed meanwhile is skipped, not
+// moved.
+func (r *HouseholdRepository) AddFirstMembers(ctx context.Context, householdID uuid.UUID, contactIDs []uuid.UUID) ([]uuid.UUID, error) {
+	return r.queries.AddFirstHouseholdMemberships(ctx, db.AddFirstHouseholdMembershipsParams{HouseholdID: householdID, ContactIds: contactIDs})
+}
+
 // LockCard locks a household's card row for a year, inserting one with
 // nothing stored when it has none, and returns its stored values. The
 // inserted row reads as no row does in holiday_card_effective.

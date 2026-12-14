@@ -17,7 +17,7 @@ func TestSendFeedback(t *testing.T) {
 	t.Parallel()
 	_, srv := newServer(t)
 	sender := srv.Agent(t)
-	reader := srv.Agent(t, "calls:read").Session(t)
+	reader := srv.Agent(t, "calls:read").Client(t)
 
 	cases := []struct {
 		name, requestID, about string
@@ -40,12 +40,12 @@ func TestSendFeedback(t *testing.T) {
 			},
 		},
 	}
-	session := sender.Session(t)
+	session := sender.Client(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// spec: MCP-028.feedback-is-a-call
-			callTool(t, session, "send_feedback", `{"intent":"report a gap","request_id":"`+tc.requestID+
-				`","text":"The result left out the method I added.",`+tc.about+`}`)
+			session.OK(t, "send_feedback", `{"intent":"report a gap","request_id":"`+tc.requestID+
+				`","text":"The result left out the method I added.",`+tc.about+`}`, &struct{}{})
 
 			page := listCalls(t, reader, `{"intent":"read feedback","agent_id":"`+sender.ID.String()+`","feedback":true}`)
 			var found *listedCall

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +18,7 @@ import (
 func TestGetCall(t *testing.T) {
 	t.Parallel()
 	_, srv := newServer(t, overwriteTool())
-	reader := srv.Agent(t, "calls:read").Session(t)
+	reader := srv.Agent(t, "calls:read").Client(t)
 	contact := uuid.New()
 	long := strings.Repeat("é", 2500)
 
@@ -28,7 +27,7 @@ func TestGetCall(t *testing.T) {
 		// The change row read whole is also MCP-027's readable-whole, which
 		// stays proposed in spec/mcp.yaml, so it carries no spec marker.
 		agent := srv.Agent(t, "crm:read", "crm:write")
-		callTool(t, agent.Session(t), "overwrite", `{"intent":"rename","request_id":"ow-1","contact_id":"`+contact.String()+`","previous":"`+long+`","current":"Short"}`)
+		agent.Client(t).OK(t, "overwrite", `{"intent":"rename","request_id":"ow-1","contact_id":"`+contact.String()+`","previous":"`+long+`","current":"Short"}`, &struct{}{})
 		page := listCalls(t, reader, `{"intent":"audit","agent_id":"`+agent.ID.String()+`"}`)
 		require.Len(t, page.Items, 1)
 
@@ -49,9 +48,7 @@ func TestGetCall(t *testing.T) {
 	t.Run("a number in a call's arguments beyond float64's precision, returned as sent", func(t *testing.T) {
 		// spec: MCP-030.get-whole
 		agent := srv.Agent(t, "calls:read")
-		_, err := agent.Session(t).CallTool(t.Context(), &sdkmcp.CallToolParams{
-			Name: "get_call", Arguments: json.RawMessage(`{"intent":"read a call","call_id":9007199254740993}`),
-		})
+		_, err := agent.Client(t).Do(t.Context(), "get_call", `{"intent":"read a call","call_id":9007199254740993}`)
 		require.Error(t, err, "call_id must be a string")
 		page := listCalls(t, reader, `{"intent":"audit","agent_id":"`+agent.ID.String()+`"}`)
 		require.Len(t, page.Items, 1)
@@ -66,9 +63,9 @@ func TestGetCall(t *testing.T) {
 	t.Run("a batch, with its operations", func(t *testing.T) {
 		// spec: MCP-030.get-whole, MCP-028.batch-children
 		agent := srv.Agent(t, "crm:read", "crm:write")
-		callTool(t, agent.Session(t), "batch", `{"intent":"rename two","request_id":"b-1","operations":[`+
+		agent.Client(t).OK(t, "batch", `{"intent":"rename two","request_id":"b-1","operations":[`+
 			`{"tool":"overwrite","arguments":{"contact_id":"`+contact.String()+`","previous":"A","current":"B"}},`+
-			`{"tool":"overwrite","arguments":{"contact_id":"`+contact.String()+`","previous":"B","current":"C"}}]}`)
+			`{"tool":"overwrite","arguments":{"contact_id":"`+contact.String()+`","previous":"B","current":"C"}}]}`, &struct{}{})
 		page := listCalls(t, reader, `{"intent":"audit","agent_id":"`+agent.ID.String()+`"}`)
 		require.Len(t, page.Items, 1, "list_calls returns the batch, not its operations")
 

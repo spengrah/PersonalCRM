@@ -7,7 +7,6 @@ package mcpinteractions
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -55,7 +54,7 @@ func InteractionTools(deps InteractionToolDeps) []mcp.Tool {
 			"List a contact's interactions, newest first: when, direction, and each source that recorded it. Descriptions are left out for message channels ("+messageChannelList+").",
 			mcp.RequiresPermission(mcp.PermissionCRMRead), listInteractions(deps.Contacts, deps.Content)),
 		mcp.Write("log_interaction",
-			"Record an interaction with a contact that no synced channel captured, such as a call or a meeting in person. It updates the contact's last-contacted date and cadence as Spencer logging it would.",
+			"Record an interaction with a contact that no synced channel captured, such as a call or a meeting in person. Cadence and follow-up react as when Spencer logs it: inbound and mutual update last contacted; outbound updates only last outreach.",
 			mcp.RequiresPermission(mcp.PermissionCRMWrite), false, logInteraction(deps.Log)),
 	}
 }
@@ -93,42 +92,41 @@ type sourceRecord struct {
 	Description *mcp.Text `json:"description,omitempty"`
 }
 
-// listCursor is the offset a list_interactions page starts at. The history
-// pages by offset, so an interaction recorded between two pages can shift
-// one item onto the next page twice; a repeated listing recovers (ruling
-// R15).
-type listCursor struct {
-	Offset int `json:"o"`
-}
-
 func listInteractions(contacts *service.ContactService, content *service.InteractionContentService) func(context.Context, mcp.ReadEnv, listInput) (mcp.Page[listedInteraction], error) {
 	return func(ctx context.Context, _ mcp.ReadEnv, in listInput) (mcp.Page[listedInteraction], error) {
-		var at listCursor
+		// The history pages by offset, so an interaction recorded between two
+		// pages can shift one item onto the next page twice; a repeated
+		// listing recovers (ruling R15).
+		offset := 0
 		if in.Cursor != "" {
+			var err error
 			// best-effort: the decode error says nothing the agent can act on; the tool error tells it what to pass.
-			if err := mcp.DecodeCursor(in.Cursor, &at); err != nil || at.Offset < 0 {
+			if offset, err = mcp.DecodeOffset(in.Cursor); err != nil {
 				return mcp.Page[listedInteraction]{}, &mcp.ToolError{Code: "invalid_cursor", Message: "cursor is not a next_cursor from list_interactions. Pass one unchanged with the same contact_id, or omit cursor for the first page."}
 			}
 		}
+		size := in.Size()
+		// The total the history counts is not returned: no tool returns
+		// totals across the CRM (MCP-008). Missed calls are left out before
+		// paging: they record no interaction (IXN-025).
+		timeline, err := content.ListTimelineWithoutMissedCalls(ctx, repository.InteractionListFilterParams{
+			ContactID: in.ContactID, Limit: int32(size + 1), Offset: int32(offset),
+		})
+		if err != nil {
+			return mcp.Page[listedInteraction]{}, err
+		}
+		// The contact is checked after its history is read: a contact deleted
+		// before that read is refused, never shown with its history.
 		if _, err := contacts.GetContact(ctx, in.ContactID); errors.Is(err, db.ErrNotFound) {
 			return mcp.Page[listedInteraction]{}, mcpcontacts.ErrContactNotFound
 		} else if err != nil {
-			return mcp.Page[listedInteraction]{}, err
-		}
-		size := in.Size()
-		// The total ListTimeline counts is not returned: no tool returns
-		// totals across the CRM (MCP-008).
-		timeline, err := content.ListTimeline(ctx, repository.InteractionListFilterParams{
-			ContactID: in.ContactID, Limit: int32(size + 1), Offset: int32(at.Offset),
-		})
-		if err != nil {
 			return mcp.Page[listedInteraction]{}, err
 		}
 		items := timeline.Items
 		page := mcp.Page[listedInteraction]{Items: make([]listedInteraction, 0, min(len(items), size))}
 		if len(items) > size {
 			items = items[:size]
-			page.NextCursor = mcp.EncodeCursor(listCursor{Offset: at.Offset + size})
+			page.NextCursor = mcp.EncodeOffset(offset + size)
 		}
 		for _, item := range items {
 			out := listedInteraction{OccurredAt: item.OccurredAt, Direction: item.Direction, Sources: make([]sourceRecord, len(item.Members))}
@@ -145,16 +143,12 @@ func listInteractions(contacts *service.ContactService, content *service.Interac
 	}
 }
 
-// directions are the directions an interaction may have; the first is the
-// default.
-var directions = []string{repository.InteractionDirectionMutual, repository.InteractionDirectionOutbound, repository.InteractionDirectionInbound}
-
 type logInput struct {
 	mcp.WriteCall
 	ContactID   uuid.UUID `json:"contact_id" jsonschema:"The contact's id, from search_contacts."`
-	Direction   string    `json:"direction,omitempty" jsonschema:"outbound (Spencer reached out), inbound (they did) or mutual (both, such as a conversation). Default mutual."`
-	OccurredAt  string    `json:"occurred_at,omitempty" jsonschema:"When it happened: RFC 3339, such as 2026-03-01T18:30:00Z, or a date, YYYY-MM-DD. Default now. Not in the future."`
-	Description string    `json:"description,omitempty" jsonschema:"What happened, in a sentence or two."`
+	Direction   *string   `json:"direction,omitempty" jsonschema:"outbound (Spencer reached out), inbound (they did) or mutual (both, such as a conversation). Default mutual."`
+	OccurredAt  *string   `json:"occurred_at,omitempty" jsonschema:"When it happened: RFC 3339, such as 2026-03-01T18:30:00Z, or a date, YYYY-MM-DD. Default now. Not in the future."`
+	Description *string   `json:"description,omitempty" jsonschema:"What happened, in a sentence or two."`
 }
 
 // logged is the interaction log_interaction recorded.
@@ -166,40 +160,22 @@ type logged struct {
 	Description *string   `json:"description,omitempty"`
 }
 
-// parseOccurredAt reads an RFC 3339 time or a YYYY-MM-DD date, as the Log
-// Interaction route does.
-func parseOccurredAt(s string) (time.Time, bool) {
-	for _, layout := range []string{time.RFC3339, time.DateOnly} {
-		// best-effort: a value one layout refuses may suit the next; the caller says which layouts it takes.
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
-}
-
 func logInteraction(log Logger) func(context.Context, mcp.WriteEnv, logInput) (logged, error) {
 	return func(ctx context.Context, env mcp.WriteEnv, in logInput) (logged, error) {
-		direction := directions[0]
-		if in.Direction != "" {
-			if !slices.Contains(directions, in.Direction) {
-				return logged{}, &mcp.ToolError{Code: "invalid_direction", Message: fmt.Sprintf("direction %q is not outbound, inbound or mutual. Use one of them, or omit direction for mutual.", in.Direction)}
-			}
-			direction = in.Direction
+		entry, err := service.ParseManualInteraction(service.ManualInteractionInput{
+			Direction: in.Direction, OccurredAt: in.OccurredAt, Description: in.Description,
+		}, accelerated.GetCurrentTime())
+		switch {
+		case errors.Is(err, service.ErrManualOccurredAtFormat):
+			return logged{}, &mcp.ToolError{Code: "invalid_occurred_at", Message: "occurred_at is neither RFC 3339 (2026-03-01T18:30:00Z) nor a date (2026-03-01). Use one, or omit it for now."}
+		case errors.Is(err, service.ErrManualOccurredAtFuture):
+			return logged{}, &mcp.ToolError{Code: "invalid_occurred_at", Message: "occurred_at is in the future. Give when it happened, or omit it for now."}
+		case errors.Is(err, service.ErrManualDirection):
+			return logged{}, &mcp.ToolError{Code: "invalid_direction", Message: "direction is not outbound, inbound or mutual. Use one of them, or omit direction for mutual."}
+		case err != nil:
+			return logged{}, err
 		}
-		now := accelerated.GetCurrentTime()
-		occurredAt := now
-		if in.OccurredAt != "" {
-			t, ok := parseOccurredAt(in.OccurredAt)
-			if !ok {
-				return logged{}, &mcp.ToolError{Code: "invalid_occurred_at", Message: "occurred_at is neither RFC 3339 (2026-03-01T18:30:00Z) nor a date (2026-03-01). Use one, or omit it for now."}
-			}
-			if t.After(now) {
-				return logged{}, &mcp.ToolError{Code: "invalid_occurred_at", Message: "occurred_at is in the future. Give when it happened, or omit it for now."}
-			}
-			occurredAt = t
-		}
-		row, err := log.RunTx(ctx, env.Tx, in.ContactID, direction, occurredAt, in.Description, mcp.SourceRef(env.CallID))
+		row, err := log.RunTx(ctx, env.Tx, in.ContactID, entry.Direction, entry.OccurredAt, entry.Description, mcp.SourceRef(env.CallID))
 		if errors.Is(err, db.ErrNotFound) {
 			return logged{}, mcpcontacts.ErrContactNotFound
 		}

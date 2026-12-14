@@ -23,6 +23,7 @@ import (
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
 	"personal-crm/backend/internal/telegram"
+	"personal-crm/backend/internal/todoist"
 	"personal-crm/backend/internal/whatsapp"
 
 	"github.com/google/uuid"
@@ -184,6 +185,9 @@ func newHarness(ctx context.Context, database *db.Database, namespace string, se
 	// contact-with-knowledge publish enqueues legally. The cache is filled inline
 	// via ContactService's RefreshTx, so a no-op async worker is sufficient here.
 	river.AddWorker(workers, &knowledgeCacheNoopWorker{})
+	// The Log Interaction path's follow-up manager enqueues todoist_task_op
+	// jobs; register the kind so those enqueues are legal.
+	river.AddWorker(workers, &todoistTaskOpNoopWorker{})
 
 	// QUEUE ISOLATION (see SyntheticQueueName): this client fetches ONLY the
 	// namespace's private queue, and an insert hook rewrites every job it
@@ -290,6 +294,22 @@ func newHarness(ctx context.Context, database *db.Database, namespace string, se
 		nil, "", cfg.Watchdog,
 	)
 	followUpShim.real = consumer.NewFollowUpManagerWorker(bus, database.Pool, followUpManager)
+
+	// The Log Interaction path records through its own recorder, whose inline
+	// follow-up manager runs in cutover mode against a connected Todoist, as
+	// crm-api's does, so a logged interaction creates or refreshes the
+	// contact's pending follow-up. The replay recorder above keeps follow-up
+	// off. The todoist_task_op jobs it enqueues finalize without calling
+	// Todoist.
+	manualFollowUp := consumer.NewFollowUpManager(
+		consumer.FollowUpModeCutover,
+		claimRepo, contactRepo, contactTaskRepo, contactTaskRepo, interactionRepo, client,
+		func(context.Context) (*todoist.Settings, string, error) {
+			return &todoist.Settings{ProjectID: "synthetic-project", LabelName: "synthetic-label", IntegrationInstanceID: "synthetic-" + namespace}, "", nil
+		},
+		"", cfg.Watchdog,
+	)
+	manualRecorder := consumer.NewInteractionRecorder(contactService, stagingRegistry, bus, cadenceUpdater, manualFollowUp, calendarEventRepo)
 
 	// Email interaction consumer (the REAL worker so Gmail settles to interactions).
 	emailConsumer := consumer.NewEmailInteractionConsumer(
@@ -434,7 +454,7 @@ func newHarness(ctx context.Context, database *db.Database, namespace string, se
 		contactService:  contactService,
 		cadenceUpdater:  cadenceUpdater,
 		// The Log Interaction modal's path, as crm-api builds it in cutover mode.
-		manualInteractions: service.NewManualInteractionHandler(database.Pool, bus, recorder),
+		manualInteractions: service.NewManualInteractionHandler(database.Pool, bus, manualRecorder),
 		support:            support,
 		ingestService:      ingestService,
 		macHostID:          macHostID,
@@ -628,6 +648,22 @@ func (*knowledgeCacheNoopWorker) Work(_ context.Context, _ *river.Job[consumerjo
 }
 
 func (*knowledgeCacheNoopWorker) Timeout(_ *river.Job[consumerjobs.KnowledgeCacheUpdaterJobArgs]) time.Duration {
+	return 30 * time.Second
+}
+
+// todoistTaskOpNoopWorker registers the todoist_task_op kind the Log
+// Interaction path's follow-up manager enqueues. The harness never calls
+// Todoist, so the job only has to finalize; queue isolation keeps it this
+// harness's own.
+type todoistTaskOpNoopWorker struct {
+	river.WorkerDefaults[consumerjobs.TodoistTaskOpArgs]
+}
+
+func (*todoistTaskOpNoopWorker) Work(_ context.Context, _ *river.Job[consumerjobs.TodoistTaskOpArgs]) error {
+	return nil
+}
+
+func (*todoistTaskOpNoopWorker) Timeout(_ *river.Job[consumerjobs.TodoistTaskOpArgs]) time.Duration {
 	return 30 * time.Second
 }
 

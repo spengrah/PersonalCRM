@@ -16,8 +16,6 @@ import (
 	"personal-crm/backend/tests/mcptest"
 
 	"github.com/google/uuid"
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/stretchr/testify/require"
 )
 
 // newServer serves AgentTools and extra on a synthetic harness opened on
@@ -54,26 +52,6 @@ func overwriteTool() mcp.Tool {
 		})
 }
 
-// callTool calls a tool through the session with raw JSON arguments and
-// requires a result that is not an error.
-func callTool(t *testing.T, s *sdkmcp.ClientSession, name, args string) string {
-	t.Helper()
-	res, err := s.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)})
-	require.NoError(t, err)
-	text := resultText(t, res)
-	require.False(t, res.IsError, text)
-	return text
-}
-
-// resultText returns a tool result's one text content.
-func resultText(t *testing.T, res *sdkmcp.CallToolResult) string {
-	t.Helper()
-	require.Len(t, res.Content, 1)
-	text, ok := res.Content[0].(*sdkmcp.TextContent)
-	require.True(t, ok)
-	return text.Text
-}
-
 // listedCall is one item of list_calls as the agent receives it.
 type listedCall struct {
 	ID        uuid.UUID `json:"id"`
@@ -88,10 +66,10 @@ type listedCall struct {
 }
 
 // listCalls calls list_calls with args and decodes its page.
-func listCalls(t *testing.T, s *sdkmcp.ClientSession, args string) mcp.Page[listedCall] {
+func listCalls(t *testing.T, c *mcptest.Client, args string) mcp.Page[listedCall] {
 	t.Helper()
 	var page mcp.Page[listedCall]
-	require.NoError(t, json.Unmarshal([]byte(callTool(t, s, "list_calls", args)), &page))
+	c.OK(t, "list_calls", args, &page)
 	return page
 }
 
@@ -118,9 +96,9 @@ type gotChange struct {
 }
 
 // getCall calls get_call for id and decodes its result.
-func getCall(t *testing.T, s *sdkmcp.ClientSession, id uuid.UUID) gotCall {
+func getCall(t *testing.T, c *mcptest.Client, id uuid.UUID) gotCall {
 	t.Helper()
 	var got gotCall
-	require.NoError(t, json.Unmarshal([]byte(callTool(t, s, "get_call", `{"intent":"audit","call_id":"`+id.String()+`"}`)), &got))
+	c.OK(t, "get_call", `{"intent":"audit","call_id":"`+id.String()+`"}`, &got)
 	return got
 }

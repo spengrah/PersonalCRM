@@ -123,8 +123,7 @@ type getNoteInput struct {
 	NoteID uuid.UUID `json:"note_id" jsonschema:"The note's id, from list_notes."`
 }
 
-// note is one note whole, as get_note, add_note and append_to_notepad return
-// it.
+// note is one note whole, as get_note returns it.
 type note struct {
 	ID        uuid.UUID `json:"id"`
 	ContactID uuid.UUID `json:"contact_id"`
