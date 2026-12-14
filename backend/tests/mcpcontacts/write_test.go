@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
@@ -233,6 +234,8 @@ func TestContactMethods(t *testing.T) {
 			{Op: service.MethodOpUpdate, MethodID: &email.ID, Type: "gchat", Value: email.Value},
 		})
 		require.NoError(t, err)
+		guiPID, err := db.New(gui).TestBackendPID(f.ctx)
+		require.NoError(t, err)
 
 		type answer struct {
 			res *sdkmcp.CallToolResult
@@ -246,10 +249,9 @@ func TestContactMethods(t *testing.T) {
 		}()
 		// The GUI commits once the call waits on its row lock.
 		require.Eventually(t, func() bool {
-			var waiting bool
-			require.NoError(t, f.h.Database().Pool.QueryRow(f.ctx,
-				`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting))
-			return waiting
+			n, err := f.h.Database().Queries.TestCountBackendsBlockedBy(f.ctx, guiPID)
+			require.NoError(t, err)
+			return n > 0
 		}, 10*time.Second, 10*time.Millisecond)
 		require.NoError(t, gui.Commit(f.ctx))
 

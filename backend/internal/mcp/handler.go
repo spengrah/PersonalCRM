@@ -23,7 +23,7 @@ import (
 
 const (
 	maxRequestBody = 1 << 20
-	requestTimeout = 30 * time.Second
+	RequestTimeout = 30 * time.Second
 )
 
 // instructions is what the server tells every client about itself (spec
@@ -77,7 +77,7 @@ func NewHandler(deps HandlerDeps, tools []Tool) http.Handler {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), RequestTimeout)
 		defer cancel()
 		deadline, _ := ctx.Deadline()
 		// The SDK reads the whole body before any method runs, and a read

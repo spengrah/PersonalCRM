@@ -37,16 +37,16 @@ func TestStoredGrantSets(t *testing.T) {
 	// Each case's probe is a schema-valid call of a tool that a permission
 	// the stored set names would admit if the server honored the set.
 	for _, tc := range []struct {
-		name, why   string
+		name        string
 		stored      []string
 		probe, args string
 	}{
 		{
-			"a stored crm:write without crm:read", "crm:write requires crm:read", []string{"crm:write"},
+			"a stored crm:write without crm:read", []string{"crm:write"},
 			"create_contact", `{"intent":"add","request_id":"w","full_name":"Someone New"}`,
 		},
 		{
-			"a stored research:submit beside crm:read", "research:submit admits no other permission", []string{"research:submit", "crm:read"},
+			"a stored research:submit beside crm:read", []string{"research:submit", "crm:read"},
 			"get_contact", `{"intent":"read","contact_id":"` + uuid.NewString() + `"}`,
 		},
 	} {
@@ -56,7 +56,11 @@ func TestStoredGrantSets(t *testing.T) {
 			names, logged := listed(t, a)
 			assert.Equal(t, []string{"send_feedback"}, names)
 			assert.Contains(t, logged, a.id.String())
-			assert.Contains(t, logged, tc.why)
+			problems := mcp.ValidateGrants(tc.stored).Problems
+			require.NotEmpty(t, problems)
+			for _, why := range problems {
+				assert.Contains(t, logged, why)
+			}
 
 			session := f.session(t, a.token)
 			res, err := callTool(t, session, "send_feedback", `{"intent":"report","request_id":"f","text":"no tool fits"}`)
@@ -67,7 +71,7 @@ func TestStoredGrantSets(t *testing.T) {
 			rows := f.calls(t, a)
 			require.NotEmpty(t, rows)
 			assert.Equal(t, tc.probe, rows[0].Tool)
-			assert.Equal(t, string(mcp.OutcomeDenied), rows[0].Outcome)
+			assert.Equal(t, "denied", rows[0].Outcome)
 		})
 	}
 

@@ -145,10 +145,10 @@ func TestAccessOverTheRegistry(t *testing.T) {
 				for _, row := range f.calls(t, a) {
 					outcomes[row.Tool] = row.Outcome
 				}
-				assert.Equal(t, string(mcp.OutcomeDenied), outcomes["no_such_tool"])
+				assert.Equal(t, "denied", outcomes["no_such_tool"])
 				for _, d := range declarations {
 					require.Contains(t, outcomes, d.Name)
-					assert.Equal(t, !admits(d, vs.set), outcomes[d.Name] == string(mcp.OutcomeDenied), d.Name)
+					assert.Equal(t, !admits(d, vs.set), outcomes[d.Name] == "denied", d.Name)
 				}
 			})
 		}

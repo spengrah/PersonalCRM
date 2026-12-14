@@ -89,6 +89,7 @@ func listCalls(calls *repository.MCPRepository) func(context.Context, mcp.ReadEn
 		}
 		if in.Cursor != "" {
 			after, err := decodeCursor(in.Cursor)
+			// best-effort: the decode error is replaced by a tool error that tells the agent what to pass.
 			if err != nil {
 				return mcp.Page[listedCall]{}, &mcp.ToolError{Code: "invalid_cursor", Message: "cursor is not a next_cursor from list_calls. Pass one unchanged, or omit cursor for the first page."}
 			}

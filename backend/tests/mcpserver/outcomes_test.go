@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
@@ -86,7 +85,7 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		assert.Nil(t, res)
 		assert.Equal(t, int64(jsonrpc.CodeInvalidParams), rpcError(t, err).Code)
 		row := f.onlyCall(t, a)
-		assert.Equal(t, string(mcp.OutcomeMalformed), row.Outcome)
+		assert.Equal(t, "malformed", row.Outcome)
 		assert.Equal(t, "get_contact", row.Tool)
 		assert.Nil(t, row.Intent)
 	})
@@ -100,7 +99,7 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		assert.True(t, res.IsError)
 		assert.Contains(t, resultText(t, res), "search_contacts", "the message says what to change")
 		row := f.onlyCall(t, a)
-		assert.Equal(t, string(mcp.OutcomeToolError), row.Outcome)
+		assert.Equal(t, "tool_error", row.Outcome)
 		require.NotNil(t, row.ErrorCode)
 	})
 
@@ -110,7 +109,7 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		_, err := callTool(t, f.session(t, a.token), "list_calls", `{"intent":"audit"}`)
 		requireRPCError(t, err)
 		row := f.onlyCall(t, a)
-		assert.Equal(t, string(mcp.OutcomeDenied), row.Outcome)
+		assert.Equal(t, "denied", row.Outcome)
 		assert.Equal(t, "list_calls", row.Tool)
 	})
 
@@ -148,7 +147,7 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		for _, row := range rows {
 			assert.Equal(t, a.id, row.AgentID)
 			assert.Equal(t, a.credentialID, row.CredentialID)
-			assert.Equal(t, string(mcp.OutcomeOK), row.Outcome, row.Tool)
+			assert.Equal(t, "ok", row.Outcome, row.Tool)
 		}
 	})
 
@@ -204,10 +203,10 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 			assert.Equal(t, a.credentialID, row.CredentialID)
 			byOutcome[row.Outcome] = row
 		}
-		require.Contains(t, byOutcome, string(mcp.OutcomeOK))
-		require.Contains(t, byOutcome, string(mcp.OutcomeReplayed))
-		require.Contains(t, byOutcome, string(mcp.OutcomeRefused))
-		assert.Equal(t, byOutcome[string(mcp.OutcomeOK)].ID, *byOutcome[string(mcp.OutcomeReplayed)].ReplayOf)
+		require.Contains(t, byOutcome, "ok")
+		require.Contains(t, byOutcome, "replayed")
+		require.Contains(t, byOutcome, "refused")
+		assert.Equal(t, byOutcome["ok"].ID, *byOutcome["replayed"].ReplayOf)
 	})
 
 	t.Run("an update_contact read back through get_call", func(t *testing.T) {
@@ -229,14 +228,14 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(resultText(t, res)), &got))
 		assert.Equal(t, update.ID, got.ID)
 		assert.Equal(t, "update_contact", got.Tool)
-		assert.Equal(t, string(mcp.OutcomeOK), got.Outcome)
+		assert.Equal(t, "ok", got.Outcome)
 		assert.JSONEq(t, `{"intent":"rename","request_id":"u-1","contact_id":"`+contact.ID.String()+`","full_name":"Read Back Name"}`, string(got.Arguments))
 		assert.JSONEq(t, result, string(got.Result))
 		require.Len(t, got.Changes, 1)
 		ch := got.Changes[0]
-		assert.Equal(t, string(mcp.EntityContact), ch.Entity)
+		assert.Equal(t, "contact", ch.Entity)
 		assert.Equal(t, contact.ID, ch.EntityID)
-		assert.Equal(t, mcp.FieldContactFullName, ch.Field)
+		assert.Equal(t, "full_name", ch.Field)
 		assert.JSONEq(t, string(mustJSON(t, contact.FullName)), string(ch.Previous))
 		assert.JSONEq(t, `"Read Back Name"`, string(ch.Current))
 	})
@@ -265,7 +264,7 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		assert.Equal(t, "Batch Two", f.fullName(t, two.ID))
 
 		row := f.onlyCall(t, a)
-		assert.Equal(t, string(mcp.OutcomeOK), row.Outcome)
+		assert.Equal(t, "ok", row.Outcome)
 		detail, err := f.repo.GetCall(t.Context(), row.ID)
 		require.NoError(t, err)
 		require.Len(t, detail.Children, 2)
@@ -292,7 +291,7 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		assert.Equal(t, one.FullName, f.fullName(t, one.ID), "nothing applied")
 
 		row := f.onlyCall(t, a)
-		assert.Equal(t, string(mcp.OutcomeToolError), row.Outcome)
+		assert.Equal(t, "tool_error", row.Outcome)
 		detail, err := f.repo.GetCall(t.Context(), row.ID)
 		require.NoError(t, err)
 		assert.Empty(t, detail.Children)
@@ -307,7 +306,7 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, res.IsError, resultText(t, res))
 		row := f.onlyCall(t, a)
-		assert.Equal(t, string(mcp.OutcomeOK), row.Outcome)
+		assert.Equal(t, "ok", row.Outcome)
 		assert.Equal(t, "send_feedback", row.Tool)
 		assert.JSONEq(t, `{"intent":"report","request_id":"f-1","text":"No tool sets a birthday.","tool":"update_contact"}`, string(row.Arguments))
 	})

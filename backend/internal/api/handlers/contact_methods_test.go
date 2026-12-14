@@ -115,6 +115,7 @@ func TestValidateContactMethods_SignalLength(t *testing.T) {
 // tag cannot name a Go constant, so this test holds them to the definitions
 // package service enforces.
 func TestContactMethodRequestTagsMatchServiceRules(t *testing.T) {
+	t.Parallel()
 	knownTypes := make([]string, len(repository.ContactMethodTypes))
 	for i, methodType := range repository.ContactMethodTypes {
 		knownTypes[i] = string(methodType)
@@ -157,6 +158,7 @@ func (a unreachableApplier) ApplyOperations(context.Context, uuid.UUID, []servic
 // The service refuses a value over the limit too, for callers that bypass the
 // handler; REST answers it from the request's validation, before the service.
 func TestApplyOperationsHandler_ValueOverLimitRefusedByRequestValidation(t *testing.T) {
+	t.Parallel()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.POST("/contacts/:id/methods", NewContactMethodHandler(unreachableApplier{t: t}).ApplyOperations)

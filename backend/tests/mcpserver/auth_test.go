@@ -50,7 +50,7 @@ func TestBearerAuthentication(t *testing.T) {
 		require.Len(t, rows, 1)
 		assert.Equal(t, a.id, rows[0].AgentID)
 		assert.Equal(t, a.credentialID, rows[0].CredentialID)
-		assert.Equal(t, string(mcp.OutcomeOK), rows[0].Outcome)
+		assert.Equal(t, "ok", rows[0].Outcome)
 	})
 
 	t.Run("no Authorization header", func(t *testing.T) {
@@ -175,6 +175,6 @@ func TestBearerAuthentication(t *testing.T) {
 		requireRPCError(t, err)
 		rows := f.calls(t, a)
 		require.Len(t, rows, 1)
-		assert.Equal(t, string(mcp.OutcomeDenied), rows[0].Outcome)
+		assert.Equal(t, "denied", rows[0].Outcome)
 	})
 }

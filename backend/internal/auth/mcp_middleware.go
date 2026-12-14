@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"net/http"
@@ -23,6 +24,9 @@ import (
 // mcp.ValidateGrants' permissions when the set is valid, and none when it is
 // not.
 //
+// It starts the request's mcp.RequestTimeout deadline before it loads the
+// credential, and the admitted request carries that deadline.
+//
 // It refuses with 401 a request that carries X-API-Key or X-Mac-Host-ID
 // with any value, an empty one included, so neither the global API key nor a
 // Mac host's key authorizes MCP; one without a bearer token mcp.ParseToken
@@ -38,6 +42,12 @@ func MCPAuthMiddleware(calls *repository.MCPRepository) gin.HandlerFunc {
 	}
 	limiter := newMacHostAuthLimiter(DefaultMacHostAuthLimiterConfig())
 	return func(c *gin.Context) {
+		// The request's deadline starts here, so a wait to load the
+		// credential counts against it. mcp.NewHandler's own deadline starts
+		// later, so the request keeps this one.
+		ctx, cancel := context.WithTimeout(c.Request.Context(), mcp.RequestTimeout)
+		defer cancel()
+
 		// Presence alone refuses: GetHeader reads only the first value and
 		// treats an empty one as absence.
 		if len(c.Request.Header.Values("X-API-Key")) > 0 || len(c.Request.Header.Values("X-Mac-Host-ID")) > 0 {
@@ -60,7 +70,6 @@ func MCPAuthMiddleware(calls *repository.MCPRepository) gin.HandlerFunc {
 			abortAuth(c, http.StatusTooManyRequests, api.ErrCodeRateLimited, "too many failed authentications for this token")
 			return
 		}
-		ctx := c.Request.Context()
 		stored, err := calls.GetCredentialForAuth(ctx, keyID)
 		if errors.Is(err, db.ErrNotFound) {
 			reservation.Commit()

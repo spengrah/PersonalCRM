@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"personal-crm/backend/internal/accelerated"
+	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/mcpadmin"
 	"personal-crm/backend/internal/mcpcontacts"
@@ -41,9 +42,21 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	ctx := context.WithoutCancel(t.Context())
-	h := synthetic.NewHarnessForNamespace(t, ctx, "s"+uuid.NewString()[:8], factory.DefaultSeed)
-	calls := repository.NewMCPRepository(h.Database())
+	h := newHarness(t)
+	return mountOn(t, h, h.Database())
+}
+
+// newHarness opens a synthetic harness on the test's own database clone.
+func newHarness(t *testing.T) *synthetic.Harness {
+	t.Helper()
+	return synthetic.NewHarnessForNamespace(t, context.WithoutCancel(t.Context()), "s"+uuid.NewString()[:8], factory.DefaultSeed)
+}
+
+// mountOn is the fixture whose credential lookups and call pipeline use
+// database, a pool on h's database clone; the contact tools use h's own.
+func mountOn(t *testing.T, h *synthetic.Harness, database *db.Database) *fixture {
+	t.Helper()
+	calls := repository.NewMCPRepository(database)
 	deps := mcpserver.ToolDeps{
 		Calls: calls,
 		Contacts: mcpcontacts.ContactToolDeps{
@@ -53,7 +66,7 @@ func newFixture(t *testing.T) *fixture {
 		},
 	}
 	router := gin.New()
-	mcpserver.Mount(router, mcpserver.Deps{Database: h.Database(), ToolDeps: deps})
+	mcpserver.Mount(router, mcpserver.Deps{Database: database, ToolDeps: deps})
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 	return &fixture{h: h, deps: deps, repo: calls, url: srv.URL + "/mcp"}

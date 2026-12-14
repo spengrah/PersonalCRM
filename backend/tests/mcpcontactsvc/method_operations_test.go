@@ -165,11 +165,12 @@ func TestApplyOperationsTx(t *testing.T) {
 		})
 		require.NoError(t, err)
 
+		editPID, err := db.New(edit).TestBackendPID(f.ctx)
+		require.NoError(t, err)
+
 		promote, err := f.h.Database().Pool.Begin(f.ctx)
 		require.NoError(t, err)
 		defer func() { _ = promote.Rollback(f.ctx) }()
-		var promotePID int32
-		require.NoError(t, promote.QueryRow(f.ctx, "SELECT pg_backend_pid()").Scan(&promotePID))
 
 		type outcome struct {
 			overwrites []service.MethodOverwrite
@@ -184,10 +185,8 @@ func TestApplyOperationsTx(t *testing.T) {
 		}()
 
 		require.Eventually(t, func() bool {
-			var waiting bool
-			err := f.h.Database().Pool.QueryRow(f.ctx,
-				"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock')", promotePID).Scan(&waiting)
-			return err == nil && waiting
+			n, err := f.h.Database().Queries.TestCountBackendsBlockedBy(f.ctx, editPID)
+			return err == nil && n > 0
 		}, 5*time.Second, 20*time.Millisecond, "the promotion must wait on the edit's row lock")
 		require.NoError(t, edit.Commit(f.ctx))
 
@@ -220,11 +219,12 @@ func TestApplyOperationsTx(t *testing.T) {
 		})
 		require.NoError(t, err)
 
+		editPID, err := db.New(edit).TestBackendPID(f.ctx)
+		require.NoError(t, err)
+
 		retype, err := f.h.Database().Pool.Begin(f.ctx)
 		require.NoError(t, err)
 		defer func() { _ = retype.Rollback(f.ctx) }()
-		var retypePID int32
-		require.NoError(t, retype.QueryRow(f.ctx, "SELECT pg_backend_pid()").Scan(&retypePID))
 
 		type outcome struct {
 			overwrites []service.MethodOverwrite
@@ -239,10 +239,8 @@ func TestApplyOperationsTx(t *testing.T) {
 		}()
 
 		require.Eventually(t, func() bool {
-			var waiting bool
-			err := f.h.Database().Pool.QueryRow(f.ctx,
-				"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock')", retypePID).Scan(&waiting)
-			return err == nil && waiting
+			n, err := f.h.Database().Queries.TestCountBackendsBlockedBy(f.ctx, editPID)
+			return err == nil && n > 0
 		}, 5*time.Second, 20*time.Millisecond, "the type change must wait on the edit's row lock")
 		require.NoError(t, edit.Commit(f.ctx))
 

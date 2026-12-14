@@ -334,6 +334,7 @@ func integralNumbers(v any) any {
 			v[i] = integralNumbers(e)
 		}
 	case json.Number:
+		// best-effort: a parse failure only means the spelling is not an int64; the float check below decides.
 		if _, err := strconv.ParseInt(string(v), 10, 64); err == nil {
 			return v
 		}
