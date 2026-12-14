@@ -65,8 +65,7 @@ func TestListInteractions(t *testing.T) {
 	require.Empty(t, all.NextCursor)
 
 	t.Run("newest first with time, direction and source", func(t *testing.T) {
-		// spec: MCP-012.metadata
-		// TODO: cite MCP-031 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-012.metadata, MCP-031
 		require.Len(t, all.Items, 7)
 		assert.True(t, sort.SliceIsSorted(all.Items, func(i, j int) bool { return all.Items[i].OccurredAt.After(all.Items[j].OccurredAt) }))
 		var sources []string
@@ -115,7 +114,7 @@ func TestListInteractions(t *testing.T) {
 	})
 
 	t.Run("a second page", func(t *testing.T) {
-		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-008
 		page := func(cursor string) interactionPage {
 			args := `{"intent":"prepare for a call","limit":3,"contact_id":"` + c.ID.String() + `"`
 			if cursor != "" {

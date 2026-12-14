@@ -18,8 +18,7 @@ func TestListNotes(t *testing.T) {
 	f := newFixture(t)
 
 	t.Run("the notepad the GUI saved and a note an agent added, newest first", func(t *testing.T) {
-		// spec: MCP-011.all-categories
-		// TODO: cite MCP-031 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-011.all-categories, MCP-031
 		c := f.seed(t)
 		f.saveNotepad(t, c.ID, "Notepad from the GUI")
 		notepad := f.notepad(t, c.ID)
@@ -38,8 +37,7 @@ func TestListNotes(t *testing.T) {
 	})
 
 	t.Run("a body over 2,000 characters is cut short in the list and whole from get_note", func(t *testing.T) {
-		// spec: MCP-011.whole-note
-		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-011.whole-note, MCP-008
 		c := f.seed(t)
 		body := strings.Repeat("é", 2500)
 		id := f.addNote(t, c.ID, body)
@@ -56,7 +54,7 @@ func TestListNotes(t *testing.T) {
 	})
 
 	t.Run("a second page", func(t *testing.T) {
-		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-008
 		c := f.seed(t)
 		oldest := f.addNote(t, c.ID, "first")
 		middle := f.addNote(t, c.ID, "second")

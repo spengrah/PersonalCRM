@@ -172,7 +172,7 @@ func TestPatchContactTx(t *testing.T) {
 	})
 
 	t.Run("a name committed through UpdateContact before the patch is the previous value", func(t *testing.T) {
-		// TODO: cite MCP-027.previous-from-service with a spec marker once spec/mcp.yaml marks it current.
+		// spec: MCP-027.previous-from-service
 		before := f.seed(t)
 		guiName := f.h.Namespace() + " from the GUI"
 		_, err := svc.UpdateContact(f.ctx, before.ID, repository.UpdateContactRequest{

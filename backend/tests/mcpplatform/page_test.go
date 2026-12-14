@@ -28,8 +28,7 @@ type pageOutput struct {
 // limit up to 25, and 25 above it. A limit below 1 fails the schema
 // (MCP-008, the page size clamped by the tool).
 //
-// TODO: cite MCP-008 in a spec marker once spec/mcp.yaml marks MCP-008 current;
-// spec-coverage refuses a citation of a proposed behavior.
+// spec: MCP-008
 func TestPageLimit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

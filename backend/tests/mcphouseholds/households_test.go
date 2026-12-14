@@ -49,8 +49,7 @@ func TestSetMailingAddress(t *testing.T) {
 	f := newFixture(t)
 
 	t.Run("a contact in a two-person household", func(t *testing.T) {
-		// spec: MCP-032.sets-household-address, MCP-032.result-says-shared, MCP-032.location-unchanged
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-032.sets-household-address, MCP-032.result-says-shared, MCP-032.location-unchanged, MCP-027.kinds
 		c := f.seed(t, factory.WithLocation("Springfield, IL"))
 		partner := f.seed(t)
 		hid := f.household(t, "The Two", service.Address{Address1: "1 Old Road", City: "Springfield", State: "IL"}, c.ID, partner.ID)
@@ -98,7 +97,7 @@ func TestSetMailingAddress(t *testing.T) {
 	})
 
 	t.Run("a line set to its stored value records no row", func(t *testing.T) {
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.kinds
 		c := f.seed(t)
 		hid := f.household(t, "The Same", service.Address{Address1: "4 Same St", City: "Capital City"}, c.ID)
 		call := f.write(t, "set_mailing_address", `"contact_id":"`+c.ID.String()+`","address_1":"4 Same St","zip":"00004"`, &struct{}{})
@@ -106,7 +105,7 @@ func TestSetMailingAddress(t *testing.T) {
 	})
 
 	t.Run("a GUI change of the address between the agent's read and its write: the row records the GUI's value as previous", func(t *testing.T) {
-		// TODO: cite MCP-027.previous-from-service in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.previous-from-service
 		c := f.seed(t)
 		hid := f.household(t, "The Raced", service.Address{Address1: "5 Read St", City: "North Haverbrook"}, c.ID)
 		f.OK(t, "get_contact", `{"intent":"read the address","contact_id":"`+c.ID.String()+`"}`, &struct{}{})
@@ -156,8 +155,7 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 	})
 
 	t.Run("create with a contact from another household", func(t *testing.T) {
-		// spec: MCP-033.create, MCP-033.adding-moves, MCP-033.no-interaction
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-033.create, MCP-033.adding-moves, MCP-033.no-interaction, MCP-027.kinds
 		c := f.seed(t, factory.WithLocation("Springfield"), factory.WithCadence("monthly"))
 		left := f.household(t, "The Old Household", service.Address{}, c.ID)
 		before := f.untouched(t, c.ID)
@@ -171,8 +169,7 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 	})
 
 	t.Run("create with a contact whose first household another transaction commits meanwhile", func(t *testing.T) {
-		// spec: MCP-033.create, MCP-033.adding-moves
-		// TODO: cite MCP-027.previous-from-service in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-033.create, MCP-033.adding-moves, MCP-027.previous-from-service
 		c := f.seed(t)
 		// The GUI's first addition of the contact, left uncommitted.
 		tx, err := f.h.Database().Pool.Begin(f.ctx)
@@ -261,8 +258,7 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 	})
 
 	t.Run("update of the envelope name alone records its previous value", func(t *testing.T) {
-		// spec: MCP-033.update-patch
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-033.update-patch, MCP-027.kinds
 		hid := f.household(t, "Old Name", service.Address{Address1: "8 Kept St", City: "Kept City"})
 		call := f.write(t, "update_household", `"household_id":"`+hid.String()+`","envelope_name":"New Name"`, &struct{}{})
 		assert.Equal(t, []mcptest.Change{householdChange(hid, mcp.FieldHouseholdEnvelopeName, "Old Name", "New Name")}, call.Changes)
@@ -272,8 +268,7 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 	})
 
 	t.Run("update of an address line", func(t *testing.T) {
-		// spec: MCP-033.update-patch
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-033.update-patch, MCP-027.kinds
 		hid := f.household(t, "The Movers", service.Address{Address1: "9 Kept St", City: "Old City", Zip: "00009"})
 		call := f.write(t, "update_household", `"household_id":"`+hid.String()+`","city":"New City"`, &struct{}{})
 		assert.Equal(t, []mcptest.Change{householdChange(hid, mcp.FieldHouseholdCity, "Old City", "New City")}, call.Changes)
@@ -281,15 +276,14 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 	})
 
 	t.Run("an update setting a field to its stored value records no row", func(t *testing.T) {
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.kinds
 		hid := f.household(t, "Same Name", service.Address{City: "Same City"})
 		call := f.write(t, "update_household", `"household_id":"`+hid.String()+`","envelope_name":"Same Name","city":"Same City"`, &struct{}{})
 		assert.Empty(t, call.Changes)
 	})
 
 	t.Run("update adding a member from another household", func(t *testing.T) {
-		// spec: MCP-033.members-added-only, MCP-033.adding-moves, MCP-033.no-interaction
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-033.members-added-only, MCP-033.adding-moves, MCP-033.no-interaction, MCP-027.kinds
 		stays := f.seed(t)
 		joins := f.seed(t, factory.WithLocation("Shelbyville"), factory.WithCadence("weekly"))
 		hid := f.household(t, "The Joined", service.Address{}, stays.ID)
@@ -306,7 +300,7 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 	})
 
 	t.Run("a GUI change of the envelope name between the agent's read and its write: the row records the GUI's value as previous", func(t *testing.T) {
-		// TODO: cite MCP-027.previous-from-service in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.previous-from-service
 		hid := f.household(t, "Read Name", service.Address{})
 		f.OK(t, "get_holiday_cards", `{"intent":"read the household","household_id":"`+hid.String()+`"}`, &struct{}{})
 		_, err := f.gui.UpdateHousehold(f.ctx, hid, service.HouseholdInput{EnvelopeName: "GUI Name"})

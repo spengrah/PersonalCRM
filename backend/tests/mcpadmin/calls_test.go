@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TODO: cite MCP-027.readable-whole in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+// spec: MCP-027.readable-whole
 func TestShowCall(t *testing.T) {
 	t.Parallel()
 	database := testsupport.OpenDatabase(t)

@@ -134,7 +134,7 @@ func TestSearchContacts(t *testing.T) {
 	})
 
 	t.Run("a contact whose name, location and primary method are over 2,000 characters: each truncated and flagged, whole from get_contact", func(t *testing.T) {
-		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-008
 		// The import path stores a name and a method value at any length
 		// through CreateContact.
 		m := marker()
@@ -180,21 +180,21 @@ func TestSearchContacts(t *testing.T) {
 	}
 
 	t.Run("no limit: 10 contacts", func(t *testing.T) {
-		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-008
 		page := f.search(t, `{"intent":"find a friend","query":"`+m+`"}`)
 		assert.Len(t, page.Items, 10)
 		assert.NotEmpty(t, page.NextCursor)
 	})
 
 	t.Run("a limit of 30: 25 contacts and no error", func(t *testing.T) {
-		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-008
 		page := f.search(t, `{"intent":"find a friend","query":"`+m+`","limit":30}`)
 		assert.Len(t, page.Items, 25)
 		assert.NotEmpty(t, page.NextCursor)
 	})
 
 	t.Run("contacts tying on rank and name paged by cursor: each returned once", func(t *testing.T) {
-		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-008
 		m := marker()
 		want := map[uuid.UUID]bool{}
 		for range 5 {

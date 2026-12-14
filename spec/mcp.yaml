@@ -114,7 +114,7 @@ behaviors:
   - id: MCP-008
     title: No tool exports the CRM in bulk
     type: invariant
-    status: proposed
+    status: current
     surface: api
     statement: every paginated collection returns at most 25 items (10 by default) in a deterministic order with an ID tie-breaker and an opaque cursor for the next page; no tool returns totals across the CRM, lists of IDs or CSV; text fields in lists are truncated at 2,000 characters with a truncated flag; a contact's methods and a call's change rows are returned whole, and a research submission carries at most 20 facts
     provenance: [MCP server design (2026-12-13)]
@@ -343,9 +343,12 @@ behaviors:
   - id: MCP-021
     title: No tool deletes, merges, retracts or clears
     type: invariant
-    status: proposed
+    status: current
     surface: api
     statement: no MCP tool soft-deletes or hard-deletes a row, merges contacts, retracts an assertion, removes a contact method or a household member, replaces the notepad, or clears a field; the change log's previous values guide any correction, made as a new write
+    waivers:
+      - then: statement
+        reason: an absence of every such act across every tool, which no route test proves whole; the registry-wide route tests TestNoToolRemovesAMethod, TestNoToolRemovesAHouseholdMember and TestNoToolReplacesOrDeletesTheNotepad (backend/tests/mcpserver) prove its parts, and the rest is accepted by reading each tool group's inputs and handlers
     provenance: [MCP server design (2026-12-13)]
 
   # --- Write without read ---
@@ -455,7 +458,7 @@ behaviors:
   - id: MCP-027
     title: Every overwrite records the value it replaced
     type: data
-    status: proposed
+    status: current
     surface: none
     given: a write tool call that changes an existing value
     when: it commits
@@ -534,7 +537,7 @@ behaviors:
   - id: MCP-031
     title: A category's contents are never filtered by who wrote them
     type: invariant
-    status: proposed
+    status: current
     surface: none
     statement: a surface may offer or omit a category of data, but within a category it offers, every read returns items whoever wrote them, person or agent; no note category, interaction source or fact is defined by its writer, and the writer is recorded only as provenance
     provenance: [MCP server design (2026-12-13)]
@@ -616,7 +619,7 @@ behaviors:
   - id: MCP-036
     title: Tool text is short, clear and actionable
     type: intent
-    status: proposed
+    status: current
     statement: the tool text — tool descriptions, input field descriptions, results and error messages — balances token efficiency with clarity and actionability
     serves: [MCP-001]
     provenance: [MCP server design (2026-12-13)]
@@ -626,7 +629,7 @@ behaviors:
   - id: MCP-037
     title: Tool annotations state whether a tool reads, adds or can overwrite
     type: api
-    status: proposed
+    status: current
     surface: api
     when: an agent lists tools
     then:
@@ -659,7 +662,7 @@ behaviors:
   - id: MCP-039
     title: The edge proxies /mcp to the backend without the global API key
     type: business-logic
-    status: proposed
+    status: current
     surface: none
     when: a request for /mcp reaches the Pi's Caddy
     then:

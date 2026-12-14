@@ -18,8 +18,7 @@ func TestListFacts(t *testing.T) {
 	f := newFixture(t)
 
 	t.Run("facts from the extractor, the user and an agent", func(t *testing.T) {
-		// spec: MCP-010.current-accepted
-		// TODO: cite MCP-031 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-010.current-accepted, MCP-031
 		t.Parallel()
 		c := f.seed(t)
 		byUser := f.direct(t, text(c, "how_met", "at a climbing gym", userLocator()))
@@ -89,8 +88,7 @@ func TestListFacts(t *testing.T) {
 	})
 
 	t.Run("a second page", func(t *testing.T) {
-		// spec: MCP-010.current-accepted
-		// TODO: cite MCP-008 in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-010.current-accepted, MCP-008
 		t.Parallel()
 		c := f.seed(t)
 		for _, v := range []string{"tea", "rain", "jazz"} {

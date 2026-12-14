@@ -4,6 +4,7 @@ package mcphouseholds
 
 import (
 	"fmt"
+	"regexp"
 	"testing"
 
 	"personal-crm/backend/internal/mcp"
@@ -107,8 +108,7 @@ func TestSetHolidayCard(t *testing.T) {
 	year := thisYear()
 
 	t.Run("contact form with received: true, for a contact in no household", func(t *testing.T) {
-		// spec: MCP-019.contact-form-received-only, MCP-019.received-contact, MCP-019.no-interaction
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-019.contact-form-received-only, MCP-019.received-contact, MCP-019.no-interaction, MCP-027.kinds
 		c := f.seed(t)
 		before := f.untouched(t, c.ID)
 
@@ -145,13 +145,12 @@ func TestSetHolidayCard(t *testing.T) {
 		require.NoError(t, err)
 
 		text := f.refusedWrite(t, "set_holiday_card", fmt.Sprintf(`"household_id":"%s","year":%d,"sending":false`, hid, year))
-		assert.Contains(t, text, "sent: false")
+		assertNamesFieldValue(t, text, "sent", "false")
 		assert.Equal(t, service.CardYear{Year: year, Sending: true, Sent: true}, f.stored(t, hid).History[0])
 	})
 
 	t.Run("sending false with sent false", func(t *testing.T) {
-		// spec: MCP-019.sending-false-needs-unsent, MCP-019.no-interaction
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-019.sending-false-needs-unsent, MCP-019.no-interaction, MCP-027.kinds
 		c := f.seed(t)
 		hid := f.household(t, "The Unsent Family", service.Address{}, c.ID)
 		_, err := f.gui.SetCard(f.ctx, hid, year, service.CardPatch{Sending: ptr(true), Sent: ptr(true)})
@@ -171,12 +170,12 @@ func TestSetHolidayCard(t *testing.T) {
 		// spec: MCP-019.sent-needs-sending
 		hid := f.household(t, "The Unplanned Family", service.Address{})
 		text := f.refusedWrite(t, "set_holiday_card", fmt.Sprintf(`"household_id":"%s","year":%d,"sent":true`, hid, year))
-		assert.Contains(t, text, "sending: true")
+		assertNamesFieldValue(t, text, "sending", "true")
 		assert.Empty(t, f.stored(t, hid).History)
 	})
 
 	t.Run("a GUI change between the agent's read and its write: the row records the GUI's value as previous", func(t *testing.T) {
-		// TODO: cite MCP-027.previous-from-service in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.previous-from-service
 		hid := f.household(t, "The Raced Family", service.Address{})
 		var read gotCards
 		f.OK(t, "get_holiday_cards", fmt.Sprintf(`{"intent":"plan cards","household_id":"%s","year":%d}`, hid, year), &read)
@@ -187,4 +186,13 @@ func TestSetHolidayCard(t *testing.T) {
 		call := f.write(t, "set_holiday_card", fmt.Sprintf(`"household_id":"%s","year":%d,"sending":true`, hid, year), &struct{}{})
 		assert.Equal(t, []mcptest.Change{cardChange(hid, mcp.FieldHolidayCardSending, year, ptr(false), ptr(true))}, call.Changes)
 	})
+}
+
+// assertNamesFieldValue asserts that a refusal names field and value, each as
+// a whole word, whatever wording joins them, so that the message tells the
+// agent which field to set to what.
+func assertNamesFieldValue(t *testing.T, text, field, value string) {
+	t.Helper()
+	assert.Regexp(t, regexp.MustCompile(`\b`+regexp.QuoteMeta(field)+`\b`), text, "the refusal names the field")
+	assert.Regexp(t, regexp.MustCompile(`\b`+regexp.QuoteMeta(value)+`\b`), text, "the refusal names the value")
 }

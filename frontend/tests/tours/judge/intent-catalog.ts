@@ -159,7 +159,7 @@ export const INTENT_CATALOG: Record<string, IntentSpec> = {
     title: 'Tool text is short, clear and actionable',
     statement:
       'the tool text — tool descriptions, input field descriptions, results and error messages — balances token efficiency with clarity and actionability',
-    status: 'proposed',
+    status: 'current',
     servedBy: [],
   },
 }

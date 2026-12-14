@@ -40,6 +40,18 @@
 	handle /health {
 		reverse_proxy localhost:8080
 	}
+	# MCP: each agent authenticates with its own bearer token, so no X-API-Key
+	# is injected. The backend refuses a bearer request that also carries
+	# X-API-Key or X-Mac-Host-ID, so a key added here by mistake fails closed.
+	# Host is rewritten to the upstream's: the MCP SDK's DNS-rebinding guard
+	# answers 403 to a request that reaches the backend on a loopback address
+	# with a non-loopback Host, and Tailscale Serve forwards the tailnet name.
+	# Must precede the catch-all frontend handle.
+	handle /mcp {
+		reverse_proxy localhost:8080 {
+			header_up Host {upstream_hostport}
+		}
+	}
 	handle {
 		reverse_proxy localhost:3001
 	}

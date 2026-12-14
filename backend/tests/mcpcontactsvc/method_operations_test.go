@@ -36,7 +36,7 @@ func TestApplyOperationsTx(t *testing.T) {
 	methods := mcptest.ContactMethodService(t, f.h)
 
 	t.Run("a change of a method's value returns its stored value as previous", func(t *testing.T) {
-		// TODO: cite MCP-027.previous-from-service with a spec marker once spec/mcp.yaml marks it current.
+		// spec: MCP-027.previous-from-service
 		c := f.seed(t)
 		email := methodOfType(t, c, "email")
 		next := "next-" + uuid.NewString()[:8] + "@example.test"
@@ -292,7 +292,7 @@ func TestApplyOperationsTx(t *testing.T) {
 	})
 
 	t.Run("a value committed through ApplyOperations before the call is the previous value", func(t *testing.T) {
-		// TODO: cite MCP-027.previous-from-service with a spec marker once spec/mcp.yaml marks it current.
+		// spec: MCP-027.previous-from-service
 		c := f.seed(t)
 		email := methodOfType(t, c, "email")
 		guiValue := "gui-" + uuid.NewString()[:8] + "@example.test"

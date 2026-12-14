@@ -44,8 +44,7 @@ func TestOverwriteChanges(t *testing.T) {
 	}
 
 	t.Run("name", func(t *testing.T) {
-		// spec: MCP-014.patch-not-replace
-		// TODO: cite MCP-027.same-transaction, MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-014.patch-not-replace, MCP-027.same-transaction, MCP-027.kinds
 		c := f.seed(t)
 		call := update(t, c.ID, `"full_name":"Renamed Example"`)
 		assert.Equal(t, []mcptest.Change{{
@@ -55,7 +54,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("cadence", func(t *testing.T) {
-		// TODO: cite MCP-027.same-transaction, MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.same-transaction, MCP-027.kinds
 		c := f.seed(t, factory.WithCadence("monthly"))
 		call := update(t, c.ID, `"cadence":"quarterly"`)
 		assert.Equal(t, []mcptest.Change{{
@@ -64,7 +63,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("both in one call", func(t *testing.T) {
-		// TODO: cite MCP-027.same-transaction, MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.same-transaction, MCP-027.kinds
 		c := f.seed(t)
 		call := update(t, c.ID, `"full_name":"Both Example","cadence":"weekly"`)
 		assert.ElementsMatch(t, []mcptest.Change{
@@ -74,14 +73,14 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("a name set to its stored value", func(t *testing.T) {
-		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.kinds
 		c := f.seed(t)
 		call := update(t, c.ID, `"full_name":`+mcptest.JSONString(c.FullName))
 		assert.Empty(t, call.Changes)
 	})
 
 	t.Run("a GUI change committed between the agent's read and its write: the row records the GUI's value as previous", func(t *testing.T) {
-		// TODO: cite MCP-027.previous-from-service in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.previous-from-service
 		c := f.seed(t)
 		f.OK(t, "get_contact", `{"intent":"read before renaming","contact_id":"`+c.ID.String()+`"}`, &map[string]any{})
 		_, err := f.h.ContactService().UpdateContact(f.ctx, c.ID, repository.UpdateContactRequest{FullName: "GUI Example"})
@@ -94,8 +93,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("a method's value", func(t *testing.T) {
-		// spec: MCP-015.change
-		// TODO: cite MCP-027.same-transaction, MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-015.change, MCP-027.same-transaction, MCP-027.kinds
 		c := f.seed(t, factory.WithEmail())
 		email := methodOf(t, c, "email")
 		var got methodResult
@@ -108,8 +106,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("make primary", func(t *testing.T) {
-		// spec: MCP-015.change
-		// TODO: cite MCP-027.same-transaction, MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-015.change, MCP-027.same-transaction, MCP-027.kinds
 		c := f.seed(t, factory.WithEmail(), factory.WithPhone())
 		email, phone := methodOf(t, c, "email"), methodOf(t, c, "phone")
 		require.True(t, email.IsPrimary)
@@ -126,7 +123,7 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("a batch whose last operation fails after earlier contact overwrites", func(t *testing.T) {
-		// TODO: cite MCP-027.same-transaction in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
+		// spec: MCP-027.same-transaction
 		c := f.seed(t, factory.WithEmail(), factory.WithCadence("monthly"))
 		email := methodOf(t, c, "email")
 		before := f.stored(t, c.ID)
