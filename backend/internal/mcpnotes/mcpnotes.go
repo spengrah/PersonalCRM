@@ -77,26 +77,15 @@ type listedNote struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// noteCursor is the position a list_notes page starts after.
-type noteCursor struct {
-	CreatedAt time.Time `json:"t"`
-	ID        uuid.UUID `json:"id"`
-}
-
 func isNotepad(n repository.Note) bool {
 	return n.Category != nil && *n.Category == string(repository.NoteCategoryNotepad)
 }
 
 func listNotes(notes *service.NoteService) func(context.Context, mcp.ReadEnv, listNotesInput) (mcp.Page[listedNote], error) {
 	return func(ctx context.Context, _ mcp.ReadEnv, in listNotesInput) (mcp.Page[listedNote], error) {
-		var after *repository.NoteCursor
-		if in.Cursor != "" {
-			var c noteCursor
-			// best-effort: the decode error says nothing the agent can act on; the tool error tells it what to pass.
-			if err := mcp.DecodeCursor(in.Cursor, &c); err != nil {
-				return mcp.Page[listedNote]{}, &mcp.ToolError{Code: "invalid_cursor", Message: "cursor is not a next_cursor from list_notes. Pass one unchanged with the same contact_id, or omit cursor for the first page."}
-			}
-			after = &repository.NoteCursor{CreatedAt: c.CreatedAt, ID: c.ID}
+		after, err := in.After("list_notes")
+		if err != nil {
+			return mcp.Page[listedNote]{}, err
 		}
 		size := in.Size()
 		rows, err := notes.ListContactNotesPage(ctx, in.ContactID, after, int32(size+1))
@@ -107,7 +96,7 @@ func listNotes(notes *service.NoteService) func(context.Context, mcp.ReadEnv, li
 		if len(rows) > size {
 			rows = rows[:size]
 			last := rows[size-1]
-			page.NextCursor = mcp.EncodeCursor(noteCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+			page.NextCursor = mcp.KeysetCursor(repository.Keyset{CreatedAt: last.CreatedAt, ID: last.ID})
 		}
 		for _, n := range rows {
 			page.Items = append(page.Items, listedNote{

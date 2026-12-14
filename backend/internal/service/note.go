@@ -78,9 +78,9 @@ func (s *NoteService) SaveContactNotepad(ctx context.Context, contactID uuid.UUI
 
 // ListContactNotesPage returns at most limit of a live contact's notes of
 // every category, the notepad among them, newest first, starting after the
-// cursor when one is given. It returns db.ErrNotFound when the contact is not
-// live.
-func (s *NoteService) ListContactNotesPage(ctx context.Context, contactID uuid.UUID, after *repository.NoteCursor, limit int32) ([]repository.Note, error) {
+// keyset position after when one is given. It returns db.ErrNotFound when the
+// contact is not live.
+func (s *NoteService) ListContactNotesPage(ctx context.Context, contactID uuid.UUID, after *repository.Keyset, limit int32) ([]repository.Note, error) {
 	if _, err := s.contactRepo.GetContact(ctx, contactID); err != nil {
 		return nil, err
 	}

@@ -160,22 +160,12 @@ func (r *NoteRepository) DeleteNote(ctx context.Context, id uuid.UUID) error {
 	return r.queries.DeleteNote(ctx, id)
 }
 
-// NoteCursor is where a page of a contact's notes starts: after the note
-// with this creation time and id.
-type NoteCursor struct {
-	CreatedAt time.Time
-	ID        uuid.UUID
-}
-
 // ListContactNotesPage returns at most limit of the contact's notes of every
 // category, newest first with the id as tie-breaker, starting after the
-// cursor when one is given.
-func (r *NoteRepository) ListContactNotesPage(ctx context.Context, contactID uuid.UUID, after *NoteCursor, limit int32) ([]Note, error) {
+// keyset position after when one is given.
+func (r *NoteRepository) ListContactNotesPage(ctx context.Context, contactID uuid.UUID, after *Keyset, limit int32) ([]Note, error) {
 	params := db.ListContactNotesPageParams{ContactID: contactID, RowLimit: limit}
-	if after != nil {
-		params.AfterCreatedAt = &after.CreatedAt
-		params.AfterID = &after.ID
-	}
+	params.AfterCreatedAt, params.AfterID = keysetArgs(after)
 	rows, err := r.queries.ListContactNotesPage(ctx, params)
 	if err != nil {
 		return nil, err

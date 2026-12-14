@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -136,26 +135,4 @@ func DecodeOffset(cursor string) (int, error) {
 		return 0, err
 	}
 	return int(offset), nil
-}
-
-// EncodeCursor returns the opaque cursor that names position, the point a
-// list tool's next page starts after.
-func EncodeCursor(position any) string {
-	b, err := json.Marshal(position)
-	if err != nil {
-		panic("mcp: encode cursor: " + err.Error())
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-// DecodeCursor reads into position a cursor EncodeCursor returned. An error
-// means the agent passed something other than a next_cursor, unchanged.
-func DecodeCursor(cursor string, position any) error {
-	b, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return err
-	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	return d.Decode(position)
 }
