@@ -2,6 +2,10 @@
 // tasks that don't fit the HTTP API surface. Operator-only; NOT
 // deployed as part of the production service.
 //
+// The MCP commands `crm-admin mcp-agent create|list|grant|ungrant|rotate|revoke`
+// and `crm-admin mcp-calls show <call id>` are words, not flags; mcpadmin.Run
+// parses and runs them. Every other invocation takes subcommand flags.
+//
 // Exactly one subcommand flag is required. `crm-admin -h` prints every
 // subcommand and option with its definition. Each is defined once, where
 // parseArgs registers it (the email own-list verbs in emailOwnListVerbs), and
@@ -50,6 +54,7 @@ import (
 	"personal-crm/backend/internal/events"
 	"personal-crm/backend/internal/google"
 	"personal-crm/backend/internal/langfuseexport"
+	"personal-crm/backend/internal/mcpadmin"
 	"personal-crm/backend/internal/messages"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/scorecard"
@@ -336,16 +341,25 @@ func main() {
 // runMain parses argv and dispatches. Split out so tests can drive
 // the dispatch + mutual-exclusion logic against fake deps without
 // touching flag.Parse's global state.
+//
+// An argv whose first word is mcp-agent or mcp-calls is an MCP command: it
+// skips the subcommand flags and goes to mcpadmin.Run whole. No other argv
+// reaches mcpadmin.Run.
 func runMain(args []string) error {
-	opts, err := parseArgs(args)
-	if err != nil {
-		return err
-	}
-	// Validate subcommand selection BEFORE loading config / opening
-	// the DB so a missing-flag or mutual-exclusion error surfaces as
-	// a usage error rather than a config-not-found / migration error.
-	if err := validateSubcommand(opts); err != nil {
-		return err
+	mcpCommand := len(args) > 0 && (args[0] == mcpadmin.AgentCommand || args[0] == mcpadmin.CallsCommand)
+	var opts runOptions
+	if !mcpCommand {
+		var err error
+		opts, err = parseArgs(args)
+		if err != nil {
+			return err
+		}
+		// Validate subcommand selection BEFORE loading config / opening
+		// the DB so a missing-flag or mutual-exclusion error surfaces as
+		// a usage error rather than a config-not-found / migration error.
+		if err := validateSubcommand(opts); err != nil {
+			return err
+		}
 	}
 
 	cfg, err := config.Load()
@@ -367,6 +381,15 @@ func runMain(args []string) error {
 	}
 
 	ctx := context.Background()
+
+	if mcpCommand {
+		database, err := db.NewDatabase(ctx, cfg.Database)
+		if err != nil {
+			return fmt.Errorf("connect db: %w", err)
+		}
+		defer database.Close()
+		return mcpadmin.Run(ctx, args, repository.NewMCPRepository(database), os.Stdout)
+	}
 
 	// Migration subcommands run PRE-DB: they need only the database URL +
 	// migrations path, NOT the full buildProductionDeps service stack (no River

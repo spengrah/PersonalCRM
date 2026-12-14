@@ -95,8 +95,9 @@ func buildGraphCore(database *db.Database, eventBus *events.Bus) graphCore {
 
 	// Graph (SP1) write API — the single validated assert() write path over the
 	// node/entity/predicate/assertion store, with the daily rollover worker
-	// (registered below). The one HTTP read of the store is the timeline item
-	// assertions read (KNW-038).
+	// (registered below). The HTTP routes over the store are the timeline item
+	// assertions read, the judgment routes and the MCP knowledge tools
+	// (KNW-092).
 	graphNodeRepo := repository.NewNodeRepository(database.Queries)
 	graphEntityRepo := repository.NewEntityRepository(database.Queries)
 	graphPredicateRepo := repository.NewPredicateRepository(database.Queries)

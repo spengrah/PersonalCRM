@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -198,19 +200,15 @@ func (h *ContactHandler) CreateContact(c *gin.Context) {
 		return
 	}
 
-	normalizedMethods, err := normalizeContactMethodRequests(req.Methods)
+	structErr := h.validator.Struct(req)
+	methods, err := service.PrepareContactMethodInputs(buildContactMethodInputs(req.Methods))
+	var entryErrs service.ContactMethodEntryErrors
+	errors.As(err, &entryErrs)
+	if structErr != nil || entryErrs != nil {
+		api.SendValidationError(c, "Validation failed", createContactValidationDetails(structErr, entryErrs))
+		return
+	}
 	if err != nil {
-		api.SendValidationError(c, "Validation failed", err.Error())
-		return
-	}
-	req.Methods = normalizedMethods
-
-	if err := h.validator.Struct(req); err != nil {
-		api.SendValidationError(c, "Validation failed", err.Error())
-		return
-	}
-
-	if err := validateContactMethods(h.validator, req.Methods); err != nil {
 		api.SendValidationError(c, "Validation failed", err.Error())
 		return
 	}
@@ -218,7 +216,7 @@ func (h *ContactHandler) CreateContact(c *gin.Context) {
 	contact, rematchJobID, err := h.contactService.CreateContact(
 		c.Request.Context(),
 		createRequestToRepo(req),
-		buildContactMethodInputs(req.Methods),
+		methods,
 	)
 	if err != nil {
 		api.RespondInternal(c, err)
@@ -541,80 +539,45 @@ func (h *ContactHandler) ListOverdueContacts(c *gin.Context) {
 	api.SendSuccess(c, http.StatusOK, responses, nil)
 }
 
-func normalizeContactMethodRequests(methods []ContactMethodRequest) ([]ContactMethodRequest, error) {
-	if methods == nil {
-		return nil, nil
+// validatorFieldErrorFormat is the validator's text for one field failure:
+// namespace, field name and tag.
+const validatorFieldErrorFormat = "Key: '%s' Error:Field validation for '%s' failed on the '%s' tag"
+
+// createContactValidationDetails writes a create request's field failures as
+// the validator writes them, one per line in field declaration order, with the
+// method entries' failures in the Methods field's place. Package service owns
+// the method entry rules, so their failures arrive as ContactMethodEntryErrors
+// rather than from the request's validation tags.
+func createContactValidationDetails(structErr error, entryErrs service.ContactMethodEntryErrors) string {
+	type detail struct {
+		field int
+		text  string
 	}
+	requestType := reflect.TypeOf(CreateContactRequest{})
+	methodsField, _ := requestType.FieldByName("Methods")
 
-	normalized := make([]ContactMethodRequest, 0, len(methods))
-	for _, method := range methods {
-		method.Type = strings.TrimSpace(method.Type)
-		rawValue := strings.TrimSpace(method.Value)
-		if rawValue == "" {
-			continue
-		}
-
-		value := rawValue
-		if method.Type == string(repository.ContactMethodTelegram) ||
-			method.Type == string(repository.ContactMethodTwitter) ||
-			method.Type == string(repository.ContactMethodDiscord) {
-			value = strings.TrimLeft(value, "@")
-			value = strings.TrimSpace(value)
-		}
-
-		if value == "" {
-			continue
-		}
-
-		method.Value = value
-		normalized = append(normalized, method)
+	var fieldErrs validator.ValidationErrors
+	errors.As(structErr, &fieldErrs)
+	details := make([]detail, 0, len(fieldErrs)+len(entryErrs))
+	for _, fieldErr := range fieldErrs {
+		topLevel := strings.SplitN(fieldErr.StructNamespace(), ".", 3)[1]
+		field, _ := requestType.FieldByName(topLevel)
+		details = append(details, detail{field: field.Index[0], text: fieldErr.Error()})
 	}
-
-	return normalized, nil
-}
-
-func validateContactMethods(validate *validator.Validate, methods []ContactMethodRequest) error {
-	if len(methods) == 0 {
-		return nil
+	for _, entryErr := range entryErrs {
+		namespace := fmt.Sprintf("%s.Methods[%d].%s", requestType.Name(), entryErr.Index, entryErr.Field)
+		details = append(details, detail{
+			field: methodsField.Index[0],
+			text:  fmt.Sprintf(validatorFieldErrorFormat, namespace, entryErr.Field, entryErr.Rule),
+		})
 	}
+	sort.SliceStable(details, func(i, j int) bool { return details[i].field < details[j].field })
 
-	normalizedByType := make(map[string]struct{}, len(methods))
-	primaryCount := 0
-
-	for _, method := range methods {
-		normalizedValue := repository.NormalizeContactMethodValue(method.Type, method.Value)
-		if normalizedValue == "" {
-			return fmt.Errorf("contact method %s has empty normalized value", method.Type)
-		}
-		key := method.Type + ":" + normalizedValue
-		if _, exists := normalizedByType[key]; exists {
-			return fmt.Errorf("duplicate contact method value for type: %s", method.Type)
-		}
-		normalizedByType[key] = struct{}{}
-
-		if method.IsPrimary {
-			primaryCount++
-			if primaryCount > 1 {
-				return errors.New("only one contact method can be primary")
-			}
-		}
-
-		switch method.Type {
-		case string(repository.ContactMethodEmail),
-			string(repository.ContactMethodGChat):
-			if err := validate.Var(method.Value, "email"); err != nil {
-				return fmt.Errorf("invalid email for contact method %s", method.Type)
-			}
-		case string(repository.ContactMethodPhone),
-			string(repository.ContactMethodSignal),
-			string(repository.ContactMethodWhatsApp):
-			if len(method.Value) > 50 {
-				return fmt.Errorf("contact method %s must be less than 50 characters", method.Type)
-			}
-		}
+	lines := make([]string, len(details))
+	for i, d := range details {
+		lines[i] = d.text
 	}
-
-	return nil
+	return strings.Join(lines, "\n")
 }
 
 func buildContactMethodInputs(methods []ContactMethodRequest) []service.ContactMethodInput {

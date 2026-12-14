@@ -419,13 +419,23 @@ func (s *ContactService) ListContactIDs(ctx context.Context, params repository.L
 	return s.contactRepo.ListContactIDs(ctx, params)
 }
 
+// ErrDuplicateMethodValue reports a contact creation whose methods include two
+// of one type with one normalized value as the database normalizes it, which
+// PrepareContactMethodInputs' duplicate check does not mirror: one phone
+// number written with and without a leading "+", for example. The database's
+// unique index refuses the second, and nothing is created.
+var ErrDuplicateMethodValue = errors.New("two of the contact's methods have the same value once normalized")
+
+// errCreateKnowledgeNotWired refuses a contact creation without the knowledge
+// writer. Authority-flip invariant: location/birthday/how_met are no longer
+// written by the contact SQL — they flow from the assertion store via the
+// knowledge writer. Refusing to operate without it prevents a silent drop of
+// those fields.
+var errCreateKnowledgeNotWired = errors.New("create contact: knowledge writer not wired (pass assertSvc+knowledgeCache to NewContactService)")
+
 func (s *ContactService) CreateContact(ctx context.Context, req repository.CreateContactRequest, methods []ContactMethodInput) (contact *repository.Contact, jobID uuid.UUID, err error) {
 	if s.knowledge == nil {
-		// Authority-flip invariant: location/birthday/how_met are no longer
-		// written by the contact SQL — they flow from the assertion store via
-		// the knowledge writer. Refusing to operate without it prevents a
-		// silent drop of those fields.
-		return nil, uuid.Nil, errors.New("create contact: knowledge writer not wired (pass assertSvc+knowledgeCache to NewContactService)")
+		return nil, uuid.Nil, errCreateKnowledgeNotWired
 	}
 	tx, err := s.database.Pool.Begin(ctx)
 	if err != nil {
@@ -439,6 +449,36 @@ func (s *ContactService) CreateContact(ctx context.Context, req repository.Creat
 		}
 	}()
 
+	contact, jobID, err = s.CreateContactTx(ctx, tx, req, methods)
+	if err != nil {
+		return nil, uuid.Nil, err
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		return nil, uuid.Nil, err
+	}
+
+	// RegisterPending seeds the in-memory entry so GET
+	// /rematch/jobs/:id returns it immediately. Idempotent; safe even
+	// though the bus may have deduped a publisher retry. A job id is minted
+	// only for eligible methods, so the same filter yields the methods the
+	// event named.
+	if jobID != uuid.Nil && s.rematchRegistry != nil {
+		s.rematchRegistry.RegisterPending(jobID, contact.ID, s.rematchRegistry.EligibleMethods(toRematchMethods(contact.Methods)))
+	}
+	return contact, jobID, nil
+}
+
+// CreateContactTx creates a contact under CreateContact's rules (CON-002)
+// inside the caller's transaction; it never begins, commits or rolls back one.
+// Everything it writes, its rematch event and job included, commits or rolls
+// back with tx. It registers no in-memory rematch job: the rematch consumer
+// rehydrates the entry when the job runs.
+func (s *ContactService) CreateContactTx(ctx context.Context, tx pgx.Tx, req repository.CreateContactRequest, methods []ContactMethodInput) (*repository.Contact, uuid.UUID, error) {
+	if s.knowledge == nil {
+		return nil, uuid.Nil, errCreateKnowledgeNotWired
+	}
+
 	txQueries := db.New(tx)
 	contactRepo := repository.NewContactRepository(txQueries)
 	contactMethodRepo := repository.NewContactMethodRepository(txQueries)
@@ -446,7 +486,7 @@ func (s *ContactService) CreateContact(ctx context.Context, req repository.Creat
 	// ContactRepository.CreateContact inserts the person node and the contact
 	// in one statement (node.id == contact.id), so the pair commits or rolls
 	// back together in this tx with no separate node insert here.
-	contact, err = contactRepo.CreateContact(ctx, req)
+	contact, err := contactRepo.CreateContact(ctx, req)
 	if err != nil {
 		return nil, uuid.Nil, err
 	}
@@ -481,13 +521,15 @@ func (s *ContactService) CreateContact(ctx context.Context, req repository.Creat
 
 	// Publish contact_methods.added inside the tx so event row + river
 	// consumer job land atomically with the method rows (spec §4). A tx
-	// rollback rolls back all three. jobID returns only after Commit,
-	// so clients never see a jobID for work that didn't ship.
+	// rollback rolls back all three.
 	//
 	// Filter to eligible methods first: if no registered rematch handler
 	// matches any new method, we skip publishing entirely and return
 	// uuid.Nil. Methods with no registered rematch handler produce no job id.
-	var eligibleMethods []Method
+	var (
+		jobID           uuid.UUID
+		eligibleMethods []Method
+	)
 	if len(createdMethods) > 0 && s.rematchRegistry != nil {
 		eligibleMethods = s.rematchRegistry.EligibleMethods(toRematchMethods(createdMethods))
 	}
@@ -502,17 +544,7 @@ func (s *ContactService) CreateContact(ctx context.Context, req repository.Creat
 		}
 	}
 
-	if err = tx.Commit(ctx); err != nil {
-		return nil, uuid.Nil, err
-	}
-
 	assignMethods(contact, createdMethods)
-	// RegisterPending seeds the in-memory entry so GET
-	// /rematch/jobs/:id returns it immediately. Idempotent; safe even
-	// though the bus may have deduped a publisher retry.
-	if jobID != uuid.Nil && s.rematchRegistry != nil {
-		s.rematchRegistry.RegisterPending(jobID, contact.ID, eligibleMethods)
-	}
 	return contact, jobID, nil
 }
 
@@ -639,6 +671,103 @@ func (s *ContactService) UpdateContact(ctx context.Context, id uuid.UUID, req re
 
 	assignMethods(contact, updatedMethods)
 	return contact, nil
+}
+
+// ContactPatch names the contact fields a patch changes. A nil field is left
+// as stored.
+type ContactPatch struct {
+	FullName *string
+	Cadence  *string
+}
+
+// The contact fields a ContactOverwrite names. Package mcp's change fields for
+// a contact are these constants, so the call log names a field as the service
+// writes it.
+const (
+	ContactFieldFullName = "full_name"
+	ContactFieldCadence  = "cadence"
+)
+
+// ContactOverwrite is one contact field a patch changed. Field is
+// ContactFieldFullName or ContactFieldCadence. Previous is the stored value
+// read under the contact row lock the update takes: a string, or nil for a
+// cadence that was unset.
+type ContactOverwrite struct {
+	Field    string
+	Previous any
+	Current  any
+}
+
+// PatchContactTx changes only the fields present in patch, inside the caller's
+// transaction; it never begins, commits or rolls back one. A present FullName
+// renames the contact and its person node as UpdateContact does; a present
+// Cadence recomputes contact_by as UpdateContact does for that cadence. It
+// returns one ContactOverwrite per field whose stored value changed.
+func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, patch ContactPatch) (*repository.Contact, []ContactOverwrite, error) {
+	if s.cadence == nil {
+		return nil, nil, errors.New("patch contact: cadence updater not wired (pass cadence to NewContactService)")
+	}
+	txQueries := db.New(tx)
+	contactRepo := repository.NewContactRepository(txQueries)
+
+	// The previous values are read under the row lock the update below takes,
+	// so a change committed by another transaction is the value overwritten.
+	if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
+		return nil, nil, err
+	}
+	existing, err := contactRepo.GetContact(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	req := repository.UpdateContactRequest{
+		FullName:     existing.FullName,
+		Cadence:      existing.Cadence,
+		ProfilePhoto: existing.ProfilePhoto,
+	}
+	var overwrites []ContactOverwrite
+	if patch.FullName != nil {
+		req.FullName = *patch.FullName
+		if existing.FullName != *patch.FullName {
+			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldFullName, Previous: existing.FullName, Current: *patch.FullName})
+		}
+	}
+	if patch.Cadence != nil {
+		req.Cadence = patch.Cadence
+		if existing.Cadence == nil || *existing.Cadence != *patch.Cadence {
+			var previous any
+			if existing.Cadence != nil {
+				previous = *existing.Cadence
+			}
+			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldCadence, Previous: previous, Current: *patch.Cadence})
+		}
+	}
+
+	if _, err = contactRepo.UpdateContact(ctx, id, req); err != nil {
+		return nil, nil, err
+	}
+	if patch.FullName != nil {
+		if err = repository.NewNodeRepository(txQueries).UpdateNodeCanonicalLabelTx(ctx, tx, id, req.FullName); err != nil {
+			return nil, nil, fmt.Errorf("sync person node label: %w", err)
+		}
+	}
+	if patch.Cadence != nil {
+		if err = s.cadence.ApplyContactByOverride(ctx, tx, id, cadenceEditContactBy(patch.Cadence, existing)); err != nil {
+			return nil, nil, fmt.Errorf("apply cadence contact_by override: %w", err)
+		}
+	}
+
+	contact, err := contactRepo.GetContact(ctx, id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("refetch contact after patch: %w", err)
+	}
+	methods, err := repository.NewContactMethodRepository(txQueries).ListContactMethodsByContact(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	sortContactMethods(methods)
+	assignMethods(contact, methods)
+	return contact, overwrites, nil
 }
 
 // SetLocation sets a contact's Location alone, through the same knowledge
@@ -1222,6 +1351,9 @@ func createContactMethods(ctx context.Context, repo *repository.ContactMethodRep
 			Value:     method.Value,
 			IsPrimary: method.IsPrimary,
 		})
+		if errors.Is(repository.ClassifyContactMethodWriteError(err), repository.ErrMethodValueConflict) {
+			return nil, ErrDuplicateMethodValue
+		}
 		if err != nil {
 			return nil, err
 		}

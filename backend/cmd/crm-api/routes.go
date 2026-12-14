@@ -10,6 +10,7 @@ import (
 	"personal-crm/backend/internal/health"
 	"personal-crm/backend/internal/judgment"
 	"personal-crm/backend/internal/logger"
+	"personal-crm/backend/internal/mcpserver"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/scheduler"
 	"personal-crm/backend/internal/service"
@@ -69,6 +70,9 @@ type routeDeps struct {
 	AnarlogDiscoveryHandler *handlers.AnarlogDiscoveryHandler
 	SuggestionHandler       *handlers.SuggestionHandler
 
+	// MCP server (POST /mcp, outside /api/v1)
+	MCP mcpserver.Deps
+
 	// Test seeding (CRM_ENV=testing/test)
 	ExternalContactRepo      *repository.ExternalContactRepository
 	ContactService           *service.ContactService
@@ -76,9 +80,9 @@ type routeDeps struct {
 }
 
 // registerRoutes registers the health endpoint, OAuth callbacks, mac-host
-// routes, the ingest endpoint, the /api/v1 authenticated group (with all
-// conditional sub-routes), and swagger — preserving the exact registration
-// order + gates from the original run() body.
+// routes, the ingest endpoint, the MCP endpoint, the /api/v1 authenticated
+// group (with all conditional sub-routes), and swagger — preserving the
+// exact registration order + gates from the original run() body.
 func registerRoutes(deps routeDeps) {
 	router := deps.Router
 	cfg := deps.Cfg
@@ -147,6 +151,12 @@ func registerRoutes(deps routeDeps) {
 		})
 		logger.Info().Msg("event bus ingestion endpoint enabled")
 	}
+
+	// MCP endpoint. Registered on the engine, outside /api/v1, so the global
+	// API key never reaches it: an agent's bearer token is its only
+	// credential, and the MCP middleware refuses a request that also carries
+	// X-API-Key or X-Mac-Host-ID.
+	mcpserver.Mount(router, deps.MCP)
 
 	// API routes
 	v1 := router.Group("/api/v1")

@@ -1848,3 +1848,18 @@ SELECT COUNT(*) FROM holiday_card WHERE household_id = sqlc.arg(household_id) AN
 -- Membership rows for a contact whatever its deleted_at, so a test can show a
 -- soft delete removed the row rather than hid it.
 SELECT COUNT(*) FROM household_member WHERE contact_id = sqlc.arg(contact_id);
+
+-- name: TestSetContactInteractionDescriptions :exec
+-- Test-only: gives each of a contact's live interactions the description
+-- prefix || source, so a test observes which sources' descriptions a read
+-- omits whatever a source writes there.
+UPDATE interaction SET description = sqlc.arg(prefix)::text || source
+WHERE contact_id = sqlc.arg(contact_id) AND deleted_at IS NULL;
+
+-- name: TestCountManualInteractionEvents :one
+-- Test-only: counts the interaction.manual events published for a contact
+-- with the given source_ref.
+SELECT COUNT(*) FROM event
+WHERE kind = 'interaction.manual'
+  AND payload->>'source_ref' = sqlc.arg(source_ref)::text
+  AND (payload->>'contact_id')::uuid = sqlc.arg(contact_id)::uuid;

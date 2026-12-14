@@ -327,7 +327,7 @@ func (h *Harness) cleanup(ctx context.Context) error {
 	// reference these nodes as the OBJECT) so no edge still points at them. It
 	// re-matches the already-deleted ns-prefixed person nodes harmlessly (0 rows) and
 	// misses the empty-label venue nodes (cleaned by the by-id venue step below). A
-	// surviving place→place `within` edge — which EnsurePlaceTx does NOT mint today
+	// surviving place→place `within` edge — which EnsureEntityTx does NOT mint today
 	// (flat place nodes) — would FK-block this delete loudly; the coverage test
 	// asserts zero such edges so the regression is caught before this point.
 	step("graph_entity_nodes", func() error {

@@ -449,3 +449,7 @@ ORDER BY created_at ASC, id ASC;
 SELECT id, full_name
 FROM contact
 WHERE id = ANY(@ids::uuid[]) AND deleted_at IS NULL;
+
+-- name: ListLiveContactFullNames :many
+-- Every live contact's full name.
+SELECT full_name FROM live_contact;

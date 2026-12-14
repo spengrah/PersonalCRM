@@ -42,9 +42,10 @@ type TimelineIdentity struct {
 // observation of one interaction node, or the item itself when it has no other
 // member. It carries what the observation's row carries in the base list.
 type TimelineMember struct {
-	Source     string
-	SourceRef  *string
-	Enrichment InteractionEnrichment
+	Source      string
+	SourceRef   *string
+	Description *string
+	Enrichment  InteractionEnrichment
 }
 
 // TimelineItem is one item of a contact's interaction history, at the contact's
@@ -105,7 +106,18 @@ func (m observationMember) ids() []uuid.UUID {
 // contact's effective participations and its missed calls, latest first, each
 // enriched as EnrichPage enriches an observation.
 func (s *InteractionContentService) ListTimeline(ctx context.Context, p repository.InteractionListFilterParams) (*TimelinePage, error) {
-	entries, err := s.timelineEntries(ctx, p)
+	return s.listTimeline(ctx, p, true)
+}
+
+// ListTimelineWithoutMissedCalls is ListTimeline without the contact's missed
+// calls, which record no interaction (IXN-025): its pages hold only the
+// contact's effective participations, a call with a voicemail among them.
+func (s *InteractionContentService) ListTimelineWithoutMissedCalls(ctx context.Context, p repository.InteractionListFilterParams) (*TimelinePage, error) {
+	return s.listTimeline(ctx, p, false)
+}
+
+func (s *InteractionContentService) listTimeline(ctx context.Context, p repository.InteractionListFilterParams, missedCalls bool) (*TimelinePage, error) {
+	entries, err := s.timelineEntries(ctx, p, missedCalls)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +147,7 @@ func (s *InteractionContentService) ListTimeline(ctx context.Context, p reposito
 		}
 		for _, member := range entry.members {
 			row := member.representative
-			item.Members = append(item.Members, TimelineMember{Source: row.Source, SourceRef: row.SourceRef, Enrichment: enrichment[row.ID]})
+			item.Members = append(item.Members, TimelineMember{Source: row.Source, SourceRef: row.SourceRef, Description: row.Description, Enrichment: enrichment[row.ID]})
 		}
 		items[i] = item
 	}
@@ -154,8 +166,9 @@ func missedCallMember(call repository.PhoneCall) TimelineMember {
 
 // timelineEntries returns every item the filters keep, unordered: the contact's
 // effective participations in the time range, kept by the venue filter when one
-// is given, and, when none is, the contact's missed calls in the range.
-func (s *InteractionContentService) timelineEntries(ctx context.Context, p repository.InteractionListFilterParams) ([]timelineEntry, error) {
+// is given, and, when none is and missedCalls is set, the contact's missed
+// calls in the range.
+func (s *InteractionContentService) timelineEntries(ctx context.Context, p repository.InteractionListFilterParams, missedCalls bool) ([]timelineEntry, error) {
 	participations, err := s.interactions.ListEffectiveParticipation(ctx, p.ContactID)
 	if err != nil {
 		return nil, err
@@ -201,6 +214,9 @@ func (s *InteractionContentService) timelineEntries(ctx context.Context, p repos
 
 	if p.VenueSource != nil && p.VenueContainer != nil {
 		return s.entriesInVenue(ctx, entries, *p.VenueSource, *p.VenueContainer)
+	}
+	if !missedCalls {
+		return entries, nil
 	}
 	calls, err := s.phoneCalls.ListMissedCalls(ctx, repository.MissedCallFilter{ContactID: &p.ContactID, From: p.From, To: p.To})
 	if err != nil {

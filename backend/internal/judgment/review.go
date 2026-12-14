@@ -8,6 +8,7 @@ import (
 
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/repository"
+	"personal-crm/backend/internal/service"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -120,7 +121,7 @@ func (s *Store) settleLandingTx(ctx context.Context, tx pgx.Tx, o *outcomeRecord
 	var err error
 	switch {
 	case o.class.Status == repository.AssertionStatusProposed && confirmed:
-		_, err = s.assert.AcceptTx(ctx, tx, o.class.ID)
+		_, err = s.assert.AcceptTx(ctx, tx, o.class.ID, service.AcceptRequest{})
 	case o.class.Status == repository.AssertionStatusProposed:
 		_, err = s.assert.RejectTx(ctx, tx, o.class.ID)
 	case o.class.Status == repository.AssertionStatusAccepted && !confirmed:

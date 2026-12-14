@@ -3,11 +3,9 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"personal-crm/backend/internal/api"
-	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -65,7 +63,7 @@ func (h *ContactMethodHandler) ApplyOperations(c *gin.Context) {
 		return
 	}
 
-	ops, err := buildContactMethodOperations(h.validator, req.Operations)
+	ops, err := buildContactMethodOperations(req.Operations)
 	if err != nil {
 		api.SendValidationError(c, "Invalid operations", err.Error())
 		return
@@ -102,7 +100,7 @@ func (h *ContactMethodHandler) ApplyOperations(c *gin.Context) {
 // the service: create drops a blank value, while an explicit add or update with
 // a blank value is rejected. Dropping it here would turn an unsatisfiable
 // intent into a successful-looking no-op.
-func buildContactMethodOperations(validate *validator.Validate, ops []ContactMethodOperation) ([]service.ContactMethodOperation, error) {
+func buildContactMethodOperations(ops []ContactMethodOperation) ([]service.ContactMethodOperation, error) {
 	out := make([]service.ContactMethodOperation, len(ops))
 	for i, op := range ops {
 		converted := service.ContactMethodOperation{
@@ -121,7 +119,7 @@ func buildContactMethodOperations(validate *validator.Validate, ops []ContactMet
 		// Format rules apply only where a value is actually being asserted.
 		// A blank value is the service's call to reject, not a format failure.
 		if (op.Op == service.MethodOpAdd || op.Op == service.MethodOpUpdate) && op.Value != "" {
-			if err := validateContactMethodValueFormat(validate, op.Type, op.Value); err != nil {
+			if err := service.ValidateContactMethodValueFormat(op.Type, op.Value); err != nil {
 				return nil, err
 			}
 		}
@@ -154,25 +152,4 @@ func contactMethodOperationsToResponse(result *service.ApplyContactMethodsResult
 		resp.Results[i] = entry
 	}
 	return resp
-}
-
-// validateContactMethodValueFormat applies the same per-type format rules the
-// create path uses (handlers.validateContactMethods). Shared deliberately: only
-// the blank-value handling differs between the two paths, and that difference
-// lives in the service.
-func validateContactMethodValueFormat(validate *validator.Validate, methodType, value string) error {
-	switch methodType {
-	case string(repository.ContactMethodEmail),
-		string(repository.ContactMethodGChat):
-		if err := validate.Var(value, "email"); err != nil {
-			return fmt.Errorf("invalid email for contact method %s", methodType)
-		}
-	case string(repository.ContactMethodPhone),
-		string(repository.ContactMethodSignal),
-		string(repository.ContactMethodWhatsApp):
-		if len(value) > 50 {
-			return fmt.Errorf("contact method %s must be less than 50 characters", methodType)
-		}
-	}
-	return nil
 }

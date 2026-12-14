@@ -12,6 +12,41 @@ import (
 	"github.com/google/uuid"
 )
 
+const AppendToContactNotepad = `-- name: AppendToContactNotepad :one
+INSERT INTO note (contact_id, body, category)
+SELECT $1, $2::text, 'notepad'
+WHERE char_length($2::text) <= $3::int
+ON CONFLICT (contact_id) WHERE category = 'notepad'
+DO UPDATE SET body = note.body || E'\n\n' || EXCLUDED.body, updated_at = NOW()
+WHERE char_length(note.body) + 2 + char_length(EXCLUDED.body) <= $3::int
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
+`
+
+type AppendToContactNotepadParams struct {
+	ContactID uuid.UUID `json:"contact_id"`
+	Text      string    `json:"text"`
+	MaxChars  int32     `json:"max_chars"`
+}
+
+// Appends text to the contact's notepad as a new paragraph, or creates the
+// notepad holding the text, in one statement: the update runs under the
+// notepad row's lock on the body as it stands then. No row comes back when
+// the result would hold more than max_chars characters, and nothing changes.
+func (q *Queries) AppendToContactNotepad(ctx context.Context, arg AppendToContactNotepadParams) (*Note, error) {
+	row := q.db.QueryRow(ctx, AppendToContactNotepad, arg.ContactID, arg.Text, arg.MaxChars)
+	var i Note
+	err := row.Scan(
+		&i.ID,
+		&i.ContactID,
+		&i.Body,
+		&i.Category,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SourceRef,
+	)
+	return &i, err
+}
+
 const CountContactNotes = `-- name: CountContactNotes :one
 SELECT COUNT(*) FROM note WHERE contact_id = $1
 `
@@ -24,9 +59,9 @@ func (q *Queries) CountContactNotes(ctx context.Context, contactID uuid.UUID) (i
 }
 
 const CreateNote = `-- name: CreateNote :one
-INSERT INTO note (contact_id, body, category) 
-VALUES ($1, $2, $3) 
-RETURNING id, contact_id, body, category, created_at, updated_at
+INSERT INTO note (contact_id, body, category)
+VALUES ($1, $2, $3)
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
 type CreateNoteParams struct {
@@ -45,6 +80,41 @@ func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, 
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
+	)
+	return &i, err
+}
+
+const CreateNoteWithSourceRef = `-- name: CreateNoteWithSourceRef :one
+INSERT INTO note (contact_id, body, category, source_ref)
+VALUES ($1, $2, $3, $4)
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
+`
+
+type CreateNoteWithSourceRefParams struct {
+	ContactID uuid.UUID `json:"contact_id"`
+	Body      string    `json:"body"`
+	Category  *string   `json:"category"`
+	SourceRef *string   `json:"source_ref"`
+}
+
+// Inserts a note naming the row that wrote it, such as mcp:<call id>.
+func (q *Queries) CreateNoteWithSourceRef(ctx context.Context, arg CreateNoteWithSourceRefParams) (*Note, error) {
+	row := q.db.QueryRow(ctx, CreateNoteWithSourceRef,
+		arg.ContactID,
+		arg.Body,
+		arg.Category,
+		arg.SourceRef,
+	)
+	var i Note
+	err := row.Scan(
+		&i.ID,
+		&i.ContactID,
+		&i.Body,
+		&i.Category,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
@@ -52,7 +122,7 @@ func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, 
 const CreateNoteWithTimestamp = `-- name: CreateNoteWithTimestamp :one
 INSERT INTO note (contact_id, body, category, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, contact_id, body, category, created_at, updated_at
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
 type CreateNoteWithTimestampParams struct {
@@ -80,6 +150,7 @@ func (q *Queries) CreateNoteWithTimestamp(ctx context.Context, arg CreateNoteWit
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
@@ -110,7 +181,7 @@ func (q *Queries) DeleteNote(ctx context.Context, id uuid.UUID) error {
 }
 
 const GetContactNoteByCategory = `-- name: GetContactNoteByCategory :one
-SELECT id, contact_id, body, category, created_at, updated_at FROM note
+SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note
 WHERE contact_id = $1 AND category = $2
 `
 
@@ -130,13 +201,14 @@ func (q *Queries) GetContactNoteByCategory(ctx context.Context, arg GetContactNo
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
 
 const GetNote = `-- name: GetNote :one
 
-SELECT id, contact_id, body, category, created_at, updated_at FROM note WHERE id = $1
+SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note WHERE id = $1
 `
 
 // Note queries
@@ -150,12 +222,13 @@ func (q *Queries) GetNote(ctx context.Context, id uuid.UUID) (*Note, error) {
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
 
 const ListContactNotes = `-- name: ListContactNotes :many
-SELECT id, contact_id, body, category, created_at, updated_at FROM note 
+SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -183,6 +256,60 @@ func (q *Queries) ListContactNotes(ctx context.Context, arg ListContactNotesPara
 			&i.Category,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SourceRef,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ListContactNotesPage = `-- name: ListContactNotesPage :many
+SELECT note.id, note.contact_id, note.body, note.category, note.created_at, note.updated_at, note.source_ref FROM note
+JOIN live_contact c ON c.id = note.contact_id
+WHERE note.contact_id = $1
+  AND ($2::timestamptz IS NULL
+       OR (note.created_at, note.id) < ($2::timestamptz, $3::uuid))
+ORDER BY note.created_at DESC, note.id DESC
+LIMIT $4
+`
+
+type ListContactNotesPageParams struct {
+	ContactID      uuid.UUID  `json:"contact_id"`
+	AfterCreatedAt *time.Time `json:"after_created_at"`
+	AfterID        *uuid.UUID `json:"after_id"`
+	RowLimit       int32      `json:"row_limit"`
+}
+
+// One page of a live contact's notes of every category, newest first with
+// the id as tie-breaker. A page after the first starts after the given
+// note's (created_at, id). A soft-deleted contact's notes are not read.
+func (q *Queries) ListContactNotesPage(ctx context.Context, arg ListContactNotesPageParams) ([]*Note, error) {
+	rows, err := q.db.Query(ctx, ListContactNotesPage,
+		arg.ContactID,
+		arg.AfterCreatedAt,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*Note{}
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContactID,
+			&i.Body,
+			&i.Category,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SourceRef,
 		); err != nil {
 			return nil, err
 		}
@@ -200,7 +327,7 @@ UPDATE note SET
   category = $3,
   updated_at = NOW()
 WHERE id = $1
-RETURNING id, contact_id, body, category, created_at, updated_at
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
 type UpdateNoteParams struct {
@@ -219,6 +346,7 @@ func (q *Queries) UpdateNote(ctx context.Context, arg UpdateNoteParams) (*Note, 
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
@@ -228,7 +356,7 @@ INSERT INTO note (contact_id, body, category)
 VALUES ($1, $2, $3)
 ON CONFLICT (contact_id) WHERE category = 'notepad'
 DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()
-RETURNING id, contact_id, body, category, created_at, updated_at
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
 type UpsertContactNoteByCategoryParams struct {
@@ -249,6 +377,7 @@ func (q *Queries) UpsertContactNoteByCategory(ctx context.Context, arg UpsertCon
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }

@@ -146,6 +146,22 @@ export const INTENT_CATALOG: Record<string, IntentSpec> = {
     ],
     visual: true,
   },
+  'MCP-001': {
+    id: 'MCP-001',
+    title: 'Agents read and update the CRM through MCP within their own grants',
+    statement:
+      "the user's own agents (a chief-of-staff agent, Claude Code, Codex, agy) do the CRM's first jobs without the GUI — logging notes, holiday cards, facts learned in conversation and interactions no channel captures, and keeping contacts up to date — each through tools its own grants allow, with every call recorded with the agent's intent and every overwrite recoverable from the record",
+    status: 'proposed',
+    servedBy: ['MCP-036'],
+  },
+  'MCP-036': {
+    id: 'MCP-036',
+    title: 'Tool text is short, clear and actionable',
+    statement:
+      'the tool text — tool descriptions, input field descriptions, results and error messages — balances token efficiency with clarity and actionability',
+    status: 'current',
+    servedBy: [],
+  },
 }
 
 export function intentSpec(id: string): IntentSpec | undefined {

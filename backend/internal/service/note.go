@@ -2,11 +2,25 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 
+	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// MaxNotepadChars is the most characters an append leaves in a notepad.
+const MaxNotepadChars = 50000
+
+var (
+	// ErrEmptyNoteText: the text to add or append is empty once trimmed.
+	ErrEmptyNoteText = errors.New("note text is empty")
+	// ErrNotepadTooLong: the append would leave the notepad over
+	// MaxNotepadChars characters.
+	ErrNotepadTooLong = errors.New("notepad would exceed its length limit")
 )
 
 // NoteService handles note business logic
@@ -60,4 +74,63 @@ func (s *NoteService) SaveContactNotepad(ctx context.Context, contactID uuid.UUI
 	// Use atomic upsert to create or update the note
 	// This prevents race conditions where concurrent requests could create duplicates
 	return s.noteRepo.UpsertNotepad(ctx, contactID, trimmedBody)
+}
+
+// ListContactNotesPage returns at most limit of a live contact's notes of
+// every category, the notepad among them, newest first, starting after the
+// keyset position after when one is given. It returns db.ErrNotFound when the
+// contact is not live.
+func (s *NoteService) ListContactNotesPage(ctx context.Context, contactID uuid.UUID, after *repository.Keyset, limit int32) ([]repository.Note, error) {
+	if _, err := s.contactRepo.GetContact(ctx, contactID); err != nil {
+		return nil, err
+	}
+	return s.noteRepo.ListContactNotesPage(ctx, contactID, after, limit)
+}
+
+// GetNote returns one note of a live contact, or db.ErrNotFound.
+func (s *NoteService) GetNote(ctx context.Context, id uuid.UUID) (*repository.Note, error) {
+	note, err := s.noteRepo.GetNote(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.contactRepo.GetContact(ctx, note.ContactID); err != nil {
+		return nil, err
+	}
+	return note, nil
+}
+
+// AddNoteTx inserts a note in category note for a live contact, inside tx,
+// with sourceRef naming what wrote it. The text is trimmed; empty text is
+// ErrEmptyNoteText. The notepad is not touched.
+func (s *NoteService) AddNoteTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, text, sourceRef string) (*repository.Note, error) {
+	body := strings.TrimSpace(text)
+	if body == "" {
+		return nil, ErrEmptyNoteText
+	}
+	if _, err := s.contactRepo.GetContactTx(ctx, tx, contactID); err != nil {
+		return nil, err
+	}
+	return repository.NewNoteRepository(db.New(tx)).CreateNoteWithSourceRef(ctx, contactID, body, repository.NoteCategoryNote, sourceRef)
+}
+
+// AppendToNotepadTx appends text, trimmed, to a live contact's notepad as a
+// new paragraph inside tx, creating the notepad when the contact has none.
+// The append is one statement under the notepad row's lock, so it keeps an
+// edit saved since the caller read the notepad. Empty text is
+// ErrEmptyNoteText; an append that would leave the notepad over
+// MaxNotepadChars characters is ErrNotepadTooLong; neither changes anything.
+// It never replaces or deletes the notepad.
+func (s *NoteService) AppendToNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, text string) (*repository.Note, error) {
+	body := strings.TrimSpace(text)
+	if body == "" {
+		return nil, ErrEmptyNoteText
+	}
+	if _, err := s.contactRepo.GetContactTx(ctx, tx, contactID); err != nil {
+		return nil, err
+	}
+	note, err := repository.NewNoteRepository(db.New(tx)).AppendToNotepad(ctx, contactID, body, MaxNotepadChars)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, ErrNotepadTooLong
+	}
+	return note, err
 }

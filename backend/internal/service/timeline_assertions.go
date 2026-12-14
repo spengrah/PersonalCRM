@@ -10,7 +10,8 @@ import (
 
 // TimelineAssertionService reads the assertions beside a timeline item's
 // content: those whose provenance cites a content item the item's drill-down
-// displays. It is the one HTTP-facing read of the assertion store (KNW-038).
+// displays. It is the timeline's HTTP-facing read of the assertion store,
+// one of the routes KNW-092 names.
 type TimelineAssertionService struct {
 	content    *InteractionContentService
 	assertions *repository.AssertionRepository

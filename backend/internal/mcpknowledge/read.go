@@ -1,0 +1,226 @@
+package mcpknowledge
+
+import (
+	"context"
+	"time"
+
+	"personal-crm/backend/internal/accelerated"
+	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/repository"
+
+	"github.com/google/uuid"
+)
+
+// fact is an assertion as the knowledge tools return it, from the side of
+// the contact it is about: its predicate, its value or other end, and the
+// days it holds. No provenance is returned, so no quote is
+// (MCP-020.no-quotes).
+type fact struct {
+	ID        uuid.UUID `json:"id"`
+	Predicate string    `json:"predicate"`
+	// Subject is set only for an edge that names neither end as the contact,
+	// as a replaced partner_of of the proposed partner can. An omitted
+	// subject means the contact, so a deleted end is left out only as the
+	// object.
+	Subject *node `json:"subject,omitempty"`
+	// Value is a text value as mcp.Text, a number, true or false, or a date
+	// as YYYY-MM-DD.
+	Value any `json:"value,omitempty"`
+	// Object is an edge's other end, nil when that end was deleted, which no
+	// tool names (KNW-019).
+	Object    *node   `json:"object,omitempty"`
+	ValidFrom *string `json:"valid_from,omitempty"`
+	ValidTo   *string `json:"valid_to,omitempty"`
+	// Status marks a fact list_facts returns only with include_history:
+	// superseded, or bounded when its validity ended.
+	Status string `json:"status,omitempty"`
+}
+
+// node is an edge's end: a contact, with its id, or an entity such as a
+// place or an organization.
+type node struct {
+	Label     mcp.Text   `json:"label"`
+	ContactID *uuid.UUID `json:"contact_id,omitempty"`
+}
+
+// pairing is how an edge predicate's stored form relates its ends: the store
+// keeps a symmetric or inverse-paired edge in canonical form, which may hold
+// the contact it is about as its object.
+type pairing struct {
+	symmetric bool
+	inverse   *string
+}
+
+func pairingOf(a *repository.PairedAssertion) pairing {
+	return pairing{symmetric: a.Symmetric, inverse: a.InversePredicate}
+}
+
+// toFact presents a from the side of contact side. An edge stored with side
+// as its object is presented with the other end as its object, under the
+// inverse predicate when it has one. An end with no label in labels, a
+// deleted node, is left out.
+func toFact(side uuid.UUID, a *repository.Assertion, p pairing, labels map[uuid.UUID]repository.NodeLabel) fact {
+	out := fact{ID: a.ID, Predicate: a.PredicateKey, ValidFrom: day(a.ValidFrom), ValidTo: day(a.ValidTo)}
+	label := func(id uuid.UUID) *node {
+		l, ok := labels[id]
+		if !ok {
+			return nil
+		}
+		return &node{Label: mcp.ListText(l.Label), ContactID: l.ContactID}
+	}
+	switch {
+	case a.ObjectNodeID != nil && a.SubjectNodeID == side:
+		out.Object = label(*a.ObjectNodeID)
+	case a.ObjectNodeID != nil && *a.ObjectNodeID == side && (p.symmetric || p.inverse != nil):
+		out.Object = label(a.SubjectNodeID)
+		if !p.symmetric {
+			out.Predicate = *p.inverse
+		}
+	case a.ObjectNodeID != nil:
+		out.Subject, out.Object = label(a.SubjectNodeID), label(*a.ObjectNodeID)
+		// A symmetric edge's ends are unordered, so its live end is the
+		// subject: an omitted subject reads as the contact.
+		if p.symmetric && out.Subject == nil {
+			out.Subject, out.Object = out.Object, nil
+		}
+	case a.ValueText != nil:
+		out.Value = mcp.ListText(*a.ValueText)
+	case a.ValueNum != nil:
+		out.Value = *a.ValueNum
+	case a.ValueBool != nil:
+		out.Value = *a.ValueBool
+	case a.ValueDate != nil:
+		out.Value = *day(a.ValueDate)
+	}
+	return out
+}
+
+// day formats an instant as its UTC calendar day, the day AssertFact stored
+// it as.
+func day(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.UTC().Format(time.DateOnly)
+	return &s
+}
+
+type listFactsInput struct {
+	mcp.Call
+	mcp.PageInput
+	ContactID      uuid.UUID `json:"contact_id" jsonschema:"The contact's id, from search_contacts."`
+	IncludeHistory bool      `json:"include_history,omitempty" jsonschema:"true to also list superseded facts and facts whose dates ended, marked by status."`
+}
+
+// listFacts pages the contact's facts in the order they were recorded. An
+// edge the store keeps with the contact as its object, as for a symmetric or
+// inverse-paired predicate, is returned from the contact's side: under the
+// inverse predicate, with the other contact as its object. A fact's writer
+// filters nothing (MCP-031).
+func listFacts(knowledge *Knowledge) func(context.Context, mcp.ReadEnv, listFactsInput) (mcp.Page[fact], error) {
+	return func(ctx context.Context, _ mcp.ReadEnv, in listFactsInput) (mcp.Page[fact], error) {
+		after, err := in.After("list_facts")
+		if err != nil {
+			return mcp.Page[fact]{}, err
+		}
+		now := accelerated.GetCurrentTime().UTC()
+		page, err := knowledge.ListFacts(ctx, in.ContactID, now, in.IncludeHistory, after, in.Size())
+		if err != nil {
+			return mcp.Page[fact]{}, err
+		}
+		out := mcp.Page[fact]{Items: make([]fact, len(page.Facts)), NextCursor: cursorOf(page.Next)}
+		for i := range page.Facts {
+			out.Items[i] = toFact(in.ContactID, &page.Facts[i].Assertion, pairingOf(&page.Facts[i]), page.Labels)
+			out.Items[i].Status = historyStatus(&page.Facts[i].Assertion, now)
+		}
+		return out, nil
+	}
+}
+
+// cursorOf is a page's next_cursor: empty on the last page.
+func cursorOf(next *repository.Keyset) string {
+	if next == nil {
+		return ""
+	}
+	return mcp.KeysetCursor(*next)
+}
+
+// historyStatus marks a fact list_facts returns at now only with
+// include_history.
+func historyStatus(a *repository.Assertion, now time.Time) string {
+	switch {
+	case a.Status == repository.AssertionStatusSuperseded:
+		return repository.AssertionStatusSuperseded
+	case a.ValidTo != nil && !a.ValidTo.After(now):
+		return "bounded"
+	default:
+		return ""
+	}
+}
+
+type listProposalsInput struct {
+	mcp.Call
+	mcp.PageInput
+	ContactID *uuid.UUID `json:"contact_id,omitempty" jsonschema:"A contact's id, from search_contacts, to list only the proposals about that contact."`
+}
+
+// proposal is one proposed assertion as list_proposals returns it, from the
+// side of the contact it is about: contact_id when the call names one, and
+// its subject otherwise.
+type proposal struct {
+	fact
+	ContactID uuid.UUID `json:"contact_id"`
+	// Replaces holds the current assertions accepting the proposal would
+	// supersede or bound: the set review_proposal's replaces names.
+	Replaces  []fact     `json:"replaces"`
+	Producers []string   `json:"producers"`
+	Notes     []callNote `json:"notes"`
+}
+
+// callNote is a note written by a call whose locator backs a proposal.
+type callNote struct {
+	ID        uuid.UUID `json:"id"`
+	Body      mcp.Text  `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// listProposals pages the proposed assertions about live contacts, oldest
+// first, each from the side of the contact it is about, with the current
+// assertions accepting it would replace (Knowledge.ListProposals).
+func listProposals(knowledge *Knowledge) func(context.Context, mcp.ReadEnv, listProposalsInput) (mcp.Page[proposal], error) {
+	return func(ctx context.Context, _ mcp.ReadEnv, in listProposalsInput) (mcp.Page[proposal], error) {
+		after, err := in.After("list_proposals")
+		if err != nil {
+			return mcp.Page[proposal]{}, err
+		}
+		page, err := knowledge.ListProposals(ctx, in.ContactID, after, in.Size())
+		if err != nil {
+			return mcp.Page[proposal]{}, err
+		}
+		out := mcp.Page[proposal]{Items: make([]proposal, len(page.Proposals)), NextCursor: cursorOf(page.Next)}
+		for i := range page.Proposals {
+			p := &page.Proposals[i]
+			side := p.SubjectNodeID
+			if in.ContactID != nil {
+				side = *in.ContactID
+			}
+			// A replaced assertion shares the proposal's predicate.
+			pairing := pairingOf(&p.PairedAssertion)
+			item := proposal{
+				fact:      toFact(side, &p.Assertion, pairing, page.Labels),
+				ContactID: side,
+				Replaces:  make([]fact, len(p.Replaces)),
+				Producers: p.Evidence.Producers,
+				Notes:     make([]callNote, len(p.Evidence.Notes)),
+			}
+			for j := range p.Replaces {
+				item.Replaces[j] = toFact(side, &p.Replaces[j], pairing, page.Labels)
+			}
+			for j, n := range p.Evidence.Notes {
+				item.Notes[j] = callNote{ID: n.ID, Body: mcp.ListText(n.Body), CreatedAt: n.CreatedAt}
+			}
+			out.Items[i] = item
+		}
+		return out, nil
+	}
+}

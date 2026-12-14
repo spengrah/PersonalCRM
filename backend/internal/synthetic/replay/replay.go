@@ -279,7 +279,10 @@ type Harness struct {
 	identityService *service.IdentityService
 	contactService  *service.ContactService
 	cadenceUpdater  *consumer.CadenceUpdater
-	support         *repository.SyntheticSupportRepository
+	// manualInteractions records an interaction as the Log Interaction modal
+	// does.
+	manualInteractions *service.ManualInteractionHandler
+	support            *repository.SyntheticSupportRepository
 
 	// ingestService is built with the revoked host + syntheticHostLiveness.
 	ingestService *service.IngestService
@@ -332,6 +335,12 @@ func (h *Harness) Database() *db.Database { return h.database }
 // ContactService is the production contact service the harness writes
 // through, for a service under test that takes it as a dependency.
 func (h *Harness) ContactService() *service.ContactService { return h.contactService }
+
+// ManualInteractionHandler records an interaction as the Log Interaction modal
+// does: the publish-and-record transaction crm-api runs in cutover mode.
+func (h *Harness) ManualInteractionHandler() *service.ManualInteractionHandler {
+	return h.manualInteractions
+}
 
 // ContactRepo / InteractionRepo / etc. expose the repos tests assert against.
 func (h *Harness) ContactRepo() *repository.ContactRepository         { return h.contactRepo }

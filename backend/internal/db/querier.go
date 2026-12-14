@@ -23,6 +23,14 @@ type Querier interface {
 	// corrections take it. The key namespace prefix keeps it apart from the other
 	// hashtextextended advisory keys; a hash collision only over-serializes.
 	AcquireInteractionCorrectionLocks(ctx context.Context, nodeIds []uuid.UUID) error
+	// The transaction-scoped advisory lock keyed mcp_request:<agent id>:<request
+	// id>. hashtextextended folds the key into the bigint lock space; a hash
+	// collision only serializes two unrelated keys.
+	AcquireMCPRequestLock(ctx context.Context, arg AcquireMCPRequestLockParams) error
+	// The transaction-scoped advisory lock keyed mcp_research, which serializes
+	// research submissions from their lookup to their commit. A call takes it
+	// after its request-id lock.
+	AcquireMCPResearchLock(ctx context.Context) error
 	// The transaction-scoped advisory lock guarding the single-cardinality conflict
 	// check. The caller passes the Go-computed int64 slot key (e.g.
 	// hashtextextended of the slot identity); the lock auto-releases at tx end. This
@@ -49,6 +57,11 @@ type Querier interface {
 	// commit/rollback.
 	AcquireVenueContainerLock(ctx context.Context, lockKey string) error
 	AddContactTag(ctx context.Context, arg AddContactTagParams) error
+	// Puts each listed live contact that belongs to no household in the
+	// household, and returns the contacts it put there. A contact whose first
+	// membership another transaction committed meanwhile is skipped, not moved,
+	// so the caller can read the household it joined.
+	AddFirstHouseholdMemberships(ctx context.Context, arg AddFirstHouseholdMembershipsParams) ([]uuid.UUID, error)
 	// Puts each listed live contact in the household, moving it out of any other
 	// household it belonged to.
 	AddHouseholdMembers(ctx context.Context, arg AddHouseholdMembersParams) error
@@ -69,6 +82,11 @@ type Querier interface {
 	// records interactions directly for past events (see rematch plan Design
 	// Decision 6) so the scheduler race is avoided at the source.
 	AppendMatchedContact(ctx context.Context, arg AppendMatchedContactParams) error
+	// Appends text to the contact's notepad as a new paragraph, or creates the
+	// notepad holding the text, in one statement: the update runs under the
+	// notepad row's lock on the body as it stands then. No row comes back when
+	// the result would hold more than max_chars characters, and nothing changes.
+	AppendToContactNotepad(ctx context.Context, arg AppendToContactNotepadParams) (*Note, error)
 	// =====================================================================
 	// GChat edit/delete reconciliation queries. Scoped by (source,
 	// external_id) so they hit ALL fanned-out rows for one upstream message
@@ -164,6 +182,14 @@ type Querier interface {
 	// local cursor cache on next heartbeat. Currently used only by the
 	// repository layer; no admin endpoint is wired to it yet.
 	BumpMacHostCursorEpoch(ctx context.Context, id uuid.UUID) (int64, error)
+	// Checks, in one atomic statement, that an assertion the caller read without a
+	// row lock still holds the state it read: status, confidence, trust tier and
+	// validity, the state a change report records (KNW-095). The SET changes
+	// nothing; the statement takes the row lock the caller's following writes to
+	// the row take anyway, so no other writer changes the row between this check
+	// and them. Zero rows means another writer changed the row since the read, and
+	// the caller reads it again.
+	ClaimAssertionState(ctx context.Context, arg ClaimAssertionStateParams) (int64, error)
 	// Race-safe conditional claim — mirror of ClaimMessagesMessages. No @source
 	// filter needed: id is the PK and globally unique; the caller already scoped to
 	// source when it listed the rows. Returns the IDs actually claimed so the engine
@@ -480,6 +506,8 @@ type Querier interface {
 	// Caller supplies the id (for persons, id == contact.id); node has no default.
 	CreateNode(ctx context.Context, arg CreateNodeParams) (*Node, error)
 	CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, error)
+	// Inserts a note naming the row that wrote it, such as mcp:<call id>.
+	CreateNoteWithSourceRef(ctx context.Context, arg CreateNoteWithSourceRefParams) (*Note, error)
 	// Create a note with a specific created_at timestamp (for migrations)
 	CreateNoteWithTimestamp(ctx context.Context, arg CreateNoteWithTimestampParams) (*Note, error)
 	// Inserts an obligation's one task (lifecycle 'obligation'); the partial unique
@@ -655,6 +683,9 @@ type Querier interface {
 	// must be demoted regardless of method type before TransferContactMethods, or a
 	// cross-type dual-primary pair violates the index and fails the merge.
 	DemoteSourcePrimaryMethods(ctx context.Context, arg DemoteSourcePrimaryMethodsParams) error
+	// Inserts a household's card row for a year with nothing stored, when it has
+	// none. Such a row reads as no row does in holiday_card_effective.
+	EnsureHolidayCard(ctx context.Context, arg EnsureHolidayCardParams) error
 	// The one issuer of example IDs: returns the example of (thread, input hash),
 	// creating it with a random ID the first time.
 	EnsureJudgmentExample(ctx context.Context, arg EnsureJudgmentExampleParams) (*JudgmentExample, error)
@@ -791,6 +822,8 @@ type Querier interface {
 	// knowledge-closed) for a proposition_key. Backed by idx_assertion_live_proposition.
 	FindLiveProposition(ctx context.Context, propositionKey string) (*Assertion, error)
 	FindLiveVenueFlag(ctx context.Context, arg FindLiveVenueFlagParams) (uuid.UUID, error)
+	// The top-level ok row that owns an agent's request id.
+	FindMCPOKCall(ctx context.Context, arg FindMCPOKCallParams) (*McpCall, error)
 	FindMethodsByNormalizedValue(ctx context.Context, arg FindMethodsByNormalizedValueParams) ([]*FindMethodsByNormalizedValueRow, error)
 	// Find a pending follow-up task for a contact. Matches both 'managed'
 	// and 'pending_remote_create' live states so the two-step create flow
@@ -910,6 +943,15 @@ type Querier interface {
 	// unsafe alternative. Read-only catalog access; production code never calls
 	// this.
 	GetContactIdNodeFkCatalog(ctx context.Context) (*GetContactIdNodeFkCatalogRow, error)
+	// Reads one method of one contact and row-locks it until the caller's
+	// transaction ends. A service reads a value it is about to change through
+	// this query, so the value it reports as previous is the one its update
+	// replaces: an update of the row in another transaction waits for this lock,
+	// and a read that waited on a concurrent update returns the committed value.
+	// FOR UPDATE locks only the one row the WHERE clause matches: the liveness
+	// test is a subquery, whose rows a locking clause does not lock. A method of a
+	// soft-deleted contact is not found.
+	GetContactMethodByContactForUpdate(ctx context.Context, arg GetContactMethodByContactForUpdateParams) (*ContactMethod, error)
 	// Get a single note for a contact by category (e.g., 'notepad')
 	GetContactNoteByCategory(ctx context.Context, arg GetContactNoteByCategoryParams) (*Note, error)
 	GetContactTags(ctx context.Context, contactID uuid.UUID) ([]*Tag, error)
@@ -994,6 +1036,9 @@ type Querier interface {
 	// pre-migration rows). Multiple action rows are possible per
 	// contact/provider; this returns the most recent.
 	GetLegacyActionTaskByContact(ctx context.Context, arg GetLegacyActionTaskByContactParams) (*ContactTask, error)
+	GetMCPAgentByName(ctx context.Context, name string) (*McpAgent, error)
+	GetMCPCall(ctx context.Context, id uuid.UUID) (*McpCall, error)
+	GetMCPCredentialForAuth(ctx context.Context, id uuid.UUID) (*GetMCPCredentialForAuthRow, error)
 	GetMacHost(ctx context.Context, id uuid.UUID) (*MacHost, error)
 	// Reads the host's cursor_epoch with a row lock. Used by the cursor
 	// commit path to serialize concurrent commits per host and to bind
@@ -1251,6 +1296,19 @@ type Querier interface {
 	// Subscribe event so it cannot double-count and skew the aggregates, without
 	// erroring the writer.
 	InsertJobExecSample(ctx context.Context, arg InsertJobExecSampleParams) error
+	// MCP server queries: agents, credentials, the call log and the change log.
+	// repository.MCPRepository is their only caller. mcp_call and mcp_change are
+	// insert-only: no query here updates or deletes them.
+	// ON CONFLICT DO NOTHING turns a taken name into no row, which the repository
+	// reports as db.ErrDuplicate. A NULL grants array, a Go nil slice, stores as
+	// no grants.
+	InsertMCPAgent(ctx context.Context, arg InsertMCPAgentParams) (*McpAgent, error)
+	InsertMCPCall(ctx context.Context, arg InsertMCPCallParams) error
+	// A NULL previous or current, a Go nil json.RawMessage, stores as the JSON
+	// null, as encoding/json marshals a nil json.RawMessage.
+	InsertMCPChange(ctx context.Context, arg InsertMCPChangeParams) error
+	// Inserts nothing, and so returns no row, when the agent does not exist.
+	InsertMCPCredential(ctx context.Context, arg InsertMCPCredentialParams) (uuid.UUID, error)
 	// First-commit insert path. ON CONFLICT DO NOTHING handles the
 	// concurrent-first-write race: the loser gets zero rows, re-reads the
 	// now-committed state, and surfaces ErrCursorBaseMismatch with the
@@ -1378,6 +1436,12 @@ type Querier interface {
 	// deterministic across runs (flake-free tests + stable UI). Casts to
 	// text[]/uuid[] keep the generated Go types concrete.
 	ListAnarlogTitleGroups(ctx context.Context) ([]*ListAnarlogTitleGroupsRow, error)
+	// The newest notes of live contacts whose source_ref names a call whose
+	// agent_session locator backs the assertion: the notes an MCP call wrote with
+	// the evidence it asserted.
+	ListAssertionCallNotes(ctx context.Context, arg ListAssertionCallNotesParams) ([]*ListAssertionCallNotesRow, error)
+	// The producer kinds of an assertion's provenance, each once.
+	ListAssertionProducerKinds(ctx context.Context, assertionID uuid.UUID) ([]string, error)
 	// All assertions for a subject node (any status), newest first — the review /
 	// history surface.
 	ListAssertionsBySubject(ctx context.Context, subjectNodeID uuid.UUID) ([]*Assertion, error)
@@ -1428,6 +1492,18 @@ type Querier interface {
 	// to comms_message), so the re-derivation never spends Gmail quota re-fetching
 	// mail for a deleted contact.
 	ListCommsMessagesMissingParticipantNames(ctx context.Context, arg ListCommsMessagesMissingParticipantNamesParams) ([]*ListCommsMessagesMissingParticipantNamesRow, error)
+	// The MCP knowledge tools' reads of the assertion store (KNW-092). The reads
+	// leave out correction and judgment predicates: those hold the user's
+	// corrections of interactions and the decision model's judgments, which no
+	// MCP tool serves.
+	// A contact's facts and edges for list_facts: the assertions whose subject is
+	// the contact, and the edges whose object is the contact under a symmetric or
+	// inverse-paired predicate, which the store keeps in canonical form with the
+	// other end as subject. A row is current when it is accepted and its validity
+	// holds at now. With include_history, superseded rows and accepted rows whose
+	// validity ended by now come too. Both ends of a row are live nodes. Keyset
+	// paging on (created_at, id).
+	ListContactFacts(ctx context.Context, arg ListContactFactsParams) ([]*ListContactFactsRow, error)
 	// Lightweight IDs-only variant of ListContacts for navigation (no pagination);
 	// same WHERE + ORDER BY shape as ListContacts.
 	ListContactIDs(ctx context.Context, arg ListContactIDsParams) ([]uuid.UUID, error)
@@ -1443,6 +1519,17 @@ type Querier interface {
 	// names its linked address-book records carry.
 	ListContactNamesForMasking(ctx context.Context) ([]*ListContactNamesForMaskingRow, error)
 	ListContactNotes(ctx context.Context, arg ListContactNotesParams) ([]*Note, error)
+	// One page of a live contact's notes of every category, newest first with
+	// the id as tie-breaker. A page after the first starts after the given
+	// note's (created_at, id). A soft-deleted contact's notes are not read.
+	ListContactNotesPage(ctx context.Context, arg ListContactNotesPageParams) ([]*Note, error)
+	// Proposed assertions about a live contact, oldest first, for list_proposals
+	// and review_proposal. The contact is contact_id when it is given, and the
+	// subject otherwise: a proposal about it has it as subject, or as the object
+	// of a symmetric or inverse-paired edge, and the proposal's other end is a
+	// live node. proposal_id, when given, keeps that one proposal. Keyset paging
+	// on (created_at, id).
+	ListContactProposals(ctx context.Context, arg ListContactProposalsParams) ([]*ListContactProposalsRow, error)
 	// ListContactTagsWithLiveContact returns every contact_tag whose contact is NOT
 	// soft-deleted (the `crm-admin --migrate-tags` source set). Deleted contacts are
 	// skipped permanently — the assertion write path rejects a tombstoned subject
@@ -1655,6 +1742,8 @@ type Querier interface {
 	// telegram / gcal_attendee / anarlog_* are out of scope (their own
 	// match/enrich flows). ORDER BY ec.id keeps the catchup deterministic.
 	ListLinkedAddressBookExternalContactsForReconcile(ctx context.Context, sources []string) ([]*ListLinkedAddressBookExternalContactsForReconcileRow, error)
+	// Every live contact's full name.
+	ListLiveContactFullNames(ctx context.Context) ([]string, error)
 	// The live contacts with a live observation on any of the interaction nodes,
 	// whether or not a correction excludes it: the contacts a merge of those
 	// nodes recomputes.
@@ -1666,6 +1755,17 @@ type Querier interface {
 	// so a soft-deleted (merged-away or deleted) endpoint drops the row. A fact
 	// (object_node_id NULL) is gated on the subject only.
 	ListLiveEdgesForNode(ctx context.Context, arg ListLiveEdgesForNodeParams) ([]*Assertion, error)
+	ListMCPAgents(ctx context.Context) ([]*McpAgent, error)
+	// The child rows of the given calls, in the order their batches inserted them.
+	ListMCPCallChildren(ctx context.Context, parentIds []uuid.UUID) ([]*McpCall, error)
+	// Top-level calls, newest first, keyset-paged by (created_at, id). A NULL
+	// filter matches every row. feedback true selects send_feedback calls and
+	// false excludes them.
+	ListMCPCalls(ctx context.Context, arg ListMCPCallsParams) ([]*McpCall, error)
+	// The change rows of the given calls, in the order they were recorded.
+	ListMCPChanges(ctx context.Context, callIds []uuid.UUID) ([]*McpChange, error)
+	// Every credential of every agent, without the secret's digest.
+	ListMCPCredentials(ctx context.Context) ([]*ListMCPCredentialsRow, error)
 	ListMacHosts(ctx context.Context) ([]*MacHost, error)
 	// List all managed tasks for a provider (for reconciliation)
 	ListManagedContactTasks(ctx context.Context, provider string) ([]*ListManagedContactTasksRow, error)
@@ -1703,6 +1803,11 @@ type Querier interface {
 	// matched, by the call's id, and to the half-open range of its start; each
 	// narrowing is absent when its argument is NULL. Latest first.
 	ListMissedCalls(ctx context.Context, arg ListMissedCallsParams) ([]*PhoneCall, error)
+	// The label of each live node among ids: a person node's live contact's id
+	// and full name, and any other node's canonical label. A deleted node, or a
+	// person node whose contact is not live, returns no row, so no tool names it
+	// (KNW-019).
+	ListNodeLabels(ctx context.Context, ids []uuid.UUID) ([]*ListNodeLabelsRow, error)
 	// List non-sensitive credential info for all credentials of a provider
 	ListOAuthCredentialStatuses(ctx context.Context, provider string) ([]*ListOAuthCredentialStatusesRow, error)
 	// List all OAuth credentials for a provider
@@ -1919,6 +2024,14 @@ type Querier interface {
 	// committed interaction would be missed. Returns db.ErrNotFound (pgx.ErrNoRows)
 	// when the contact was soft-deleted.
 	LockContactForDateRecompute(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Locks a household's card row for a year and returns its stored values.
+	LockHolidayCard(ctx context.Context, arg LockHolidayCardParams) (*HolidayCard, error)
+	// Locks a household for the rest of the transaction and returns it, so a
+	// write reads the values it replaces under the lock it updates them under.
+	LockHousehold(ctx context.Context, id uuid.UUID) (*Household, error)
+	// Locks the memberships of the given contacts and returns the household each
+	// belongs to. A contact in no household has no row.
+	LockHouseholdMemberships(ctx context.Context, contactIds []uuid.UUID) ([]*HouseholdMember, error)
 	// Locks a live contact and returns its name. Creating a contact's first
 	// household holds it, so two first writes for one contact make one household.
 	LockLiveContact(ctx context.Context, id uuid.UUID) (*LockLiveContactRow, error)
@@ -2240,6 +2353,10 @@ type Querier interface {
 	// comes back live with the new content. Defensive WHERE deleted_at IS
 	// NOT NULL keeps it idempotent across concurrent revive races.
 	ReviveMeetingNote(ctx context.Context, arg ReviveMeetingNoteParams) (*MeetingNote, error)
+	// A second revocation keeps the first revocation's time.
+	RevokeMCPAgent(ctx context.Context, arg RevokeMCPAgentParams) (uuid.UUID, error)
+	// Revokes every unrevoked credential of the agent.
+	RevokeMCPAgentCredentials(ctx context.Context, arg RevokeMCPAgentCredentialsParams) error
 	RevokeMacHost(ctx context.Context, id uuid.UUID) (*MacHost, error)
 	// The rollover job: terminalize the bounded-with-pending-successor rows whose
 	// bound has been reached, among the candidate ids the job locked (rows that
@@ -2339,6 +2456,8 @@ type Querier interface {
 	// Records the obligation task an outcome's live effect is; NULL when its
 	// effect is no obligation.
 	SetJudgmentOutcomeObligation(ctx context.Context, arg SetJudgmentOutcomeObligationParams) error
+	// A NULL grants array, a Go nil slice, stores as no grants.
+	SetMCPAgentGrants(ctx context.Context, arg SetMCPAgentGrantsParams) (uuid.UUID, error)
 	// Test-only: stamps last_heartbeat_at to a caller-supplied (typically past)
 	// value so staleness-watchdog tests can simulate a host that has not
 	// heartbeated recently. SeedHostForTest bumps last_heartbeat_at to NOW() via
@@ -3061,6 +3180,9 @@ type Querier interface {
 	// given backend holds wait in line: the second is blocked by the first waiter,
 	// not by the holder, so TestCountBackendsBlockedBy counts only the first.
 	TestCountBackendsWaitingOn(ctx context.Context, blockerPid int32) (int64, error)
+	// Test-only: counts the interaction.manual events published for a contact
+	// with the given source_ref.
+	TestCountManualInteractionEvents(ctx context.Context, arg TestCountManualInteractionEventsParams) (int64, error)
 	// Test-only: counts venue-type nodes that no live interaction references via
 	// venue_id. Used by the venue backfill test to assert the no-orphan-node guard.
 	TestCountOrphanVenueNodes(ctx context.Context) (int64, error)
@@ -3196,6 +3318,9 @@ type Querier interface {
 	// TEST ONLY. See TestInsertExternalContactRawEmails. Same rationale for
 	// calendar_event.attendees.
 	TestInsertCalendarEventRawAttendees(ctx context.Context, arg TestInsertCalendarEventRawAttendeesParams) (*CalendarEvent, error)
+	// Test-only: inserts a note as an MCP call writes one, its source_ref naming
+	// the call, at a given time. Production code MUST NOT call this.
+	TestInsertCallNote(ctx context.Context, arg TestInsertCallNoteParams) (uuid.UUID, error)
 	// Test-only: inserts a comms_message already linked to an interaction. Used by
 	// the venue backfill test to seed an email/gchat thread container row.
 	// Production code MUST NOT call this.
@@ -3365,6 +3490,10 @@ type Querier interface {
 	// dropped only the trigger would leave the function behind, and every
 	// behavioral assertion would still pass because the reapply overwrites it.
 	TestRegprocedureExists(ctx context.Context, signature string) (bool, error)
+	// Test-only: gives each of a contact's live interactions the description
+	// prefix || source, so a test observes which sources' descriptions a read
+	// omits whatever a source writes there.
+	TestSetContactInteractionDescriptions(ctx context.Context, arg TestSetContactInteractionDescriptionsParams) error
 	// Test-only: soft-deletes a single messages_message row by id, simulating an
 	// upstream tombstone. There is no production messages delete path. Production
 	// code MUST NOT call this.

@@ -1,0 +1,680 @@
+domain: mcp
+prefix: MCP
+maturity: draft
+behaviors:
+  # --- Intent ---
+
+  - id: MCP-001
+    title: Agents read and update the CRM through MCP within their own grants
+    type: intent
+    status: proposed
+    statement: the user's own agents (a chief-of-staff agent, Claude Code, Codex, agy) do the CRM's first jobs without the GUI — logging notes, holiday cards, facts learned in conversation and interactions no channel captures, and keeping contacts up to date — each through tools its own grants allow, with every call recorded with the agent's intent and every overwrite recoverable from the record
+    provenance: [MCP server design (2026-12-13)]
+
+  # --- Authentication and grants ---
+
+  - id: MCP-002
+    title: Every MCP request authenticates with one agent's bearer token
+    type: api
+    status: current
+    surface: api
+    when: a request reaches /mcp
+    then:
+      - key: bearer-required
+        text: a request without an Authorization Bearer token, with a malformed token, or with a token whose key id or secret does not match a credential is refused with 401 before any MCP method runs
+      - key: revoked-refused
+        text: a token whose credential or agent is revoked is refused with 401 on its next request
+      - key: mixed-credentials-refused
+        text: a request that carries X-API-Key or X-Mac-Host-ID beside its bearer token is refused, so the global API key never authorizes MCP
+      - key: failed-auth-rate-limited
+        text: repeated failed authentications for one key id are throttled with 429 without comparing secrets
+      - key: grants-read-per-request
+        text: the agent and its grants are loaded on every request; a grant removed between two requests no longer applies to the second
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-003
+    title: An agent's grants are explicit permissions from one closed set
+    type: business-logic
+    status: current
+    surface: none
+    when: an agent is created or its grants change through crm-admin
+    then:
+      - key: closed-permission-set
+        text: a grant is one of crm:read, crm:write, research:submit, messages:read and calls:read, the set the Go type mcp.Permission defines; crm-admin refuses any other string
+      - key: calls-read-warned
+        text: granting calls:read states that it reads every call's arguments, results and previous values across all categories
+      - key: token-shown-once
+        text: creating an agent or rotating its credential prints the token once, and only the secret's SHA-256 digest is stored
+      - key: rotation-keeps-identity
+        text: rotation adds a credential to the same agent and revokes the old one, so the agent's call history stays one agent's
+      - key: verbs
+        text: crm-admin mcp-agent offers create, list, grant, ungrant, rotate and revoke, and list shows agents, their grants and credentials without any secret
+    provenance: [MCP server design (2026-12-13)]
+    notes: Read only is crm:read; read and write is crm:read with crm:write; write without read is research:submit. Splitting a permission by feature later adds finer permissions and migrates stored grants by expanding the old one into its parts.
+
+  - id: MCP-004
+    title: Only valid grant sets take effect
+    type: business-logic
+    status: current
+    surface: none
+    given: a grant set, at issuance, at a grant change, or loaded for a request
+    when: mcp.ValidateGrants judges it
+    then:
+      - key: write-needs-read
+        text: crm:write is valid only beside crm:read
+      - key: messages-needs-read
+        text: messages:read is valid only beside crm:read
+      - key: research-alone
+        text: research:submit is valid only alone
+      - key: invalid-refused-at-issuance
+        text: crm-admin refuses to store an invalid set
+      - key: invalid-stored-set-grants-nothing
+        text: an agent whose stored set is invalid holds no permission at request time and may only send feedback; the reason is logged
+      - key: unknown-string-ignored
+        text: a stored string outside the closed set is ignored and logged, and the remaining set is judged
+    provenance: [MCP server design (2026-12-13)]
+    notes: These rules make goal 3 hold structurally — an agent with no read permission can only submit research — and ensure an agent that can overwrite can see what it overwrites.
+
+  - id: MCP-005
+    title: A tool is listed and callable exactly when the caller's grants satisfy its access policy
+    type: invariant
+    status: current
+    surface: api
+    statement: each tool is declared once with an access policy (one required permission; any of a set the registry derives, for batch; or any agent, for send_feedback); tools/list returns exactly the tools the caller's valid grants satisfy, and tools/call of any other tool fails with the same JSON-RPC error as a tool that does not exist
+    provenance: [MCP server design (2026-12-13)]
+    notes: Checks run in this order for each call — authenticate, look up the tool and check permission, validate the input schema, take the request-ID lock and check for a replay (writes), run the handler.
+
+  - id: MCP-006
+    title: Every call states its intent, and every write names its request
+    type: api
+    status: current
+    surface: api
+    when: an agent calls a tool
+    then:
+      - key: intent-required
+        text: every tool requires intent, 1 to 500 characters; a call without it is rejected as malformed and recorded
+      - key: request-id-on-writes
+        text: every write tool requires request_id, 1 to 100 characters
+    provenance: [MCP server design (2026-12-13)]
+    notes: Every input type embeds the common Call type, and the registry's generic constraint makes a tool without intent fail to compile.
+
+  - id: MCP-007
+    title: Domain refusals return as tool errors the model can act on
+    type: api
+    status: current
+    surface: api
+    when: a tool's domain work refuses the request (unknown or deleted contact, invalid value, out-of-range year, refused transition)
+    then:
+      - key: is-error-result
+        text: the call returns a tool result with isError true and a message saying what to change
+      - key: protocol-errors-json-rpc
+        text: authorization failures and requests that fail the input schema are JSON-RPC errors, not tool results
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-008
+    title: No tool exports the CRM in bulk
+    type: invariant
+    status: current
+    surface: api
+    statement: every paginated collection returns at most 25 items (10 by default) in a deterministic order with an ID tie-breaker and an opaque cursor for the next page; no tool returns totals across the CRM, lists of IDs or CSV; text fields in lists are truncated at 2,000 characters with a truncated flag; a contact's methods and a call's change rows are returned whole, and a research submission carries at most 20 facts
+    provenance: [MCP server design (2026-12-13)]
+
+  # --- Read tools ---
+
+  - id: MCP-009
+    title: Contacts are found by search and read as a profile
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls search_contacts or get_contact
+    then:
+      - key: search-ranked
+        text: search_contacts matches names and method values with the GUI's ranking (CON-023) and returns, per contact, its id, name, primary method, location and last-contacted date
+      - key: profile-fields
+        text: get_contact returns name, methods, cadence, contact-by, last contacted, location, birthday, how met, and household with mailing address
+      - key: profile-only
+        text: get_contact returns no notes, facts, interactions or card state
+      - key: deleted-not-found
+        text: a soft-deleted or merged contact is not found
+    provenance: [MCP server design (2026-12-13), ContactService.ListContactsPage]
+
+  - id: MCP-010
+    title: Facts read as current accepted assertions, with history on request
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_facts for a contact
+    then:
+      - key: current-accepted
+        text: the result holds the contact's current accepted facts and edges, each with its value or object label and validity
+      - key: history-on-request
+        text: with include_history, superseded and bounded assertions are included and marked
+      - key: no-proposals-no-quotes
+        text: proposed assertions and provenance quotes are never included
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-011
+    title: Notes read newest first, the notepad among them
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_notes or get_note
+    then:
+      - key: all-categories
+        text: list_notes returns the contact's notes of every category newest first, the notepad among them and marked as the notepad
+      - key: whole-note
+        text: get_note returns one note's whole body
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-012
+    title: Interactions read as metadata, without message content
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_interactions for a contact
+    then:
+      - key: metadata
+        text: each interaction returns its time, direction and source, newest first
+      - key: message-channel-description-omitted
+        text: the description is omitted for interactions whose source is telegram, messages, whatsapp, email or gchat, and returned for every other source
+    provenance: [MCP server design (2026-12-13)]
+    notes: The omission keys on the source channel, never on who wrote the row. Message content is the messages:read category, which no tool serves yet.
+
+  - id: MCP-013
+    title: Holiday card state reads per household and year
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls get_holiday_cards for a contact or a household
+    then:
+      - key: household-and-address
+        text: the result names the household, its envelope name and mailing address
+      - key: card-state
+        text: for the requested year, or the last three years, it returns the stored Sending choice, effective Sending, I sent and They sent
+    provenance: [MCP server design (2026-12-13), HouseholdService]
+
+  # --- Write tools ---
+
+  - id: MCP-014
+    title: Contacts are created and patched, never cleared
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls create_contact or update_contact
+    then:
+      - key: create-rules
+        text: create_contact creates a contact with a name and optional methods under the GUI's validation (CON-002)
+      - key: patch-not-replace
+        text: update_contact changes only full_name and cadence fields present in the call; fields left out keep their stored values
+      - key: no-clearing
+        text: update_contact accepts no empty or null value, so it cannot clear a field
+      - key: no-blank-name
+        text: create_contact and update_contact refuse a full_name of only whitespace as they refuse an empty one, as a tool error asking for the contact's name, and change nothing
+    provenance: [MCP server design (2026-12-13), ContactService.UpdateContact]
+    notes: The patch is a service operation under a row lock, never a full replace built from an earlier read (CON-006 is the GUI's full replace). The blank-name refusal is MCP's own; the REST contact routes keep CON-002's rule unchanged.
+
+  - id: MCP-015
+    title: Contact methods are added or changed, never removed
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls add_contact_method or update_contact_method
+    then:
+      - key: add-never-primary
+        text: add_contact_method adds a method under CON-011 to CON-013 and never makes it primary, so it changes no stored value
+      - key: change
+        text: update_contact_method changes a method's value or makes it primary
+      - key: no-removal
+        text: no tool removes a method or clears a primary without setting another
+    provenance: [MCP server design (2026-12-13), ContactMethodService.ApplyOperations]
+
+  - id: MCP-016
+    title: An added note is a new note, never the notepad
+    type: data
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls add_note
+    then:
+      - key: inserts-note-category
+        text: a new note is inserted in category note, with source_ref mcp:<call id> naming the call that wrote it
+      - key: notepad-untouched
+        text: the contact's notepad is unchanged
+    provenance: [MCP server design (2026-12-13), migrations/024_add_note_contact_category_unique.up.sql]
+    notes: Category note names what the row is, not who wrote it; any MCP writer uses it. When this ships, NTS-001's note that notepad is the only category a live path writes stops holding.
+
+  - id: MCP-034
+    title: Appending to the notepad only adds
+    type: data
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls append_to_notepad for a contact
+    then:
+      - key: appends-paragraph
+        text: the text is appended to the notepad as a new paragraph, and a contact with no notepad gets one holding the text
+      - key: no-lost-update
+        text: the append is one statement under the notepad row's lock, so an edit saved since the agent read the notepad survives
+      - key: refuses-empty-and-oversize
+        text: empty text, and an append that would take the notepad past 50,000 characters, are refused and change nothing
+      - key: never-replaces-or-deletes
+        text: no tool replaces the notepad's body or deletes it (NTS-002's empty-body delete is not reachable through MCP)
+    provenance: [MCP server design (2026-12-13), UpsertContactNoteByCategory]
+
+  - id: MCP-017
+    title: Facts are asserted through the knowledge write path with agent provenance
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls assert_fact
+    then:
+      - key: predicates-offered
+        text: curated predicates whose subject type is person and that are neither judgment nor correction predicates are accepted, except home_address
+      - key: object-resolution
+        text: a person edge takes object_contact_id; lives_in, works_at, interested_in and tagged_as take a label resolved by find-or-create on the entity's subtype and normalized name
+      - key: occurrence-day
+        text: an occurrence requires occurred_on, stored as its valid_from day and read back as the same day
+      - key: agent-provenance
+        text: the assertion carries one locator with producer kind agent, source kind agent_session and source id mcp:<call id>
+      - key: catalog-decides-landing
+        text: the predicate's catalog review policy decides whether a new assertion lands accepted or proposed; the tool exposes no ForceConfirm
+      - key: long-text-refused
+        text: a text value or a label of up to 500 characters is stored whole; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
+    provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx]
+    notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit.
+
+  - id: MCP-018
+    title: A logged interaction follows the GUI's manual path
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls log_interaction
+    then:
+      - key: manual-source
+        text: the interaction is recorded with source manual, the given direction, time and description, through the same publish-and-record transaction as the Log Interaction modal (CON-053)
+      - key: cadence-and-follow-up
+        text: cadence and follow-up react as they do for a GUI-logged interaction (CAD-006, CAD-007)
+      - key: source-ref-call-id
+        text: the interaction's source_ref is mcp:<call id>, unique across agents
+    provenance: [MCP server design (2026-12-13), ManualInteractionHandler.Run]
+
+  - id: MCP-019
+    title: Holiday card changes are explicit transitions
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls set_holiday_card for a household and year, or a contact and year
+    then:
+      - key: contact-form-received-only
+        text: the contact form accepts only They sent true
+      - key: sending-false-needs-unsent
+        text: setting Sending false while I sent is recorded is refused unless the same call sets I sent false, so I sent is never cleared implicitly
+      - key: sent-needs-sending
+        text: setting I sent true follows OCC-004
+      - key: received-contact
+        text: setting They sent true for a contact with no household creates a one-person household (OCC-010)
+      - key: no-interaction
+        text: no card change logs an interaction or changes cadence (OCC-015)
+    provenance: [MCP server design (2026-12-13), HouseholdService.SetCard, HouseholdService.LogReceived]
+
+  - id: MCP-020
+    title: Proposals are listed with what they would replace, and reviewed one at a time
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls list_proposals or review_proposal
+    then:
+      - key: list-evidence
+        text: list_proposals returns proposed assertions oldest first, each with its proposed value, the current assertions it would replace with their ids, its producer kind, and the newest three notes written by calls whose locators back it
+      - key: no-quotes
+        text: provenance quotes are never returned
+      - key: accept-or-reject
+        text: review_proposal accepts (KNW-014) or rejects (KNW-015) one proposed assertion
+      - key: accept-checks-seen-current
+        text: an acceptance names the current assertions it was shown it would replace; if the set it would replace differs when it runs, it is refused and nothing changes
+    provenance: [MCP server design (2026-12-13), AssertService.AcceptTx, AssertService.RejectTx]
+
+  - id: MCP-021
+    title: No tool deletes, merges, retracts or clears
+    type: invariant
+    status: current
+    surface: api
+    statement: no MCP tool soft-deletes or hard-deletes a row, merges contacts, retracts an assertion, removes a contact method or a household member, replaces the notepad, or clears a field; the change log's previous values guide any correction, made as a new write
+    waivers:
+      - then: statement
+        reason: an absence of every such act across every tool, which no route test proves whole; the registry-wide route tests TestNoToolRemovesAMethod, TestNoToolRemovesAHouseholdMember and TestNoToolReplacesOrDeletesTheNotepad (backend/tests/mcpserver) prove its parts, and the rest is accepted by reading each tool group's inputs and handlers
+    provenance: [MCP server design (2026-12-13)]
+
+  # --- Write without read ---
+
+  - id: MCP-022
+    title: A research submission is refused for its shape alone, before any lookup
+    type: api
+    status: current
+    surface: api
+    given: an agent with research:submit
+    when: it calls submit_research
+    then:
+      - key: name-and-identifier
+        text: a submission without a name, or without at least one email, phone or handle of a stored method type, is refused
+      - key: empty-normalized
+        text: a name or identifier that normalizes to empty is refused
+      - key: fact-cap
+        text: a submission with more than 20 facts is refused
+      - key: long-fact-text-refused
+        text: a submission with a fact whose text value or label is longer than 500 characters is refused, with a message that says to shorten it and put the detail in the note (MCP-017.long-text-refused)
+      - key: no-crm-references
+        text: the input has no field naming a CRM object, and facts admit no validity ranges and no person edges
+      - key: shape-only
+        text: every refusal depends only on the submission, never on CRM state
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-023
+    title: A research submission matches a contact only on identifiers and an equal name
+    type: business-logic
+    status: current
+    surface: none
+    given: a valid research submission, its identifiers normalized as stored methods are and its name by matching.NormalizePersonName
+    when: the server resolves the person
+    then:
+      - key: identifiers-normalized
+        text: each identifier is normalized for each method type it is looked up among as the database trigger normalizes a stored method of that type, and found exactly
+      - key: names-normalized
+        text: names compare after Unicode NFKC, case folding, diacritic removal, punctuation replaced by spaces, and whitespace collapsed and trimmed
+      - key: lookup-types
+        text: an email is looked up among email methods, a phone among phone, whatsapp and signal methods, and a handle among methods of its own type, by one table every lookup uses
+      - key: one-contact-equal-name-matches
+        text: identifiers that point at exactly one live contact whose normalized name equals the submitted one match that contact
+      - key: name-conflict-ambiguous
+        text: identifiers that point at exactly one contact with a different name are ambiguous
+      - key: two-contacts-ambiguous
+        text: identifiers that point at two or more contacts are ambiguous
+      - key: name-alone-ambiguous
+        text: identifiers that point at no contact, with a live contact of the same normalized name, are ambiguous
+      - key: nothing-matches-creates
+        text: identifiers that point at no contact, with no live contact of the same normalized name, create a contact with the name and identifiers
+      - key: no-fuzzy-choice
+        text: no similarity score selects a contact
+      - key: no-external-identity
+        text: resolution writes no external_identity row
+    provenance: [MCP server design (2026-12-13), IdentityRepository.FindContactMethodsByValueTx, repository.NormalizeContactMethodValueForUniqueness]
+
+  - id: MCP-024
+    title: A resolved research submission only adds
+    type: business-logic
+    status: current
+    surface: none
+    given: a research submission that matched a contact or created one
+    when: it is applied
+    then:
+      - key: methods-added
+        text: identifiers the contact lacks are added as methods; existing methods and the primary are unchanged
+      - key: facts-no-displace
+        text: facts are asserted with NoDisplace (KNW-093), so a fact that would displace lands proposed
+      - key: note-inserted
+        text: the note, when given, is inserted in category note
+      - key: one-transaction
+        text: resolution and every change commit in one transaction with the call's record
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-025
+    title: A research result reveals nothing but ambiguity
+    type: api
+    status: current
+    surface: api
+    given: a valid research submission
+    when: the server answers it
+    then:
+      - key: received-uniform
+        text: a match, a new contact, and any mix of applied and proposed facts all return the same received result, carrying no contact id, proposal id, count or per-fact outcome
+      - key: dropped-ambiguous
+        text: an ambiguous submission returns dropped, with a message telling the agent to resubmit with only verified identifiers and a new request id, or tell the user the research was dropped
+      - key: both-results-replay-verbatim
+        text: both results are successful calls; a retry with the same request id replays the stored result verbatim even if the CRM changed since
+      - key: dropped-applies-nothing
+        text: a dropped submission changes nothing in the CRM; its arguments stay only in the call record
+    provenance: [MCP server design (2026-12-13)]
+    notes: The dropped result discloses that the CRM holds someone resembling the person; the user accepted this with the clarification ruling. Response timing is not equalized.
+
+  - id: MCP-026
+    title: Concurrent research about one new person creates one contact
+    type: business-logic
+    status: current
+    surface: none
+    given: two research submissions with different request ids about the same person, who matches no contact
+    when: they run concurrently
+    then:
+      - key: one-contact
+        text: one contact is created; the later submission resolves against it
+    provenance: [MCP server design (2026-12-13)]
+    notes: Research submissions take one transaction-scoped advisory lock before lookup. A concurrent GUI creation is not covered.
+
+  # --- Change log, call log, idempotency ---
+
+  - id: MCP-027
+    title: Every overwrite records the value it replaced
+    type: data
+    status: current
+    surface: none
+    given: a write tool call that changes an existing value
+    when: it commits
+    then:
+      - key: same-transaction
+        text: a change row per overwritten field commits in the same transaction as the change, naming the call, entity, entity id, field, previous value and current value
+      - key: previous-from-service
+        text: the previous value is the one the mutating service read under the row lock it updated, so a concurrent change between a read and the write is not misrecorded
+      - key: kinds
+        text: changed contact name or cadence, changed method value or primary (with the demoted method), each assertion changed (KNW-095), a changed household envelope name or address field, a contact moved from another household (with the household it left), and a changed stored Sending choice, I sent or They sent are each recorded
+      - key: readable-whole
+        text: get_call and crm-admin mcp-calls show print a call's change rows whole, untruncated
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-028
+    title: Every authenticated call attempt is recorded
+    type: data
+    status: current
+    surface: api
+    when: an authenticated agent calls a tool
+    then:
+      - key: one-row-per-attempt
+        text: one call row per call that names a tool records the agent, credential, tool, intent, arguments, request id, outcome, error code and duration
+      - key: outcomes
+        text: the outcome is ok, replayed, tool_error, refused (a request-id conflict), denied (an unknown or forbidden tool) or malformed (input failing the schema)
+      - key: denied-and-malformed-recorded
+        text: denied and malformed calls are recorded with the fields that parsed, though no handler runs
+      - key: unlogged-fails
+        text: if the call row cannot be written, the call fails; no result is returned unrecorded
+      - key: batch-children
+        text: each operation of a batch is recorded as a child row pointing at the batch's row
+      - key: kept-without-expiry
+        text: call rows and change rows are kept without expiry, the arguments of dropped research submissions included
+      - key: feedback-is-a-call
+        text: send_feedback is recorded as a call whose arguments hold the feedback text and the request id or tool it is about
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-029
+    title: A retried write replays its result, and a changed one is refused
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent's write call with a request id
+    when: the agent sends a call with the same request id
+    then:
+      - key: serialized-per-request-id
+        text: calls with one agent and request id run one at a time under a lock taken before any replay check or domain work
+      - key: success-owns-request-id
+        text: only a successful write owns its request id; a failed write rolls back its changes, records a tool_error attempt and claims nothing, so the next attempt runs
+      - key: same-arguments-replay
+        text: the same tool and argument digest returns the stored result without running again, recorded as replayed with a pointer to the original call
+      - key: replay-rechecks-permission
+        text: a replay is refused if the agent no longer holds the tool's permission
+      - key: different-arguments-refused
+        text: a different tool or digest under an owned request id is refused and recorded as refused
+      - key: concurrent-once
+        text: concurrent identical calls with one request id execute once and each reports the same success
+      - key: digest-excludes-intent
+        text: the digest covers the tool name and the canonical arguments without intent and request_id
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-030
+    title: The call log is read only with calls:read
+    type: api
+    status: current
+    surface: api
+    given: an agent with calls:read
+    when: it calls list_calls or get_call
+    then:
+      - key: list-filters
+        text: list_calls filters by agent, tool, outcome and feedback only
+      - key: get-whole
+        text: get_call returns one call with its arguments, result and change rows whole
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-031
+    title: A category's contents are never filtered by who wrote them
+    type: invariant
+    status: current
+    surface: none
+    statement: a surface may offer or omit a category of data, but within a category it offers, every read returns items whoever wrote them, person or agent; no note category, interaction source or fact is defined by its writer, and the writer is recorded only as provenance
+    provenance: [MCP server design (2026-12-13)]
+    notes: The call log is about agents and filters by agent; it is not a CRM category.
+
+  # --- Households ---
+
+  - id: MCP-032
+    title: A contact's mailing address is set on its household
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls set_mailing_address for a contact
+    then:
+      - key: sets-household-address
+        text: the address fields are written to the contact's household, so every member shares the new address (OCC-003)
+      - key: creates-one-person-household
+        text: a contact in no household gets a new one-person household whose envelope name is the contact's full name
+      - key: result-says-shared
+        text: the result says whether the address is shared and names the other members
+      - key: location-unchanged
+        text: the contact's Location is unchanged
+    provenance: [MCP server design (2026-12-13), HouseholdService.SetContactMailingAddress]
+
+  - id: MCP-033
+    title: Households are created and updated by additions only
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls create_household or update_household
+    then:
+      - key: create
+        text: create_household creates a household with a non-blank envelope name, an optional address and zero or more contacts
+      - key: update-patch
+        text: update_household changes only the envelope name and address fields present in the call; no field is cleared
+      - key: members-added-only
+        text: update_household adds the contacts it names and never removes a member; no tool replaces a household's whole membership
+      - key: adding-moves
+        text: adding a contact that belongs to another household moves it, since a contact belongs to at most one household (OCC-003)
+      - key: no-interaction
+        text: household writes log no interaction and change no cadence or Location
+    provenance: [MCP server design (2026-12-13), HouseholdService.CreateHousehold, HouseholdService.UpdateHousehold]
+
+  # --- Batch ---
+
+  - id: MCP-035
+    title: A batch runs named write operations all or nothing
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write or research:submit
+    when: it calls batch with 1 to 50 operations, each naming a write tool and its arguments
+    then:
+      - key: same-rules-as-single
+        text: each operation passes the same permission check, input schema and handler as a single call of its tool, so a batch can do nothing a series of single calls could not
+      - key: no-reads-no-nesting
+        text: an operation naming a read tool, batch or send_feedback is refused
+      - key: checked-before-running
+        text: an operation naming an unknown or forbidden tool denies the whole batch, and one failing its schema makes the whole batch malformed; either error gives the operation's index, and nothing runs
+      - key: all-or-nothing
+        text: operations run in order in one transaction; if any fails, nothing applies and the result names the failing index and its error
+      - key: failure-claims-nothing
+        text: a failed batch claims no request id, so a corrected batch may reuse it
+      - key: results-in-order
+        text: a successful batch returns each operation's result in order, and a retry with its request id replays them
+      - key: research-per-operation
+        text: each submit_research operation returns received or dropped exactly as it would alone
+      - key: named-targets-only
+        text: no operation selects its targets by a filter or query
+    waivers:
+      - then: named-targets-only
+        reason: a structural property of the registry's write-tool inputs, each batchable tool naming its target by id, by a submitted person's identifiers, or creating one; no Go route test distinguishes it, so it is accepted by reading the inputs
+    provenance: [MCP server design (2026-12-13)]
+
+  # --- Tool text ---
+
+  - id: MCP-036
+    title: Tool text is short, clear and actionable
+    type: intent
+    status: current
+    statement: the tool text — tool descriptions, input field descriptions, results and error messages — balances token efficiency with clarity and actionability
+    serves: [MCP-001]
+    provenance: [MCP server design (2026-12-13)]
+
+  # --- Transport and edge ---
+
+  - id: MCP-037
+    title: Tool annotations state whether a tool reads, adds or can overwrite
+    type: api
+    status: current
+    surface: api
+    when: an agent lists tools
+    then:
+      - key: read-only-hint
+        text: every read tool carries readOnlyHint
+      - key: additive-not-destructive
+        text: every tool that only adds carries destructiveHint false
+      - key: overwrite-destructive
+        text: every tool that can overwrite a stored value, and batch, carries destructiveHint true
+    provenance: [MCP server design (2026-12-13)]
+    notes: Annotations guide client approval prompts and retries, never authorization.
+
+  - id: MCP-038
+    title: The MCP endpoint is stateless, bounded and self-describing
+    type: api
+    status: current
+    surface: api
+    when: a request reaches /mcp
+    then:
+      - key: stateless-per-request
+        text: the endpoint keeps no MCP session, and each request is served by a server holding only the caller's permitted tools; nothing caches a built server or a grant set
+      - key: protections-on
+        text: the SDK's localhost and cross-origin protections stay on
+      - key: body-and-deadline
+        text: a request body over 1 MiB is refused, and each request is given a 30-second deadline
+      - key: instructions
+        text: the server's instructions say, in under 1,000 characters, what the CRM is, what intent should name, and to call send_feedback when a tool does not fit
+    provenance: [MCP server design (2026-12-13)]
+
+  - id: MCP-039
+    title: The edge proxies /mcp to the backend without the global API key
+    type: business-logic
+    status: current
+    surface: none
+    when: a request for /mcp reaches the Pi's Caddy
+    then:
+      - key: proxied-without-key
+        text: Caddy proxies it to the backend without injecting X-API-Key, and the backend's protections admit it as Tailscale Serve forwards it
+      - key: other-routes-unchanged
+        text: /api/*, the Mac daemon's requests and /health are proxied as before
+    provenance: [MCP server design (2026-12-13), infra/caddy/Caddyfile]

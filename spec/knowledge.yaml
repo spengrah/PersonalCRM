@@ -535,11 +535,11 @@ behaviors:
   - id: KNW-038
     title: HTTP reads the assertion store only beside the content a timeline drill-down displays
     type: invariant
-    status: current
+    status: retired
     surface: api
     statement: the only HTTP endpoints that expose assertions, graph nodes, edges, predicates, or provenance are the read-only timeline item assertions read, which returns the non-correction assertions whose provenance cites content a timeline item's drill-down displays, and the bench's judgment routes (KNW-049, KNW-050), which read decision-model judgments and record the user's reviews; the contact payload's derived location, birthday, and how-met fields remain a client-visible projection of the store.
     provenance: [TimelineAssertionService, RegisterContactRoutes, contact_dto.go, RegisterJudgmentRoutes]
-    notes: Supersedes KNW-033. What the read returns is IXN-039; its rendering beside the content is IXN-023.
+    notes: Supersedes KNW-033. What the read returns is IXN-039; its rendering beside the content is IXN-023. Retired when the MCP server's knowledge tools began reading and writing the assertion store over HTTP. KNW-092 replaces it.
 
   # --- Decision-model judgments ---
 
@@ -1310,3 +1310,64 @@ behaviors:
         text: the run asks the model at the cutoff NAME_MODEL_THRESHOLD sets, 0.5 when unset; the cutoff is part of the model version, which every masked method's version and every stored span's key derive from, so a change to it makes a rerun judge again and ask the model again, and equal values written differently ("0.5", "0.50") are one version; a value that is not a number or lies outside (0, 1] is refused when the configuration loads, before any call
     provenance: [threadctx.Masker.Cover, threadctx.NameSpans, threadctx.ModelVersion, namemodel.Client, repository.NameSpanRepository, decision.NewMaskedMethod, config.DecisionConfig, migrations/104_message_name_span]
     notes: A lower-case word the common-word list lacks is masked when a span covers it ("mom" is not on the list), by the spec's tradeoff rule (hide the name). The cutoff is the user's ruling (decision 20261022T002648Z-a01b4678d1a9); the lower-case rule for spans is decision 20261022T021159Z-25b0429017f3.
+
+  # --- MCP server ---
+
+  - id: KNW-092
+    title: HTTP exposes the assertion store through the timeline read, the judgment routes and the MCP tools
+    type: invariant
+    status: current
+    surface: api
+    statement: the HTTP routes that expose assertions, graph nodes, edges, predicates or provenance are the read-only timeline item assertions read, the bench's judgment routes (KNW-049, KNW-050), and the MCP tools at /mcp that read facts (MCP-010), assert them (MCP-017), and list and review proposals (MCP-020); no MCP tool returns provenance quotes; the contact payload's derived location, birthday and how-met fields remain a client-visible projection of the store.
+    provenance: [MCP server design (2026-12-13)]
+    notes: Replaces KNW-038.
+
+  - id: KNW-093
+    title: A write that must not displace lands proposed instead
+    type: business-logic
+    status: current
+    surface: none
+    given: an assert request with NoDisplace set
+    when: AssertTx decides its landing under the slot locks it takes
+    then:
+      - key: supersede-or-bound-proposed
+        text: a write that would land accepted and supersede or bound an accepted, knowledge-open assertion of a single-cardinality predicate lands proposed, and the existing assertion is unchanged
+      - key: widen-or-merge-proposed
+        text: a write that would land accepted and widen or merge an existing accepted assertion's validity (KNW-009, KNW-010) lands proposed, and the existing assertion is unchanged
+      - key: corroboration-provenance-only
+        text: a corroborating write appends its provenance and changes nothing else — not status, confidence, trust tier or validity — an exception to KNW-006's re-aggregation and upgrade; the concurrent-insert path that falls back to corroboration follows the same rule
+      - key: otherwise-unchanged
+        text: a write that displaces nothing lands as the predicate's review policy decides
+      - key: unset-unchanged
+        text: with NoDisplace unset, landing is unchanged
+    provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.corroborate, AssertService.writeNew]
+
+  - id: KNW-094
+    title: An occurrence lands accepted by default
+    type: data
+    status: current
+    surface: none
+    when: a write of the occurrence predicate lands
+    then:
+      - key: auto-if-confident
+        text: the predicate's review policy is auto-if-confident, so an occurrence without ForceConfirm or NoDisplace displacement lands accepted, from any writer
+      - key: day-round-trips
+        text: the occurrence's day, carried in valid_from, reads back as the same calendar day
+      - key: others-unchanged
+        text: no other predicate's review policy changes
+    provenance: [MCP server design (2026-12-13), migrations/066_seed_predicate_catalog.up.sql]
+    notes: occurrence is multi-valued, so an accepted occurrence never supersedes. The migration changes only this catalog row; test its down migration locally per .agents/rules/core.md.
+
+  - id: KNW-095
+    title: Assert, accept and reject report every assertion they changed, as it was before
+    type: data
+    status: current
+    surface: none
+    when: AssertTx, AcceptTx or RejectTx commits a change to existing assertions
+    then:
+      - key: changed-listed
+        text: the result lists every existing assertion the call superseded, bounded, widened, merged, corroborated with a changed confidence or trust tier, or moved out of proposed, beside the resulting row
+      - key: prior-state
+        text: each listed assertion carries its status, confidence, trust tier, valid_from and valid_to as they were before the call
+    provenance: [MCP server design (2026-12-13), AssertService.closeConflicts, AssertService.resolveAcceptConflicts, AssertService.RejectTx]
+    notes: The MCP change log (MCP-027) records these.

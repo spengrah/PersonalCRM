@@ -93,6 +93,11 @@ var wipedTables = []string{
 // migration-seeded settings, not data, and survive the reset unchanged.
 var catalogExclusions = []string{"predicate", "entity_type", "judgment_flag_method", "judgment_flag_threshold"}
 
+// retainedTables are the MCP server's tables, which ResetSyntheticData leaves
+// as they were: an agent's token outlives a staging reset until it is revoked,
+// and the call log is kept without expiry (MCP-028.kept-without-expiry).
+var retainedTables = []string{"mcp_agent", "mcp_credential", "mcp_call", "mcp_change"}
+
 // TestSyntheticResetSyntheticData_WipesEveryDataTable is the DESTRUCTIVE,
 // DB-wide reset test. It runs against the harness's per-test CLONE DB (never the
 // shared personal_crm_test) so a TRUNCATE-of-everything cannot wipe sibling tests. It
@@ -213,11 +218,17 @@ func TestSyntheticResetSyntheticData_WipesEveryDataTable(t *testing.T) {
 	for _, tbl := range catalogExclusions {
 		excluded[tbl] = true
 	}
+	retained := make(map[string]bool, len(retainedTables))
+	for _, tbl := range retainedTables {
+		retained[tbl] = true
+	}
 	for _, tbl := range tables {
 		switch {
 		case wiped[tbl]:
 		// Migration-seeded catalog tables deliberately survive the reset.
 		case excluded[tbl]:
+		// The MCP tables deliberately survive the reset.
+		case retained[tbl]:
 		case tbl == "schema_migrations":
 		case strings.HasPrefix(tbl, "river_"):
 		// _testdb_template_marker is a clone-machinery sentinel that exists ONLY
@@ -225,7 +236,7 @@ func TestSyntheticResetSyntheticData_WipesEveryDataTable(t *testing.T) {
 		// schema — it is not an app table the production reset would ever see.
 		case tbl == "_testdb_template_marker":
 		default:
-			t.Errorf("public table %q is neither wiped, a catalog exclusion, schema_migrations, nor a river_%% internal table — add it to the ResetSyntheticData TRUNCATE list (and wipedTables)", tbl)
+			t.Errorf("public table %q is neither wiped, a catalog exclusion, an MCP table the reset retains, schema_migrations, nor a river_%% internal table — add it to the ResetSyntheticData TRUNCATE list (and wipedTables)", tbl)
 		}
 	}
 }

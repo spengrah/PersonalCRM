@@ -165,14 +165,14 @@ func (e *correctionEnv) removeContact(t *testing.T, contactID, node uuid.UUID) *
 	t.Helper()
 	var a *repository.Assertion
 	e.inTx(t, func(tx pgx.Tx) error {
-		var err error
-		a, err = e.asserts.AssertTx(e.ctx, tx, service.AssertRequest{
+		out, err := e.asserts.AssertTx(e.ctx, tx, service.AssertRequest{
 			SubjectNodeID: contactID,
 			PredicateKey:  "not_participant_in",
 			ObjectNodeID:  &node,
 			Confidence:    100,
 			Locators:      []service.ProvenanceLocator{userLocator(uuid.New(), strPtr("did_not_attend"))},
 		})
+		a = out.Assertion
 		return err
 	})
 	return a

@@ -237,7 +237,7 @@ func mentions(outcomes []*outcomeRecord, task repository.ContactTask) bool {
 // assertClassTx records how an outcome landed and reports whether the catalog
 // landed it accepted.
 func (s *Store) assertClassTx(ctx context.Context, tx pgx.Tx, outcomeID uuid.UUID, class, value string, confidence int16, locator service.ProvenanceLocator) (bool, error) {
-	a, err := s.assert.AssertTx(ctx, tx, service.AssertRequest{
+	out, err := s.assert.AssertTx(ctx, tx, service.AssertRequest{
 		SubjectNodeID: outcomeID,
 		PredicateKey:  class,
 		ValueText:     &value,
@@ -247,7 +247,7 @@ func (s *Store) assertClassTx(ctx context.Context, tx pgx.Tx, outcomeID uuid.UUI
 	if err != nil {
 		return false, fmt.Errorf("assert %s: %w", class, err)
 	}
-	return a.Status == repository.AssertionStatusAccepted, nil
+	return out.Assertion.Status == repository.AssertionStatusAccepted, nil
 }
 
 // assertRemovalTargetTx records the live value a removal landing targets.

@@ -85,6 +85,72 @@ type AssertRequest struct {
 	// migration (the source row's created_at). Live producers leave it nil →
 	// knowledge_from = now. This is the ONLY caller permitted to override.
 	KnowledgeFromOverride *time.Time
+
+	// NoDisplace keeps a write from changing any existing assertion (KNW-093):
+	// a write whose accepted landing would supersede, bound, widen or merge an
+	// accepted assertion lands proposed instead, and a corroboration appends its
+	// provenance and changes nothing else.
+	NoDisplace bool
+}
+
+// AssertionState is the part of an assertion a change report compares: its
+// status, confidence, trust tier and validity.
+type AssertionState struct {
+	Status     string     `json:"status"`
+	Confidence int16      `json:"confidence"`
+	TrustTier  *string    `json:"trust_tier"`
+	ValidFrom  *time.Time `json:"valid_from"`
+	ValidTo    *time.Time `json:"valid_to"`
+}
+
+// stateOf returns a's AssertionState.
+func stateOf(a *repository.Assertion) AssertionState {
+	return AssertionState{
+		Status:     a.Status,
+		Confidence: a.Confidence,
+		TrustTier:  a.TrustTier,
+		ValidFrom:  utcPtr(a.ValidFrom),
+		ValidTo:    utcPtr(a.ValidTo),
+	}
+}
+
+func (st AssertionState) equal(o AssertionState) bool {
+	return st.Status == o.Status && st.Confidence == o.Confidence &&
+		trustEqual(st.TrustTier, o.TrustTier) && st.sameValidity(o)
+}
+
+func (st AssertionState) sameValidity(o AssertionState) bool {
+	return timePtrEqual(st.ValidFrom, o.ValidFrom) && timePtrEqual(st.ValidTo, o.ValidTo)
+}
+
+// AssertionChangeKind names what a call did to an existing assertion.
+type AssertionChangeKind string
+
+// The assertion change kinds (KNW-095).
+const (
+	AssertionChangeSuperseded   AssertionChangeKind = "superseded"
+	AssertionChangeBounded      AssertionChangeKind = "bounded"
+	AssertionChangeWidened      AssertionChangeKind = "widened"
+	AssertionChangeMerged       AssertionChangeKind = "merged"
+	AssertionChangeCorroborated AssertionChangeKind = "corroborated"
+	AssertionChangeAccepted     AssertionChangeKind = "accepted"
+	AssertionChangeRejected     AssertionChangeKind = "rejected"
+)
+
+// AssertionChange is one existing assertion a call changed, with its state
+// before and after the call (KNW-095).
+type AssertionChange struct {
+	AssertionID uuid.UUID
+	Kind        AssertionChangeKind
+	Before      AssertionState
+	After       AssertionState
+}
+
+// AssertOutcome is the result of AssertTx, AcceptTx and RejectTx: the
+// resulting assertion and every existing assertion the call changed.
+type AssertOutcome struct {
+	Assertion *repository.Assertion
+	Changed   []AssertionChange
 }
 
 // ClosureRequest closes a single-cardinality slot with no successor ("between
@@ -96,7 +162,17 @@ type ClosureRequest struct {
 }
 
 // AcceptRequest carries the optional knobs for Accept. Empty is the common case.
-type AcceptRequest struct{}
+type AcceptRequest struct {
+	// ExpectReplaces, when set, is the set of accepted assertion ids the caller
+	// was shown the acceptance would replace (ReplacesTx). The acceptance is
+	// refused with ErrReplacesChanged, changing nothing, unless the set it would
+	// replace equals it. nil skips the check.
+	ExpectReplaces *[]uuid.UUID
+}
+
+// ErrReplacesChanged refuses an acceptance whose ExpectReplaces no longer
+// equals the set of accepted assertions it would replace.
+var ErrReplacesChanged = errors.New("assert: the assertions this acceptance would replace have changed")
 
 // RejectRequest carries the optional knobs for Reject.
 type RejectRequest struct{}
@@ -353,20 +429,71 @@ func (s *AssertService) Assert(ctx context.Context, req AssertRequest) (a *repos
 			err = rb
 		}
 	}()
-	a, err = s.AssertTx(ctx, tx, req)
+	out, err := s.AssertTx(ctx, tx, req)
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return a, nil
+	return out.Assertion, nil
 }
 
 // AssertTx runs the 6-step write contract (D6) within the caller's tx. The caller
 // owns commit/rollback (this is how SP9's contact-create dual-emits assertions in
-// the contact tx). It NEVER commits or rolls back the tx itself.
-func (s *AssertService) AssertTx(ctx context.Context, tx pgx.Tx, req AssertRequest) (*repository.Assertion, error) {
+// the contact tx). It NEVER commits or rolls back the tx itself. The outcome
+// lists every existing assertion the write changed (KNW-095). When another
+// writer changes an assertion the write read without a row lock before the
+// write changes it, the write runs again from fresh reads.
+func (s *AssertService) AssertTx(ctx context.Context, tx pgx.Tx, req AssertRequest) (AssertOutcome, error) {
+	return retryInSavepoint(ctx, tx, func(sp pgx.Tx) (AssertOutcome, error) {
+		changes := newChangeSet()
+		a, err := s.assertTx(ctx, sp, req, changes)
+		if err != nil {
+			return AssertOutcome{}, err
+		}
+		return s.outcome(ctx, sp, a, changes)
+	})
+}
+
+// retryInSavepoint runs attempt in a savepoint of tx, and runs it again in a
+// fresh savepoint while it ends in errAssertionChanged and the savepoint
+// rolled back, so each attempt starts from what tx held before the first.
+func retryInSavepoint[T any](ctx context.Context, tx pgx.Tx, attempt func(sp pgx.Tx) (T, error)) (T, error) {
+	for {
+		out, err := attemptInSavepoint(ctx, tx, attempt)
+		if !errors.Is(err, errAssertionChanged) {
+			return out, err
+		}
+	}
+}
+
+// attemptInSavepoint runs attempt once in a savepoint of tx. When attempt
+// fails, the savepoint rolls back and attempt's error is returned; when the
+// rollback fails, its error is returned instead, carrying attempt's only as
+// text, so a conflict whose rollback failed is never retried. When attempt
+// succeeds, the savepoint is released; a failed release closes the savepoint,
+// so its error is returned without a rollback.
+func attemptInSavepoint[T any](ctx context.Context, tx pgx.Tx, attempt func(sp pgx.Tx) (T, error)) (T, error) {
+	var zero T
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return zero, fmt.Errorf("begin assert savepoint: %w", err)
+	}
+	out, err := attempt(sp)
+	if err != nil {
+		if rb := sp.Rollback(ctx); rb != nil {
+			return zero, fmt.Errorf("roll back assert savepoint after %v: %w", err, rb) //nolint:errorlint // the attempt's error must not match errAssertionChanged, or the caller would retry on a transaction in an unknown state
+		}
+		return zero, err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return zero, fmt.Errorf("release assert savepoint: %w", err)
+	}
+	return out, nil
+}
+
+func (s *AssertService) assertTx(ctx context.Context, tx pgx.Tx, req AssertRequest, changes *changeSet) (*repository.Assertion, error) {
 	// Step 1: validate against the catalog + nodes + provenance.
 	predicate, canonKey, canonSubject, canonObject, err := s.validate(ctx, tx, &req)
 	if err != nil {
@@ -407,11 +534,11 @@ func (s *AssertService) AssertTx(ctx context.Context, tx pgx.Tx, req AssertReque
 	}
 	if err == nil {
 		// Match → corroborate (append provenance, re-aggregate, maybe accept).
-		return s.corroborate(ctx, tx, predicate, existing, &req, landingAccepted, now)
+		return s.corroborate(ctx, tx, predicate, existing, &req, landingAccepted, now, changes)
 	}
 
 	// No match → step 4/5: cardinality/supersession + write the new row.
-	return s.writeNew(ctx, tx, predicate, canonKey, canonSubject, canonObject, propKey, &req, landingAccepted, knowledgeFrom, now)
+	return s.writeNew(ctx, tx, predicate, canonKey, canonSubject, canonObject, propKey, &req, landingAccepted, knowledgeFrom, now, changes)
 }
 
 // landsAccepted decides whether a write lands accepted or proposed. A
@@ -730,10 +857,15 @@ func isValidSourceKind(k string) bool {
 // re-aggregates confidence (max) + trust_tier, emits provenance_added per NEW
 // locator, and — if the matched row is 'proposed' and this write should land
 // accepted — runs the step-4 supersession and transitions it to accepted.
-func (s *AssertService) corroborate(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, existing *repository.Assertion, req *AssertRequest, landingAccepted bool, now time.Time) (*repository.Assertion, error) {
+func (s *AssertService) corroborate(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, existing *repository.Assertion, req *AssertRequest, landingAccepted bool, now time.Time, changes *changeSet) (*repository.Assertion, error) {
 	// Append provenance + emit provenance_added per genuinely-new locator.
 	if err := s.appendProvenance(ctx, tx, predicate, existing, req.Locators); err != nil {
 		return nil, err
+	}
+	// KNW-093: a NoDisplace corroboration adds its provenance and nothing else,
+	// on the ordinary path and on writeNew's concurrent-insert fallback.
+	if req.NoDisplace {
+		return existing, nil
 	}
 
 	// Re-aggregate confidence (max) + trust_tier across the (now wider) locator set.
@@ -742,7 +874,17 @@ func (s *AssertService) corroborate(ctx context.Context, tx pgx.Tx, predicate *r
 		newConfidence = req.Confidence
 	}
 	newTrust := strongerTrust(existing.TrustTier, req.Locators)
-	if newConfidence != existing.Confidence || !trustEqual(existing.TrustTier, newTrust) {
+	reaggregates := newConfidence != existing.Confidence || !trustEqual(existing.TrustTier, newTrust)
+	promotes := existing.Status == repository.AssertionStatusProposed && landingAccepted
+	if reaggregates || promotes {
+		// The dedup lookup read existing without a row lock, so another writer
+		// may have changed it since: claim it before writing it.
+		if err := s.claimSeen(ctx, tx, existing); err != nil {
+			return nil, err
+		}
+	}
+	if reaggregates {
+		changes.note(existing, AssertionChangeCorroborated)
 		if err := s.assertionRepo.UpdateAssertionConfidenceTrustTx(ctx, tx, existing.ID, newConfidence, newTrust); err != nil {
 			return nil, fmt.Errorf("re-aggregate confidence/trust: %w", err)
 		}
@@ -753,17 +895,18 @@ func (s *AssertService) corroborate(ctx context.Context, tx pgx.Tx, predicate *r
 	// Upgrade proposed → accepted when this corroboration is also an acceptance:
 	// a stale proposed row must not shadow the live-proposition index against an
 	// accepting writer.
-	if existing.Status == repository.AssertionStatusProposed && landingAccepted {
+	if promotes {
 		// Run the single-cardinality conflict check AT ACCEPT TIME (a same-value
 		// prior in another bucket is widened+merged; different-value priors are
 		// superseded by this now-accepting row).
-		survivor, merged, err := s.resolveAcceptConflicts(ctx, tx, predicate, existing, now)
+		survivor, merged, err := s.resolveAcceptConflicts(ctx, tx, predicate, existing, now, changes)
 		if err != nil {
 			return nil, err
 		}
 		if merged {
 			return survivor, nil
 		}
+		changes.note(existing, AssertionChangeAccepted)
 		if err := s.assertionRepo.TransitionStatusTx(ctx, tx, existing.ID, repository.AssertionStatusAccepted, nil, nil); err != nil {
 			return nil, fmt.Errorf("transition proposed→accepted: %w", err)
 		}
@@ -843,7 +986,7 @@ func (s *AssertService) appendProvenance(ctx context.Context, tx pgx.Tx, predica
 // Steps 4-5 (no-match): cardinality/supersession + write the new row.
 // --------------------------------------------------------------------------
 
-func (s *AssertService) writeNew(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, canonKey string, canonSubject uuid.UUID, canonObject *uuid.UUID, propKey string, req *AssertRequest, landingAccepted bool, knowledgeFrom, now time.Time) (*repository.Assertion, error) {
+func (s *AssertService) writeNew(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, canonKey string, canonSubject uuid.UUID, canonObject *uuid.UUID, propKey string, req *AssertRequest, landingAccepted bool, knowledgeFrom, now time.Time, changes *changeSet) (*repository.Assertion, error) {
 	status := repository.AssertionStatusProposed
 	if landingAccepted {
 		status = repository.AssertionStatusAccepted
@@ -896,8 +1039,20 @@ func (s *AssertService) writeNew(ctx context.Context, tx pgx.Tx, predicate *repo
 		// of them (no new row, no supersession). A new window can bridge several
 		// same-value stints; all merge.
 		newSignature := propositionSignature(canonKey, canonSubject, normalizedPayload(canonObject, req))
-		if same := sameValueConflicts(conflicts, newSignature); len(same) > 0 {
-			return s.widenReaffirmation(ctx, tx, predicate, same, canonKey, canonSubject, canonObject, req)
+		same := sameValueConflicts(conflicts, newSignature)
+		if req.NoDisplace && displaces(same, conflicts, req, pastBounded) {
+			// KNW-093: accepting this write would supersede, bound, widen or merge
+			// an accepted assertion, so it lands proposed and changes none of them.
+			inserted, _, err := s.insertNewAndEmit(ctx, tx, predicate, canonKey, canonSubject, canonObject, propKey, req, repository.AssertionStatusProposed, salience, knowledgeFrom, now, false, changes)
+			return inserted, err
+		}
+		if len(same) > 0 {
+			if req.NoDisplace {
+				// The write lies within the one same-value row's validity: it
+				// corroborates that row.
+				return s.corroborate(ctx, tx, predicate, same[0], req, false, now, changes)
+			}
+			return s.widenReaffirmation(ctx, tx, predicate, same, canonKey, canonSubject, canonObject, req, changes)
 		}
 
 		// No same-value match. A past-bounded backfill of a DIFFERENT value coexists
@@ -905,7 +1060,7 @@ func (s *AssertService) writeNew(ctx context.Context, tx pgx.Tx, predicate *repo
 		// present/future successor: insert the new row first (insert-new-then-close-
 		// prior under the DEFERRABLE self-FK), then close each different-value prior.
 		if !pastBounded {
-			inserted, recovered, err := s.insertNewAndEmit(ctx, tx, predicate, canonKey, canonSubject, canonObject, propKey, req, status, salience, knowledgeFrom, now, landingAccepted)
+			inserted, recovered, err := s.insertNewAndEmit(ctx, tx, predicate, canonKey, canonSubject, canonObject, propKey, req, status, salience, knowledgeFrom, now, landingAccepted, changes)
 			if err != nil {
 				return nil, err
 			}
@@ -914,7 +1069,7 @@ func (s *AssertService) writeNew(ctx context.Context, tx pgx.Tx, predicate *repo
 				// Conflict resolution against OTHER slots is the winner's job — skip it.
 				return inserted, nil
 			}
-			if err := s.closeConflicts(ctx, tx, conflicts, inserted, effectiveFrom, now); err != nil {
+			if err := s.closeConflicts(ctx, tx, conflicts, inserted, effectiveFrom, now, changes); err != nil {
 				return nil, err
 			}
 			return inserted, nil
@@ -923,15 +1078,68 @@ func (s *AssertService) writeNew(ctx context.Context, tx pgx.Tx, predicate *repo
 
 	// Plain insert: multi / proposed-landing, OR a single-card past-bounded backfill
 	// of a different value (coexists, no supersession).
-	inserted, _, err := s.insertNewAndEmit(ctx, tx, predicate, canonKey, canonSubject, canonObject, propKey, req, status, salience, knowledgeFrom, now, landingAccepted)
+	inserted, _, err := s.insertNewAndEmit(ctx, tx, predicate, canonKey, canonSubject, canonObject, propKey, req, status, salience, knowledgeFrom, now, landingAccepted, changes)
 	return inserted, err
+}
+
+// displaces reports whether landing an accepted single-cardinality write would
+// change an accepted assertion of its slot, given the slot's overlapping
+// accepted rows (conflicts) and those of them with the write's value (same):
+// several same-value rows are merged, one same-value row is widened unless the
+// window its reaffirmation would give it (reaffirmedWindow, the window
+// widenReaffirmation writes) is its own, and a different-value row is
+// superseded or bounded unless the write is past-bounded history.
+func displaces(same []*repository.Assertion, conflicts []repository.Assertion, req *AssertRequest, pastBounded bool) bool {
+	if len(same) > 1 {
+		return true
+	}
+	if len(same) == 1 {
+		from, to, _ := reaffirmedWindow(same, req.ValidFrom, req.ValidTo)
+		return !timePtrEqual(from, same[0].ValidFrom) || !timePtrEqual(to, same[0].ValidTo)
+	}
+	return !pastBounded && len(conflicts) > 0
+}
+
+// reaffirmedWindow returns the validity a same-value reaffirmation gives its
+// survivor stints[0]: the union of every stint's window with [from, to),
+// capped at the earliest pending-successor bound among the stints, and the
+// stint that bound came from, nil when no bound applied. Widening valid_to
+// past a pending future successor's bound would leave two current rows once
+// its date passes (KNW-009). The bound can sit on any stint, since the
+// earliest-first order merges a later bounded stint into an older survivor.
+// The cap never shrinks the window below the survivor's own valid_to: a
+// due-but-unrolled stint's past bound would otherwise rewrite the current
+// stint into the past, so an open-ended survivor skips every bound (the
+// design gap is #626's scope). It reads each stint's pre-merge successor
+// pointer, so call it with the structs as the slot probe read them.
+func reaffirmedWindow(stints []*repository.Assertion, from, to *time.Time) (widenedFrom, widenedTo *time.Time, capSource *repository.Assertion) {
+	survivor := stints[0]
+	widenedFrom = minStart(survivor.ValidFrom, from)
+	widenedTo = maxEnd(survivor.ValidTo, to)
+	for _, other := range stints[1:] {
+		widenedFrom = minStart(widenedFrom, other.ValidFrom)
+		widenedTo = maxEnd(widenedTo, other.ValidTo)
+	}
+	for _, st := range stints {
+		if st.SupersededBy == nil || st.ValidTo == nil {
+			continue
+		}
+		if survivor.ValidTo == nil || st.ValidTo.Before(*survivor.ValidTo) {
+			continue
+		}
+		if widenedTo == nil || st.ValidTo.Before(*widenedTo) {
+			widenedTo = utcPtr(st.ValidTo)
+			capSource = st
+		}
+	}
+	return widenedFrom, widenedTo, capSource
 }
 
 // insertNewAndEmit inserts the new assertion (with savepoint-recover), emits the
 // create-transition event, and appends provenance. The recovered bool is true
 // when a concurrent writer won the live slot and the loser corroborated instead
 // (in which case the returned assertion is the corroborated existing row).
-func (s *AssertService) insertNewAndEmit(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, canonKey string, canonSubject uuid.UUID, canonObject *uuid.UUID, propKey string, req *AssertRequest, status string, salience int16, knowledgeFrom, now time.Time, landingAccepted bool) (assertion *repository.Assertion, recovered bool, err error) {
+func (s *AssertService) insertNewAndEmit(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, canonKey string, canonSubject uuid.UUID, canonObject *uuid.UUID, propKey string, req *AssertRequest, status string, salience int16, knowledgeFrom, now time.Time, landingAccepted bool, changes *changeSet) (assertion *repository.Assertion, recovered bool, err error) {
 	inserted, err := s.insertAssertionWithRecover(ctx, tx, predicate, canonKey, canonSubject, canonObject, propKey, req, status, salience, knowledgeFrom)
 	if err != nil {
 		return nil, false, err
@@ -942,7 +1150,7 @@ func (s *AssertService) insertNewAndEmit(ctx context.Context, tx pgx.Tx, predica
 		if rerr != nil {
 			return nil, false, fmt.Errorf("re-read after concurrent insert: %w", rerr)
 		}
-		corr, cerr := s.corroborate(ctx, tx, predicate, existing, req, landingAccepted, now)
+		corr, cerr := s.corroborate(ctx, tx, predicate, existing, req, landingAccepted, now, changes)
 		return corr, true, cerr
 	}
 
@@ -1067,23 +1275,21 @@ func (s *AssertService) acquireSlotLocks(ctx context.Context, tx pgx.Tx, predica
 // collider are MERGED (provenance moved, closed superseded). The widened row is
 // the survivor. A new window can bridge several non-contiguous same-value stints
 // (e.g. X[2010,2015)+X[2020,∞) under a new X[2012,2022)); all merge into one.
-func (s *AssertService) widenReaffirmation(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, same []*repository.Assertion, canonKey string, canonSubject uuid.UUID, canonObject *uuid.UUID, req *AssertRequest) (*repository.Assertion, error) {
+func (s *AssertService) widenReaffirmation(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, same []*repository.Assertion, canonKey string, canonSubject uuid.UUID, canonObject *uuid.UUID, req *AssertRequest, changes *changeSet) (*repository.Assertion, error) {
 	survivor := same[0]
+	changes.note(survivor, AssertionChangeWidened)
 
-	// Union the survivor window with the new evidence + every bridged stint. nil
-	// start = -inf, nil end = +inf (open). Merge the bridged stints into the survivor
-	// first so the union covers them and the slot keeps exactly one live row.
-	widenedFrom := minStart(survivor.ValidFrom, req.ValidFrom)
-	widenedTo := maxEnd(survivor.ValidTo, req.ValidTo)
+	// Merge the bridged stints into the survivor first so the slot keeps exactly
+	// one live row; the survivor's window becomes the union of all of them and
+	// the new evidence (reaffirmedWindow).
 	for _, other := range same[1:] {
-		widenedFrom = minStart(widenedFrom, other.ValidFrom)
-		widenedTo = maxEnd(widenedTo, other.ValidTo)
-		if err := s.mergeSameValue(ctx, tx, predicate, other, survivor); err != nil {
+		if err := s.mergeSameValue(ctx, tx, predicate, other, survivor, changes); err != nil {
 			return nil, err
 		}
 	}
 
 	// Recompute the proposition_key from the widened valid_from bucket.
+	widenedFrom, _, _ := reaffirmedWindow(same, req.ValidFrom, req.ValidTo)
 	widenedReq := *req
 	widenedReq.ValidFrom = widenedFrom
 	newKey := computePropositionKey(predicate, canonKey, canonSubject, canonObject, &widenedReq)
@@ -1091,60 +1297,35 @@ func (s *AssertService) widenReaffirmation(ctx context.Context, tx pgx.Tx, predi
 	// Collision: another LIVE row (NOT in the overlap probe — e.g. a disjoint stint)
 	// already holds the recomputed key. Merge it into the survivor instead of
 	// UPDATE-ing into the unique index (which would 23505).
-	var mergedCollider *repository.Assertion
+	stints := same
 	if newKey != survivor.PropositionKey {
 		collider, err := s.assertionRepo.FindLivePropositionTx(ctx, tx, newKey)
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			return nil, fmt.Errorf("widen collision check: %w", err)
 		}
 		if err == nil && collider.ID != survivor.ID {
-			widenedFrom = minStart(widenedFrom, collider.ValidFrom)
-			widenedTo = maxEnd(widenedTo, collider.ValidTo)
-			widenedReq.ValidFrom = widenedFrom
-			newKey = computePropositionKey(predicate, canonKey, canonSubject, canonObject, &widenedReq)
-			if err := s.mergeSameValue(ctx, tx, predicate, collider, survivor); err != nil {
+			// The lookup read the collider without a row lock: claim it before
+			// merging it.
+			if err := s.claimSeen(ctx, tx, collider); err != nil {
 				return nil, err
 			}
-			mergedCollider = collider
+			if err := s.mergeSameValue(ctx, tx, predicate, collider, survivor, changes); err != nil {
+				return nil, err
+			}
+			stints = append(append([]*repository.Assertion{}, same...), collider)
 		}
 	}
 
-	// Pending-successor cap + linkage inheritance, AFTER the collider merge so
-	// ordering (not bucket geometry) guarantees a collider can neither un-cap
-	// the window nor dodge the scan. Widening valid_to past a pending future
-	// successor's bound would leave two current rows once its date passes, and
-	// the bound can sit on ANY merged stint — the deterministic earliest-first
-	// order routinely merges a later bounded stint into an older survivor. Cap
-	// at the EARLIEST bound and inherit that stint's successor linkage so the
-	// rollover sweep still terminalizes the survivor at the bound (emitting the
-	// assertion.superseded event the derived caches rely on). Deliberately reads
-	// the PRE-merge in-memory structs: mergeSameValue has already re-stamped the
-	// losers' superseded_by to the survivor in the DB, and the cap needs the
-	// original successor pointer (the stale struct is load-bearing here).
-	capCandidates := same
-	if mergedCollider != nil {
-		capCandidates = append(append([]*repository.Assertion{}, same...), mergedCollider)
-	}
-	var capSource *repository.Assertion
-	for _, st := range capCandidates {
-		if st.SupersededBy == nil || st.ValidTo == nil {
-			continue
-		}
-		// Floor: never shrink below the survivor's own pre-widen valid_to — a
-		// due-but-unrolled bounded collider's past bound would otherwise rewrite
-		// the current stint entirely into the past. A nil valid_to is +inf, so an
-		// open-ended survivor skips EVERY bound (capping an open current row at a
-		// collider's past-ward bound is always wrong; the underlying design gap
-		// is #626's scope).
-		if survivor.ValidTo == nil || st.ValidTo.Before(*survivor.ValidTo) {
-			continue
-		}
-		if widenedTo == nil || st.ValidTo.Before(*widenedTo) {
-			widenedTo = utcPtr(st.ValidTo)
-			capSource = st
-		}
-	}
-	// Linkage follows the cap: if the tightest bound came from a merged stint,
+	// The window over every merged stint, the collider included, so a collider
+	// can neither un-cap the window nor dodge the pending-successor scan. The
+	// structs are the pre-merge ones reaffirmedWindow needs: mergeSameValue has
+	// re-stamped the losers' superseded_by to the survivor in the DB only.
+	widenedFrom, widenedTo, capSource := reaffirmedWindow(stints, req.ValidFrom, req.ValidTo)
+	widenedReq.ValidFrom = widenedFrom
+	newKey = computePropositionKey(predicate, canonKey, canonSubject, canonObject, &widenedReq)
+	// Inherit the cap's successor linkage so the rollover sweep still
+	// terminalizes the survivor at the bound (emitting the assertion.superseded
+	// event the derived caches rely on). If the tightest bound came from a merged stint,
 	// the survivor's rollover lineage must point at THAT stint's successor
 	// (keeping a pre-existing later successor pointer would emit the wrong
 	// lineage when the earlier bound falls due).
@@ -1190,9 +1371,10 @@ func (s *AssertService) widenReaffirmation(ctx context.Context, tx pgx.Tx, predi
 // assertion carries only its own act's locator, so a correction loser is only
 // closed: its act and reason stay on the closed row, readable through
 // superseded_by.
-func (s *AssertService) mergeSameValue(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, loser, survivor *repository.Assertion) error {
+func (s *AssertService) mergeSameValue(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, loser, survivor *repository.Assertion, changes *changeSet) error {
+	changes.note(loser, AssertionChangeMerged)
 	if !predicate.Correction {
-		if err := s.foldIntoSurvivor(ctx, tx, loser, survivor); err != nil {
+		if err := s.foldIntoSurvivor(ctx, tx, loser, survivor, changes); err != nil {
 			return err
 		}
 	}
@@ -1217,7 +1399,7 @@ func (s *AssertService) mergeSameValue(ctx context.Context, tx pgx.Tx, predicate
 
 // foldIntoSurvivor moves the loser's provenance onto the survivor and folds the
 // loser's confidence and trust tier into it.
-func (s *AssertService) foldIntoSurvivor(ctx context.Context, tx pgx.Tx, loser, survivor *repository.Assertion) error {
+func (s *AssertService) foldIntoSurvivor(ctx context.Context, tx pgx.Tx, loser, survivor *repository.Assertion, changes *changeSet) error {
 	provs, err := s.assertionRepo.ListProvenanceTx(ctx, tx, loser.ID)
 	if err != nil {
 		return fmt.Errorf("list loser provenance: %w", err)
@@ -1254,6 +1436,7 @@ func (s *AssertService) foldIntoSurvivor(ctx context.Context, tx pgx.Tx, loser, 
 	}
 	newTrust := strongerTrustTier(survivor.TrustTier, loser.TrustTier)
 	if newConfidence != survivor.Confidence || !trustEqual(survivor.TrustTier, newTrust) {
+		changes.note(survivor, AssertionChangeCorroborated)
 		if err := s.assertionRepo.UpdateAssertionConfidenceTrustTx(ctx, tx, survivor.ID, newConfidence, newTrust); err != nil {
 			return fmt.Errorf("fold loser confidence/trust into survivor: %w", err)
 		}
@@ -1279,7 +1462,7 @@ func (s *AssertService) foldIntoSurvivor(ctx context.Context, tx pgx.Tx, loser, 
 // at/before the prior's own valid_from (the prior never becomes current — a
 // present edit cancelling a pending future successor, or a future successor that
 // fully precedes another pending one).
-func (s *AssertService) closeConflicts(ctx context.Context, tx pgx.Tx, conflicts []repository.Assertion, newRow *repository.Assertion, effectiveFrom, now time.Time) error {
+func (s *AssertService) closeConflicts(ctx context.Context, tx pgx.Tx, conflicts []repository.Assertion, newRow *repository.Assertion, effectiveFrom, now time.Time, changes *changeSet) error {
 	future := effectiveFrom.After(now)
 	for i := range conflicts {
 		prior := &conflicts[i]
@@ -1291,6 +1474,7 @@ func (s *AssertService) closeConflicts(ctx context.Context, tx pgx.Tx, conflicts
 
 		if future && startsBeforeBoundary {
 			// Bound the still-current prior; keep it accepted (current until the date).
+			changes.note(prior, AssertionChangeBounded)
 			if err := s.assertionRepo.BoundPendingSuccessorTx(ctx, tx, prior.ID, effectiveFrom, newRow.ID); err != nil {
 				return fmt.Errorf("bound pending successor: %w", err)
 			}
@@ -1307,6 +1491,7 @@ func (s *AssertService) closeConflicts(ctx context.Context, tx pgx.Tx, conflicts
 			knowledgeTo = prior.KnowledgeFrom.UTC()
 		}
 		closure := repository.ClosureReasonSuperseded
+		changes.note(prior, AssertionChangeSuperseded)
 		if err := s.assertionRepo.CloseAssertionTx(ctx, tx, repository.CloseAssertionParams{
 			ID:            prior.ID,
 			ValidTo:       boundTo,
@@ -1350,13 +1535,65 @@ func closeBoundary(prior *repository.Assertion, effectiveFrom time.Time) *time.T
 // row: it was absorbed (provenance + confidence folded onto the survivor, the
 // accepting row closed superseded), and survivor is the live row the caller should
 // return — the caller must NOT then transition the accepting row to accepted.
-func (s *AssertService) resolveAcceptConflicts(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, accepting *repository.Assertion, now time.Time) (survivor *repository.Assertion, merged bool, err error) {
+func (s *AssertService) resolveAcceptConflicts(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, accepting *repository.Assertion, now time.Time, changes *changeSet) (survivor *repository.Assertion, merged bool, err error) {
+	plan, err := s.planAccept(ctx, tx, predicate, accepting, now)
+	if err != nil {
+		return nil, false, err
+	}
+	return s.applyAccept(ctx, tx, predicate, accepting, plan, now, changes)
+}
+
+// acceptPlan is what accepting a proposed row would do to its single-cardinality
+// slot, read under the slot locks: the overlapping accepted rows, and those of
+// them that carry the accepting row's value.
+type acceptPlan struct {
+	canonKey      string
+	canonSubject  uuid.UUID
+	canonObject   *uuid.UUID
+	effectiveFrom time.Time
+	conflicts     []repository.Assertion
+	same          []*repository.Assertion
+}
+
+// replaces returns the accepted assertions the acceptance would close or
+// bound, which are the rows applyAccept closes or bounds: when the acceptance
+// merges into a same-value survivor, every other same-value stint
+// (mergedStints), each closed as merged, while the survivor is widened and not
+// replaced; otherwise every overlapping accepted row, each superseded or
+// bounded. A nil plan replaces nothing.
+func (p *acceptPlan) replaces() []repository.Assertion {
+	if p == nil {
+		return nil
+	}
+	if len(p.same) == 0 {
+		return p.conflicts
+	}
+	merged := make([]repository.Assertion, 0, len(p.same)-1)
+	for _, st := range p.mergedStints() {
+		merged = append(merged, *st)
+	}
+	return merged
+}
+
+// mergedStints returns the same-value stints an acceptance that merges into
+// the survivor same[0] closes: every other same-value row.
+func (p *acceptPlan) mergedStints() []*repository.Assertion {
+	if len(p.same) == 0 {
+		return nil
+	}
+	return p.same[1:]
+}
+
+// planAccept takes the slot lock(s) and reads what accepting the row would do.
+// It returns nil when the acceptance touches no slot: a multi-valued predicate,
+// or a past-bounded row, which coexists as history.
+func (s *AssertService) planAccept(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, accepting *repository.Assertion, now time.Time) (*acceptPlan, error) {
 	if predicate.Cardinality != repository.PredicateCardinalitySingle {
-		return nil, false, nil
+		return nil, nil
 	}
 	canonKey, canonSubject, canonObject := canonicalEdge(predicate, accepting.SubjectNodeID, accepting.ObjectNodeID)
 	if err := s.acquireSlotLocks(ctx, tx, predicate, canonKey, canonSubject, canonObject); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	effectiveFrom := now
 	if accepting.ValidFrom != nil {
@@ -1364,54 +1601,49 @@ func (s *AssertService) resolveAcceptConflicts(ctx context.Context, tx pgx.Tx, p
 	}
 	// A past-bounded accepting row coexists (it is historical) → no supersession.
 	if accepting.ValidTo != nil && !accepting.ValidTo.UTC().After(now) {
-		return nil, false, nil
+		return nil, nil
 	}
 	conflicts, err := s.findOverlappingAccepted(ctx, tx, predicate, canonKey, canonSubject, canonObject, effectiveFrom, accepting.ValidTo)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
+	return &acceptPlan{
+		canonKey:      canonKey,
+		canonSubject:  canonSubject,
+		canonObject:   canonObject,
+		effectiveFrom: effectiveFrom,
+		conflicts:     conflicts,
+		same:          sameValueConflicts(conflicts, assertionSignature(accepting)),
+	}, nil
+}
+
+// applyAccept carries out plan for the accepting row (see resolveAcceptConflicts).
+func (s *AssertService) applyAccept(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, accepting *repository.Assertion, plan *acceptPlan, now time.Time, changes *changeSet) (survivor *repository.Assertion, merged bool, err error) {
+	if plan == nil {
+		return nil, false, nil
+	}
+	canonKey, canonSubject, canonObject := plan.canonKey, plan.canonSubject, plan.canonObject
 	// Same-value reaffirmation at accept time: overlapping accepted row(s) with the
 	// SAME value are the same fact in different buckets → WIDEN one survivor over the
 	// union of all of them + the accepting row's window, MERGE the accepting
 	// (proposed) row and every bridged stint into the survivor. Mirrors the writeNew
 	// widen rule (P1: Accept must widen, not supersede, a same value; and a new
 	// window may bridge several same-value stints).
-	acceptingSignature := assertionSignature(accepting)
-	if same := sameValueConflicts(conflicts, acceptingSignature); len(same) > 0 {
+	if same := plan.same; len(same) > 0 {
 		survivor := same[0]
-		widenedFrom := minStart(survivor.ValidFrom, accepting.ValidFrom)
-		widenedTo := maxEnd(survivor.ValidTo, accepting.ValidTo)
-		// Merge every bridged stint into the survivor (union windows + provenance,
-		// close them) so the single-cardinality slot keeps exactly one live row.
-		for _, other := range same[1:] {
-			widenedFrom = minStart(widenedFrom, other.ValidFrom)
-			widenedTo = maxEnd(widenedTo, other.ValidTo)
-			if err := s.mergeSameValue(ctx, tx, predicate, other, survivor); err != nil {
+		changes.note(survivor, AssertionChangeWidened)
+		// The window over the survivor, the accepting row and every bridged stint,
+		// capped at a pending successor's bound, read from the pre-merge structs.
+		widenedFrom, widenedTo, capSource := reaffirmedWindow(same, accepting.ValidFrom, accepting.ValidTo)
+		// Merge every bridged stint into the survivor (provenance, close them) so
+		// the single-cardinality slot keeps exactly one live row.
+		for _, other := range plan.mergedStints() {
+			if err := s.mergeSameValue(ctx, tx, predicate, other, survivor, changes); err != nil {
 				return nil, false, err
 			}
 		}
-		// Do NOT clear a pending-successor bound (superseded_by set): widening past it
-		// would leave two current rows once the successor date passes (only the
-		// backward lower-bound extends). The bound can sit on ANY merged stint, not
-		// only the survivor — cap at the earliest bound and inherit that stint's
-		// successor linkage so the rollover sweep still terminalizes the survivor
-		// at the bound. Pre-merge in-memory structs are read on purpose (the stale
-		// struct carries the original successor pointer). Mirrors widenReaffirmation.
-		var capSource *repository.Assertion
-		for _, st := range same {
-			if st.SupersededBy == nil || st.ValidTo == nil {
-				continue
-			}
-			// Floor + linkage-follows-cap: mirrors widenReaffirmation (nil
-			// valid_to = +inf → an open-ended survivor skips every bound).
-			if survivor.ValidTo == nil || st.ValidTo.Before(*survivor.ValidTo) {
-				continue
-			}
-			if widenedTo == nil || st.ValidTo.Before(*widenedTo) {
-				widenedTo = utcPtr(st.ValidTo)
-				capSource = st
-			}
-		}
+		// Inherit the cap's successor linkage so the rollover sweep still
+		// terminalizes the survivor at the bound. Mirrors widenReaffirmation.
 		if capSource != nil && capSource.ID != survivor.ID {
 			if err := s.assertionRepo.SetAssertionPendingSuccessorTx(ctx, tx, survivor.ID, *capSource.SupersededBy); err != nil {
 				return nil, false, fmt.Errorf("inherit pending successor at accept: %w", err)
@@ -1435,7 +1667,7 @@ func (s *AssertService) resolveAcceptConflicts(ctx context.Context, tx pgx.Tx, p
 		// MERGE/close the accepting (loser) row FIRST so it is no longer live —
 		// otherwise WidenAssertionValidity could assign the survivor a key the still-
 		// live accepting row holds and 23505 on idx_assertion_live_proposition.
-		if err := s.mergeSameValue(ctx, tx, predicate, accepting, survivor); err != nil {
+		if err := s.mergeSameValue(ctx, tx, predicate, accepting, survivor, changes); err != nil {
 			return nil, false, err
 		}
 		if err := s.assertionRepo.WidenAssertionValidityTx(ctx, tx, survivor.ID, survivor.ValidFrom, survivor.ValidTo, newKey); err != nil {
@@ -1445,7 +1677,7 @@ func (s *AssertService) resolveAcceptConflicts(ctx context.Context, tx pgx.Tx, p
 		return survivor, true, nil
 	}
 
-	return nil, false, s.closeConflicts(ctx, tx, conflicts, accepting, effectiveFrom, now)
+	return nil, false, s.closeConflicts(ctx, tx, plan.conflicts, accepting, plan.effectiveFrom, now, changes)
 }
 
 // insertAssertionWithRecover inserts the new assertion, recovering from the
@@ -1569,7 +1801,7 @@ func (s *AssertService) AssertClosureTx(ctx context.Context, tx pgx.Tx, req Clos
 // Accept transitions a proposed assertion to accepted (a human/agent confirms a
 // review item). It runs the single-cardinality supersession AT ACCEPT TIME so a
 // proposed row that becomes accepted supersedes the prior accepted slot.
-func (s *AssertService) Accept(ctx context.Context, assertionID uuid.UUID, _ AcceptRequest) (a *repository.Assertion, err error) {
+func (s *AssertService) Accept(ctx context.Context, assertionID uuid.UUID, req AcceptRequest) (a *repository.Assertion, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -1579,31 +1811,91 @@ func (s *AssertService) Accept(ctx context.Context, assertionID uuid.UUID, _ Acc
 			err = rb
 		}
 	}()
-	a, err = s.AcceptTx(ctx, tx, assertionID)
+	out, err := s.AcceptTx(ctx, tx, assertionID, req)
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return a, nil
+	return out.Assertion, nil
 }
 
-// AcceptTx is the tx-bound variant of Accept.
-func (s *AssertService) AcceptTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (*repository.Assertion, error) {
+// AcceptTx is the tx-bound variant of Accept. The outcome lists the accepted
+// row and every assertion the acceptance superseded, bounded, widened or
+// merged (KNW-095). With req.ExpectReplaces set, it first compares that set to
+// what the acceptance would replace and, when they differ, returns
+// ErrReplacesChanged having changed nothing.
+func (s *AssertService) AcceptTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID, req AcceptRequest) (AssertOutcome, error) {
 	now := accelerated.GetCurrentTime().UTC()
-	// GLOBAL lock order — advisory slot lock(s) BEFORE any row lock (matches the
-	// writeNew order), so Accept cannot deadlock against a concurrent assert that
-	// holds the advisory lock and then row-locks via FindAcceptedForSlot FOR UPDATE.
-	// A plain (unlocked) read gets the predicate + canonical slot first; the
-	// authoritative status check happens after the row lock below.
-	pre, err := s.assertionRepo.GetAssertionTx(ctx, tx, assertionID)
+	predicate, assertion, err := s.lockProposal(ctx, tx, assertionID)
+	if err != nil {
+		return AssertOutcome{}, err
+	}
+	// Single-cardinality conflict resolution at accept time (the slot advisory lock
+	// is already held; planAccept re-acquires it re-entrantly).
+	plan, err := s.planAccept(ctx, tx, predicate, assertion, now)
+	if err != nil {
+		return AssertOutcome{}, err
+	}
+	if req.ExpectReplaces != nil && !sameIDSet(assertionIDs(plan.replaces()), *req.ExpectReplaces) {
+		return AssertOutcome{}, ErrReplacesChanged
+	}
+	changes := newChangeSet()
+	survivor, merged, err := s.applyAccept(ctx, tx, predicate, assertion, plan, now, changes)
+	if err != nil {
+		return AssertOutcome{}, err
+	}
+	if merged {
+		// The accepting row was a same-value reaffirmation absorbed into survivor;
+		// it is already closed. Return the live survivor instead of accepting it.
+		return s.outcome(ctx, tx, survivor, changes)
+	}
+	changes.note(assertion, AssertionChangeAccepted)
+	if err := s.assertionRepo.TransitionStatusTx(ctx, tx, assertionID, repository.AssertionStatusAccepted, nil, nil); err != nil {
+		return AssertOutcome{}, fmt.Errorf("transition proposed→accepted: %w", err)
+	}
+	assertion.Status = repository.AssertionStatusAccepted
+	if err := s.emitAssertionEvent(ctx, tx, events.KindAssertionAccepted, assertion, now); err != nil {
+		return AssertOutcome{}, err
+	}
+	return s.outcome(ctx, tx, assertion, changes)
+}
+
+// ReplacesTx returns the accepted assertions that accepting the proposed
+// assertion would close or bound, read under the locks AcceptTx takes, so it
+// states exactly what AcceptTx would replace at this moment. A multi-valued or
+// past-bounded proposal replaces nothing. A same-value proposal replaces the
+// other same-value stints its acceptance merges into the survivor, and not the
+// survivor it widens.
+func (s *AssertService) ReplacesTx(ctx context.Context, tx pgx.Tx, proposalID uuid.UUID) ([]repository.Assertion, error) {
+	predicate, proposal, err := s.lockProposal(ctx, tx, proposalID)
 	if err != nil {
 		return nil, err
 	}
+	plan, err := s.planAccept(ctx, tx, predicate, proposal, accelerated.GetCurrentTime().UTC())
+	if err != nil {
+		return nil, err
+	}
+	return plan.replaces(), nil
+}
+
+// lockProposal takes an acceptance's locks on a proposed assertion and returns
+// it with its predicate. GLOBAL lock order: the correction and slot advisory
+// locks BEFORE any row lock (matches the writeNew order), so an acceptance
+// cannot deadlock against a concurrent assert that holds the advisory lock and
+// then row-locks via FindAcceptedForSlot FOR UPDATE. A plain (unlocked) read
+// gets the predicate and canonical slot first; the authoritative status check
+// follows the row lock, which makes the check and the acceptance atomic
+// against a concurrent Accept or Reject of the same row.
+func (s *AssertService) lockProposal(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (*repository.Predicate, *repository.Assertion, error) {
+	pre, err := s.assertionRepo.GetAssertionTx(ctx, tx, assertionID)
+	if err != nil {
+		return nil, nil, err
+	}
 	predicate, err := s.predicateRepo.GetPredicateTx(ctx, tx, pre.PredicateKey)
 	if err != nil {
-		return nil, fmt.Errorf("load predicate: %w", err)
+		return nil, nil, fmt.Errorf("load predicate: %w", err)
 	}
 	var slots []writeSlot
 	if predicate.Cardinality == repository.PredicateCardinalitySingle {
@@ -1611,49 +1903,38 @@ func (s *AssertService) AcceptTx(ctx context.Context, tx pgx.Tx, assertionID uui
 		slots = []writeSlot{{predicate, canonKey, canonSubject, canonObject}}
 	}
 	if err := s.lockForWrite(ctx, tx, correctionNodes(predicate, pre.SubjectNodeID, pre.ObjectNodeID), slots); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// Now row-lock so the proposed-status check + the accept are atomic vs a
-	// concurrent Accept/Reject of the same row (re-read under the lock; a concurrent
-	// transition between the plain read and here is caught by the status check).
 	assertion, err := s.assertionRepo.GetAssertionForUpdateTx(ctx, tx, assertionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if assertion.Status != repository.AssertionStatusProposed {
-		return nil, validationError("assertion %s is %q, only a proposed assertion may be accepted", assertionID, assertion.Status)
+		return nil, nil, validationError("assertion %s is %q, only a proposed assertion may be accepted", assertionID, assertion.Status)
 	}
-	// Single-cardinality conflict resolution at accept time (the slot advisory lock
-	// is already held above; resolveAcceptConflicts re-acquires it re-entrantly).
-	survivor, merged, err := s.resolveAcceptConflicts(ctx, tx, predicate, assertion, now)
-	if err != nil {
-		return nil, err
-	}
-	if merged {
-		// The accepting row was a same-value reaffirmation absorbed into survivor;
-		// it is already closed. Return the live survivor instead of accepting it.
-		return survivor, nil
-	}
-	if err := s.assertionRepo.TransitionStatusTx(ctx, tx, assertionID, repository.AssertionStatusAccepted, nil, nil); err != nil {
-		return nil, fmt.Errorf("transition proposed→accepted: %w", err)
-	}
-	assertion.Status = repository.AssertionStatusAccepted
-	if err := s.emitAssertionEvent(ctx, tx, events.KindAssertionAccepted, assertion, now); err != nil {
-		return nil, err
-	}
-	return assertion, nil
+	return predicate, assertion, nil
 }
 
 // Reject transitions a proposed assertion to rejected (a review item declined). It
 // never enters "current". Emits assertion.rejected.
 func (s *AssertService) Reject(ctx context.Context, assertionID uuid.UUID, _ RejectRequest) (a *repository.Assertion, err error) {
-	return s.inTx(ctx, func(tx pgx.Tx) (*repository.Assertion, error) { return s.RejectTx(ctx, tx, assertionID) })
+	return s.inTx(ctx, func(tx pgx.Tx) (*repository.Assertion, error) {
+		out, err := s.RejectTx(ctx, tx, assertionID)
+		return out.Assertion, err
+	})
 }
 
-// RejectTx is the tx-bound variant of Reject.
-func (s *AssertService) RejectTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (*repository.Assertion, error) {
-	return s.terminalTransitionTx(ctx, tx, assertionID, repository.AssertionStatusProposed,
-		repository.AssertionStatusRejected, repository.ClosureReasonRejected, events.KindAssertionRejected)
+// RejectTx is the tx-bound variant of Reject. The outcome lists the rejected
+// row as changed (KNW-095).
+func (s *AssertService) RejectTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (AssertOutcome, error) {
+	changes := newChangeSet()
+	a, err := s.terminalTransitionTx(ctx, tx, assertionID, repository.AssertionStatusProposed,
+		repository.AssertionStatusRejected, repository.ClosureReasonRejected, events.KindAssertionRejected,
+		changes, AssertionChangeRejected)
+	if err != nil {
+		return AssertOutcome{}, err
+	}
+	return s.outcome(ctx, tx, a, changes)
 }
 
 // Retract transitions an accepted assertion to retracted (an explicit correction
@@ -1667,8 +1948,10 @@ func (s *AssertService) Retract(ctx context.Context, assertionID uuid.UUID, _ Re
 
 // RetractTx is the tx-bound variant of Retract.
 func (s *AssertService) RetractTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (*repository.Assertion, error) {
+	// A retraction reports no changed assertions; its change set is discarded.
 	return s.terminalTransitionTx(ctx, tx, assertionID, repository.AssertionStatusAccepted,
-		repository.AssertionStatusRetracted, repository.ClosureReasonRetracted, events.KindAssertionSuperseded)
+		repository.AssertionStatusRetracted, repository.ClosureReasonRetracted, events.KindAssertionSuperseded,
+		newChangeSet(), AssertionChangeSuperseded)
 }
 
 // inTx runs fn in its own transaction and commits it.
@@ -1694,7 +1977,7 @@ func (s *AssertService) inTx(ctx context.Context, fn func(tx pgx.Tx) (*repositor
 // terminalTransitionTx is the shared Reject/Retract path: require the
 // from-status, set the terminal status + knowledge_to + closure_reason, and
 // emit the event, within the caller's tx.
-func (s *AssertService) terminalTransitionTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID, fromStatus, toStatus, closureReason string, kind events.Kind) (*repository.Assertion, error) {
+func (s *AssertService) terminalTransitionTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID, fromStatus, toStatus, closureReason string, kind events.Kind, changes *changeSet, changeKind AssertionChangeKind) (*repository.Assertion, error) {
 	now := accelerated.GetCurrentTime().UTC()
 	// The correction lock before the row lock (the global order): a plain read
 	// names the nodes, which never change on a row.
@@ -1726,6 +2009,7 @@ func (s *AssertService) terminalTransitionTx(ctx context.Context, tx pgx.Tx, ass
 		knowledgeTo = assertion.KnowledgeFrom.UTC()
 	}
 	closure := closureReason
+	changes.note(assertion, changeKind)
 	if err := s.assertionRepo.TransitionStatusTx(ctx, tx, assertionID, toStatus, &knowledgeTo, &closure); err != nil {
 		return nil, fmt.Errorf("terminal transition to %s: %w", toStatus, err)
 	}
@@ -1875,8 +2159,10 @@ func (s *AssertService) MergeAssertionsTx(ctx context.Context, tx pgx.Tx, loser,
 	// Pass 2: apply each row. Process in list order (oldest-first) so a re-pointed
 	// row a later row would collide with is already live at its new key.
 	now := accelerated.GetCurrentTime().UTC()
+	// A node merge reports no changed assertions; its change set is discarded.
+	changes := newChangeSet()
 	for i := range plans {
-		if err := s.applyRepoint(ctx, tx, &plans[i], winner, now); err != nil {
+		if err := s.applyRepoint(ctx, tx, &plans[i], winner, now, changes); err != nil {
 			return err
 		}
 	}
@@ -2037,7 +2323,7 @@ func (s *AssertService) planRepoint(ctx context.Context, tx pgx.Tx, row *reposit
 // (its proposition_key is recomputed for consistency but never collides — the
 // live-proposition index excludes terminal rows). A live row merges into a
 // colliding winner proposition or re-points + supersedes (D9 step 3).
-func (s *AssertService) applyRepoint(ctx context.Context, tx pgx.Tx, plan *repointedAssertion, winner uuid.UUID, now time.Time) error {
+func (s *AssertService) applyRepoint(ctx context.Context, tx pgx.Tx, plan *repointedAssertion, winner uuid.UUID, now time.Time, changes *changeSet) error {
 	// An edge between loser and winner collapses to a self-edge. A live one is
 	// closed superseded (a person does not "know"/"partner" themselves); a terminal
 	// one is left untouched as dead history (it still references the tombstoned
@@ -2072,9 +2358,9 @@ func (s *AssertService) applyRepoint(ctx context.Context, tx pgx.Tx, plan *repoi
 		loserWins := plan.row.Status == repository.AssertionStatusAccepted &&
 			collider.Status == repository.AssertionStatusProposed
 		if !loserWins {
-			return s.mergeSameValue(ctx, tx, plan.predicate, plan.row, collider)
+			return s.mergeSameValue(ctx, tx, plan.predicate, plan.row, collider, changes)
 		}
-		if err := s.mergeSameValue(ctx, tx, plan.predicate, collider, plan.row); err != nil {
+		if err := s.mergeSameValue(ctx, tx, plan.predicate, collider, plan.row, changes); err != nil {
 			return err
 		}
 		if err := s.repointRow(ctx, tx, plan); err != nil {
@@ -2093,7 +2379,7 @@ func (s *AssertService) applyRepoint(ctx context.Context, tx pgx.Tx, plan *repoi
 		// letting the unique violation abort the whole merge tx). A single-cardinality
 		// repoint additionally holds the slot advisory lock, so only the multi-card path
 		// can actually reach the race; the savepoint covers both uniformly.
-		recovered, rerr := s.repointWithRecover(ctx, tx, plan)
+		recovered, rerr := s.repointWithRecover(ctx, tx, plan, changes)
 		if rerr != nil {
 			return rerr
 		}
@@ -2141,7 +2427,7 @@ func (s *AssertService) applyRepoint(ctx context.Context, tx pgx.Tx, plan *repoi
 	same := sameValueConflicts(conflicts, signature)
 	var inheritedSuccessor *uuid.UUID
 	if len(same) > 0 {
-		inheritedSuccessor, err = s.widenMergedSurvivor(ctx, tx, plan, same)
+		inheritedSuccessor, err = s.widenMergedSurvivor(ctx, tx, plan, same, changes)
 		if err != nil {
 			return err
 		}
@@ -2153,7 +2439,7 @@ func (s *AssertService) applyRepoint(ctx context.Context, tx pgx.Tx, plan *repoi
 	if inheritedSuccessor != nil {
 		different = excludeAssertion(different, *inheritedSuccessor)
 	}
-	return s.closeConflicts(ctx, tx, different, plan.row, effectiveFrom, now)
+	return s.closeConflicts(ctx, tx, different, plan.row, effectiveFrom, now, changes)
 }
 
 // widenMergedSurvivor folds same-value priors (same fact in other buckets) into
@@ -2164,7 +2450,7 @@ func (s *AssertService) applyRepoint(ctx context.Context, tx pgx.Tx, plan *repoi
 // It returns the pending-future-successor id the survivor inherited (nil if none),
 // so the caller can exclude it from the different-value supersession set — that
 // successor is the survivor's own future move, not a competitor.
-func (s *AssertService) widenMergedSurvivor(ctx context.Context, tx pgx.Tx, plan *repointedAssertion, same []*repository.Assertion) (*uuid.UUID, error) {
+func (s *AssertService) widenMergedSurvivor(ctx context.Context, tx pgx.Tx, plan *repointedAssertion, same []*repository.Assertion, changes *changeSet) (*uuid.UUID, error) {
 	survivor := plan.row
 	widenedFrom := survivor.ValidFrom
 	widenedTo := survivor.ValidTo
@@ -2189,7 +2475,7 @@ func (s *AssertService) widenMergedSurvivor(ctx context.Context, tx pgx.Tx, plan
 				pendingSuccessor = other.SupersededBy
 			}
 		}
-		if err := s.mergeSameValue(ctx, tx, plan.predicate, other, survivor); err != nil {
+		if err := s.mergeSameValue(ctx, tx, plan.predicate, other, survivor, changes); err != nil {
 			return nil, err
 		}
 	}
@@ -2300,7 +2586,7 @@ func (s *AssertService) repointRow(ctx context.Context, tx pgx.Tx, plan *repoint
 // returning recovered=true. Any other error propagates. recovered=false means the
 // re-point committed normally and the caller continues with the move event +
 // supersession.
-func (s *AssertService) repointWithRecover(ctx context.Context, tx pgx.Tx, plan *repointedAssertion) (recovered bool, err error) {
+func (s *AssertService) repointWithRecover(ctx context.Context, tx pgx.Tx, plan *repointedAssertion, changes *changeSet) (recovered bool, err error) {
 	sp, err := tx.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin repoint savepoint: %w", err)
@@ -2312,7 +2598,7 @@ func (s *AssertService) repointWithRecover(ctx context.Context, tx pgx.Tx, plan 
 			if ferr != nil {
 				return false, fmt.Errorf("re-find collider after merge repoint conflict: %w", ferr)
 			}
-			if err := s.mergeSameValue(ctx, tx, plan.predicate, plan.row, collider); err != nil {
+			if err := s.mergeSameValue(ctx, tx, plan.predicate, plan.row, collider, changes); err != nil {
 				return false, err
 			}
 			return true, nil
@@ -2555,72 +2841,73 @@ func assertionAsRequest(a *repository.Assertion) *AssertRequest {
 	}
 }
 
-// EnsurePlaceTx find-or-creates the place entity node for a location label and
-// returns its node id. The entity is resolved by (subtype='place',
-// normalized_name=lower(trim(label))) so repeated asserts of the same place
-// (across contacts or edits) collapse to one place node. A fresh place mints a
+// EnsureEntityTx find-or-creates the entity node of subtype for a label and
+// returns its node id. The entity is resolved by (subtype,
+// normalized_name=lower(trim(label))), so repeated asserts of one label (across
+// contacts or edits) collapse to one node per subtype. A fresh entity mints a
 // node + entity pair in the caller's tx. The node's canonical_label preserves
-// the original casing/spacing (it is what the location cache column displays);
-// normalized_name is the lowercased dedup key.
+// the original casing/spacing (it is what a place's location cache column
+// displays); normalized_name is the lowercased dedup key. Every label
+// resolution, places included, goes through it.
 //
-// Concurrency note: two concurrent first-asserts of the same brand-new place can
-// race the find→create window and hit the entity (subtype, normalized_name)
+// Concurrency note: two concurrent first-asserts of the same brand-new entity
+// can race the find→create window and hit the entity (subtype, normalized_name)
 // unique on the second insert (23505). The node+entity insert runs in a nested
 // savepoint, so the loser rolls back JUST the savepoint (the outer tx stays
-// usable), re-finds the winner's place node, and returns it — no caller-visible
+// usable), re-finds the winner's node, and returns it — no caller-visible
 // error. The backfill command is single-threaded, so it never races itself.
-func (s *AssertService) EnsurePlaceTx(ctx context.Context, tx pgx.Tx, label string) (uuid.UUID, error) {
+func (s *AssertService) EnsureEntityTx(ctx context.Context, tx pgx.Tx, subtype string, label string) (uuid.UUID, error) {
 	normalized := strings.ToLower(strings.TrimSpace(label))
 	if normalized == "" {
-		return uuid.Nil, validationError("place label is empty")
+		return uuid.Nil, validationError("%s label is empty", subtype)
 	}
-	existing, err := s.entityRepo.FindEntityBySubtypeNameTx(ctx, tx, repository.EntitySubtypePlace, normalized)
+	existing, err := s.entityRepo.FindEntityBySubtypeNameTx(ctx, tx, subtype, normalized)
 	if err == nil {
 		return existing.NodeID, nil
 	}
 	if !errors.Is(err, db.ErrNotFound) {
-		return uuid.Nil, fmt.Errorf("find place entity: %w", err)
+		return uuid.Nil, fmt.Errorf("find %s entity: %w", subtype, err)
 	}
 
 	// Create node + entity inside a nested savepoint so a concurrent writer that
 	// raced us to the same (subtype, normalized_name) — two contacts asserting the
-	// same brand-new place in flight — surfaces as a 23505 we can recover from by
+	// same brand-new entity in flight — surfaces as a 23505 we can recover from by
 	// re-finding the winner's node, WITHOUT aborting the outer tx.
 	id := uuid.New()
 	sp, err := tx.Begin(ctx)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("begin place savepoint: %w", err)
+		return uuid.Nil, fmt.Errorf("begin %s savepoint: %w", subtype, err)
 	}
 	if _, err := s.nodeRepo.CreateNodeTx(ctx, sp, id, repository.NodeTypeEntity, strings.TrimSpace(label)); err != nil {
 		_ = sp.Rollback(ctx)
-		return uuid.Nil, fmt.Errorf("create place node: %w", err)
+		return uuid.Nil, fmt.Errorf("create %s node: %w", subtype, err)
 	}
 	if _, err := s.entityRepo.CreateEntityTx(ctx, sp, repository.CreateEntityRequest{
 		NodeID:         id,
-		Subtype:        repository.EntitySubtypePlace,
+		Subtype:        subtype,
 		NormalizedName: normalized,
 	}); err != nil {
 		_ = sp.Rollback(ctx)
-		if isPlaceNameViolation(err) {
-			// The winner created the place between our find and our insert; re-find
-			// on the outer tx and return its node id.
-			winner, findErr := s.entityRepo.FindEntityBySubtypeNameTx(ctx, tx, repository.EntitySubtypePlace, normalized)
+		if isEntityNameViolation(err) {
+			// The winner created the entity between our find and our insert;
+			// re-find on the outer tx and return its node id.
+			winner, findErr := s.entityRepo.FindEntityBySubtypeNameTx(ctx, tx, subtype, normalized)
 			if findErr != nil {
-				return uuid.Nil, fmt.Errorf("re-find place after conflict: %w", findErr)
+				return uuid.Nil, fmt.Errorf("re-find %s after conflict: %w", subtype, findErr)
 			}
 			return winner.NodeID, nil
 		}
-		return uuid.Nil, fmt.Errorf("create place entity: %w", err)
+		return uuid.Nil, fmt.Errorf("create %s entity: %w", subtype, err)
 	}
 	if err := sp.Commit(ctx); err != nil {
-		return uuid.Nil, fmt.Errorf("commit place savepoint: %w", err)
+		return uuid.Nil, fmt.Errorf("commit %s savepoint: %w", subtype, err)
 	}
 	return id, nil
 }
 
-// isPlaceNameViolation reports whether err is a 23505 on the entity
-// (subtype, normalized_name) unique index — the concurrent same-place race.
-func isPlaceNameViolation(err error) bool {
+// isEntityNameViolation reports whether err is a 23505 on the entity
+// (subtype, normalized_name) unique index — the concurrent same-entity race.
+func isEntityNameViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != pgerrcode.UniqueViolation {
 		return false

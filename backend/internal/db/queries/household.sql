@@ -195,3 +195,40 @@ FROM holiday_card_effective e
 JOIN household h ON h.id = e.household_id
 WHERE e.year = sqlc.arg(year) AND e.sending AND h.has_address AND NOT e.sent
 ON CONFLICT (household_id, year) DO UPDATE SET sent = TRUE, updated_at = NOW();
+
+-- name: LockHousehold :one
+-- Locks a household for the rest of the transaction and returns it, so a
+-- write reads the values it replaces under the lock it updates them under.
+SELECT * FROM household WHERE id = sqlc.arg(id) FOR UPDATE;
+
+-- name: LockHouseholdMemberships :many
+-- Locks the memberships of the given contacts and returns the household each
+-- belongs to. A contact in no household has no row.
+SELECT contact_id, household_id FROM household_member
+WHERE contact_id = ANY(sqlc.arg(contact_ids)::uuid[])
+ORDER BY contact_id
+FOR UPDATE;
+
+-- name: AddFirstHouseholdMemberships :many
+-- Puts each listed live contact that belongs to no household in the
+-- household, and returns the contacts it put there. A contact whose first
+-- membership another transaction committed meanwhile is skipped, not moved,
+-- so the caller can read the household it joined.
+INSERT INTO household_member (contact_id, household_id)
+SELECT c.id, sqlc.arg(household_id) FROM live_contact c
+WHERE c.id = ANY(sqlc.arg(contact_ids)::uuid[])
+ON CONFLICT (contact_id) DO NOTHING
+RETURNING contact_id;
+
+-- name: EnsureHolidayCard :exec
+-- Inserts a household's card row for a year with nothing stored, when it has
+-- none. Such a row reads as no row does in holiday_card_effective.
+INSERT INTO holiday_card (household_id, year)
+VALUES (sqlc.arg(household_id), sqlc.arg(year))
+ON CONFLICT (household_id, year) DO NOTHING;
+
+-- name: LockHolidayCard :one
+-- Locks a household's card row for a year and returns its stored values.
+SELECT * FROM holiday_card
+WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year)
+FOR UPDATE;
