@@ -190,7 +190,7 @@ const FixtureBirthdayOffsetDays = 2
 
 // fixtureMergeLocationStems are the two DISTINCT location stems the merge pair
 // carries. Distinct values are what make location a second genuine merge conflict
-// alongside cadence. The values are flat (no comma/hierarchy) so EnsurePlaceTx
+// alongside cadence. The values are flat (no comma/hierarchy) so EnsureEntityTx
 // mints a flat place node with no `within` parent edge.
 var fixtureMergeLocationStems = [2]string{"riverton", "lakeside"}
 

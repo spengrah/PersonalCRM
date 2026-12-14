@@ -132,7 +132,7 @@ func (h *mergeNodeHarness) createContactWithLocation(t *testing.T, ctx context.C
 	require.NoError(t, err)
 	h.track(contact.ID)
 	// trackPlace records the place's normalized dedup key (lower+trim, mirroring
-	// EnsurePlaceTx) so cleanup resolves the entity node.
+	// EnsureEntityTx) so cleanup resolves the entity node.
 	h.trackPlace(strings.ToLower(strings.TrimSpace(location)))
 	return contact
 }
@@ -425,7 +425,7 @@ func TestMergeAssertions_Integration(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			edgeID = edge.ID
+			edgeID = edge.Assertion.ID
 			return nil
 		})
 		require.NoError(t, err)

@@ -275,7 +275,7 @@ var droppedErrorBaseline = map[string]int{
 	"internal/repository/external_contact.go:parseMethodSuggestions":                                                      1,
 	"internal/repository/sync.go:convertDbSyncState":                                                                      1,
 	"internal/repository/sync.go:extractBackfillComplete":                                                                 1,
-	"internal/service/assert.go:AssertService.AssertTx":                                                                   1,
+	"internal/service/assert.go:AssertService.assertTx":                                                                   1,
 	"internal/service/contact.go:ContactService.listOverdueContactsInMemory":                                              1,
 	"internal/service/contact.go:buildMergeCadenceFields":                                                                 1,
 	"internal/service/contact.go:cadenceEditContactBy":                                                                    1,

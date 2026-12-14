@@ -23,9 +23,9 @@ import (
 // Asserter is the assertion write path the store records claims, reviews and
 // flags through. *service.AssertService is the one implementation.
 type Asserter interface {
-	AssertTx(ctx context.Context, tx pgx.Tx, req service.AssertRequest) (*repository.Assertion, error)
-	AcceptTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (*repository.Assertion, error)
-	RejectTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (*repository.Assertion, error)
+	AssertTx(ctx context.Context, tx pgx.Tx, req service.AssertRequest) (service.AssertOutcome, error)
+	AcceptTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID, req service.AcceptRequest) (service.AssertOutcome, error)
+	RejectTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (service.AssertOutcome, error)
 	RetractTx(ctx context.Context, tx pgx.Tx, assertionID uuid.UUID) (*repository.Assertion, error)
 }
 
