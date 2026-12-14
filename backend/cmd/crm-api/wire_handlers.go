@@ -27,6 +27,11 @@ type coreHandlers struct {
 	Rematch           *handlers.RematchHandler
 	ContactMethod     *handlers.ContactMethodHandler
 	Household         *handlers.HouseholdHandler
+
+	// ContactMethods and Households are the services behind ContactMethod
+	// and Household, which the MCP contact tools call too.
+	ContactMethods *service.ContactMethodService
+	Households     *service.HouseholdService
 }
 
 // buildCoreHandlers constructs the contact / note / interaction / interaction
@@ -80,6 +85,7 @@ func buildCoreHandlers(
 	// Only the registry's list of compared methods is read, never a method, so
 	// the registry needs no masker.
 	threads := judgment.NewThreads(judgments, decision.NewRegistry(cfg.Decision, nil))
+	householdService := service.NewHouseholdService(database, contactService, accelerated.GetCurrentTime)
 
 	return coreHandlers{
 		Contact:           handlers.NewContactHandler(contactService),
@@ -93,6 +99,8 @@ func buildCoreHandlers(
 		System:            handlers.NewSystemHandler(contactRepo, cfg.Runtime),
 		Rematch:           handlers.NewRematchHandler(rematchService, contactService),
 		ContactMethod:     handlers.NewContactMethodHandler(contactMethodService),
-		Household:         handlers.NewHouseholdHandler(service.NewHouseholdService(database, contactService, accelerated.GetCurrentTime)),
+		Household:         handlers.NewHouseholdHandler(householdService),
+		ContactMethods:    contactMethodService,
+		Households:        householdService,
 	}
 }

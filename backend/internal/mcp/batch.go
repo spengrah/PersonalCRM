@@ -28,7 +28,7 @@ type batchInput struct {
 
 type batchOperation struct {
 	Tool      string          `json:"tool" jsonschema:"The name of a write tool you can call, other than batch and send_feedback."`
-	Arguments json.RawMessage `json:"arguments" jsonschema:"That tool's arguments, without intent and request_id."`
+	Arguments json.RawMessage `json:"arguments" jsonschema:"That tool's arguments as a JSON object, without intent and request_id."`
 }
 
 type batchResult struct {
@@ -62,8 +62,10 @@ func served(tools []Tool) []Tool {
 // newBatch builds batch over the tools a batch may hold, through newWrite as
 // every write tool is built.
 func newBatch(operations map[string]Tool, policy Policy) Tool {
+	// batch's own schema admits any arguments value: each operation's tool's
+	// schema checks its arguments after every operation's tool is checked.
 	operation, err := jsonschema.For[batchOperation](&jsonschema.ForOptions{
-		TypeSchemas: map[reflect.Type]*jsonschema.Schema{reflect.TypeFor[json.RawMessage](): {Type: "object"}},
+		TypeSchemas: map[reflect.Type]*jsonschema.Schema{reflect.TypeFor[json.RawMessage](): {}},
 	})
 	if err != nil {
 		panic(fmt.Sprintf("mcp: batch operation schema: %v", err))
@@ -117,7 +119,7 @@ func newBatch(operations map[string]Tool, policy Policy) Tool {
 		}
 		for i, op := range in.Operations {
 			if err := validateArguments(operations[op.Tool].operation, op.Arguments); err != nil {
-				return malformed(fmt.Sprintf("operations[%d]: invalid arguments for %s: %v. Give the tool's arguments without intent and request_id. Nothing was applied.", i, op.Tool, err))
+				return malformed(fmt.Sprintf("operations[%d]: invalid arguments for %s: %v. Give the tool's arguments as a JSON object, without intent and request_id. Nothing was applied.", i, op.Tool, err))
 			}
 		}
 		return nil

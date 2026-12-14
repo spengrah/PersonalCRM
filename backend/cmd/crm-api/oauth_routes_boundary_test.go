@@ -165,6 +165,7 @@ func buildRouterForOAuthWiring(t *testing.T, cfg *config.Config) *gin.Engine {
 		AnarlogDiscoveryHandler:  syncStk.AnarlogDiscoveryHandler,
 		SuggestionHandler:        syncStk.SuggestionHandler,
 		ExternalContactRepo:      syncStk.ExternalContactRepo,
+		MCP:                      buildMCP(database, contactService, handlersCore),
 		ContactService:           contactService,
 		MeetingNoteRepoForIngest: ingest.MeetingNote,
 	})

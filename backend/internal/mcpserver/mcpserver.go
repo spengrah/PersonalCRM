@@ -1,0 +1,49 @@
+// Package mcpserver assembles the MCP server crm-api serves: Tools is the one
+// list of registration groups, and Mount registers POST /mcp on the gin
+// engine behind the bearer-token middleware.
+package mcpserver
+
+import (
+	"slices"
+
+	"personal-crm/backend/internal/auth"
+	"personal-crm/backend/internal/db"
+	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/mcpagent"
+	"personal-crm/backend/internal/mcpcontacts"
+	"personal-crm/backend/internal/repository"
+
+	"github.com/gin-gonic/gin"
+)
+
+// ToolDeps is what the registration groups need.
+type ToolDeps struct {
+	// Calls holds the agents and the call log.
+	Calls    *repository.MCPRepository
+	Contacts mcpcontacts.ContactToolDeps
+}
+
+// Tools is the registry: the one list of registration groups the server
+// serves (arc section 4, Registration groups). Each later group is one more
+// entry.
+func Tools(deps ToolDeps) []mcp.Tool {
+	return slices.Concat(
+		mcpagent.AgentTools(deps.Calls),
+		mcpcontacts.ContactTools(deps.Contacts),
+	)
+}
+
+// Deps is what Mount needs: the database the call pipeline writes in, and
+// the registration groups' dependencies, whose Calls also holds the
+// credentials the middleware authenticates against.
+type Deps struct {
+	Database *db.Database
+	ToolDeps
+}
+
+// Mount registers POST /mcp on router, outside every route group, behind the
+// bearer-token middleware, serving the registry Tools assembles.
+func Mount(router *gin.Engine, deps Deps) {
+	handler := mcp.NewHandler(mcp.HandlerDeps{Database: deps.Database, Calls: deps.Calls}, Tools(deps.ToolDeps))
+	router.POST("/mcp", auth.MCPAuthMiddleware(deps.Calls), gin.WrapH(handler))
+}

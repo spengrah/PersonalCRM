@@ -25,9 +25,11 @@ type pageOutput struct {
 
 // TestPageLimit observes the page size a list tool applies for each limit
 // its schema admits, whatever the limit's JSON spelling: 10 when absent, the
-// limit up to 25, and 25 above it. A limit below 1 fails the schema.
+// limit up to 25, and 25 above it. A limit below 1 fails the schema
+// (MCP-008, the page size clamped by the tool).
 //
-// spec: MCP-008
+// TODO: cite MCP-008 in a spec marker once PR6 marks MCP-008 current;
+// spec-coverage refuses a citation of a proposed behavior.
 func TestPageLimit(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

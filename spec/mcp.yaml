@@ -16,7 +16,7 @@ behaviors:
   - id: MCP-002
     title: Every MCP request authenticates with one agent's bearer token
     type: api
-    status: proposed
+    status: current
     surface: api
     when: a request reaches /mcp
     then:
@@ -35,7 +35,7 @@ behaviors:
   - id: MCP-003
     title: An agent's grants are explicit permissions from one closed set
     type: business-logic
-    status: proposed
+    status: current
     surface: none
     when: an agent is created or its grants change through crm-admin
     then:
@@ -55,7 +55,7 @@ behaviors:
   - id: MCP-004
     title: Only valid grant sets take effect
     type: business-logic
-    status: proposed
+    status: current
     surface: none
     given: a grant set, at issuance, at a grant change, or loaded for a request
     when: mcp.ValidateGrants judges it
@@ -78,7 +78,7 @@ behaviors:
   - id: MCP-005
     title: A tool is listed and callable exactly when the caller's grants satisfy its access policy
     type: invariant
-    status: proposed
+    status: current
     surface: api
     statement: each tool is declared once with an access policy (one required permission; any of a set the registry derives, for batch; or any agent, for send_feedback); tools/list returns exactly the tools the caller's valid grants satisfy, and tools/call of any other tool fails with the same JSON-RPC error as a tool that does not exist
     provenance: [MCP server design (2026-12-13)]
@@ -87,7 +87,7 @@ behaviors:
   - id: MCP-006
     title: Every call states its intent, and every write names its request
     type: api
-    status: proposed
+    status: current
     surface: api
     when: an agent calls a tool
     then:
@@ -101,7 +101,7 @@ behaviors:
   - id: MCP-007
     title: Domain refusals return as tool errors the model can act on
     type: api
-    status: proposed
+    status: current
     surface: api
     when: a tool's domain work refuses the request (unknown or deleted contact, invalid value, out-of-range year, refused transition)
     then:
@@ -124,7 +124,7 @@ behaviors:
   - id: MCP-009
     title: Contacts are found by search and read as a profile
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:read
     when: it calls search_contacts or get_contact
@@ -203,7 +203,7 @@ behaviors:
   - id: MCP-014
     title: Contacts are created and patched, never cleared
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls create_contact or update_contact
@@ -220,7 +220,7 @@ behaviors:
   - id: MCP-015
     title: Contact methods are added or changed, never removed
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls add_contact_method or update_contact_method
@@ -469,7 +469,7 @@ behaviors:
   - id: MCP-028
     title: Every authenticated call attempt is recorded
     type: data
-    status: proposed
+    status: current
     surface: api
     when: an authenticated agent calls a tool
     then:
@@ -492,7 +492,7 @@ behaviors:
   - id: MCP-029
     title: A retried write replays its result, and a changed one is refused
     type: business-logic
-    status: proposed
+    status: current
     surface: api
     given: an agent's write call with a request id
     when: the agent sends a call with the same request id
@@ -516,7 +516,7 @@ behaviors:
   - id: MCP-030
     title: The call log is read only with calls:read
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with calls:read
     when: it calls list_calls or get_call
@@ -635,7 +635,7 @@ behaviors:
   - id: MCP-038
     title: The MCP endpoint is stateless, bounded and self-describing
     type: api
-    status: proposed
+    status: current
     surface: api
     when: a request reaches /mcp
     then:

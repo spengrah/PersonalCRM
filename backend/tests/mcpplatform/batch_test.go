@@ -117,7 +117,29 @@ func TestBatch(t *testing.T) {
 		})
 	}
 
+	// Every operation's tool is checked before any operation's arguments, so
+	// arguments that are not an object at one index do not hide a refused
+	// tool at a later one.
+	for _, arguments := range []string{`"{\"text\":\"x\"}"`, `null`} {
+		t.Run("a read tool after an operation whose arguments are "+arguments, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			agent := f.srv.Agent(t, "crm:read", "crm:write")
+			_, err := callTool(t, agent.Session(t), "batch", batchArgs("r",
+				`{"tool":"update_contact","arguments":`+arguments+`}`,
+				`{"tool":"read_crm","arguments":{"text":"x"}}`))
+			rpcErr := rpcError(t, err)
+			assert.Equal(t, int64(jsonrpc.CodeInvalidParams), rpcErr.Code)
+			assert.Contains(t, rpcErr.Message, "operations[1]")
+			refusedBeforeRunning(t, f, agent, mcp.OutcomeDenied)
+		})
+	}
+
 	malformedBatches := []struct{ name, args, index string }{
+		{"an operation whose arguments are a JSON string", batchArgs("r", renameOp(uuid.Nil, "A"),
+			`{"tool":"note","arguments":"{\"text\":\"x\"}"}`), "operations[1]"},
+		{"an operation whose arguments are null", batchArgs("r", renameOp(uuid.Nil, "A"),
+			`{"tool":"note","arguments":null}`), "operations[1]"},
 		{"a schema failure at index 3", batchArgs("r", renameOp(uuid.Nil, "A"), noteOp("b"), noteOp("c"),
 			`{"tool":"note","arguments":{"text":5}}`), "operations[3]"},
 		{"an operation whose arguments supply intent", batchArgs("r", renameOp(uuid.Nil, "A"),
