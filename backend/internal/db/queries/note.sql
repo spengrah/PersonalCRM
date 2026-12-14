@@ -52,3 +52,9 @@ VALUES ($1, $2, $3)
 ON CONFLICT (contact_id) WHERE category = 'notepad'
 DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()
 RETURNING *;
+
+-- name: CreateNoteWithSourceRef :one
+-- Inserts a note naming the row that wrote it, such as mcp:<call id>.
+INSERT INTO note (contact_id, body, category, source_ref)
+VALUES (sqlc.arg(contact_id), sqlc.arg(body), sqlc.arg(category), sqlc.arg(source_ref))
+RETURNING *;

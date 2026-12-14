@@ -52,6 +52,7 @@ var rawSQLAllowedSites = map[string]string{
 	"internal/db/migration.go:runRiverMigrations":           "session-scoped advisory lock on one pooled connection; sqlc cannot pin a connection",
 	"internal/db/migration.go:SeedDatabase":                 "seed placeholder executes an inline marker statement",
 	"internal/db/migration_status.go:migrationsTableExists": "pre-migration probe: runs before schema_migrations exists, so no sqlc-visible schema",
+	"tests/mcpresearch/apply_test.go:TestApplying":          "installs a trigger on the test's own database clone that fails one note insert, a failure the real schema cannot produce on demand",
 }
 
 // rawSQLBaseline records raw-SQL calls that predate the rule, keyed

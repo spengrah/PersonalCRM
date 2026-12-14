@@ -79,11 +79,11 @@ func toMethodResult(result *service.ApplyContactMethodsResult) (methodResult, er
 	return methodResult{Outcome: r.Outcome, Method: toMethod(*r.Method)}, nil
 }
 
-// invalidMethod is the tool error for a method a method rule refuses. A
+// InvalidMethod is the tool error for a method a method rule refuses. A
 // format refusal is stated as its rule is defined, from the
 // *service.ContactMethodValueFormatError's fields: its Error text is the REST
 // API's, which states the inclusive byte limit loosely.
-func invalidMethod(err error) *mcp.ToolError {
+func InvalidMethod(err error) *mcp.ToolError {
 	message := err.Error()
 	var format *service.ContactMethodValueFormatError
 	if errors.As(err, &format) {
@@ -112,7 +112,7 @@ func methodError(err error) error {
 	case errors.Is(err, service.ErrMethodNotOwned), errors.Is(err, service.ErrContactMethodNotFound):
 		return errMethodNotFound
 	case errors.As(err, &format), errors.Is(err, service.ErrInvalidOperations):
-		return invalidMethod(err)
+		return InvalidMethod(err)
 	}
 	return err
 }
@@ -157,7 +157,7 @@ func createContact(contacts *service.ContactService) func(context.Context, mcp.W
 		}
 		methods, err := service.PrepareContactMethodInputs(inputs)
 		if err != nil {
-			return contactResult{}, invalidMethod(err)
+			return contactResult{}, InvalidMethod(err)
 		}
 		c, _, err := contacts.CreateContactTx(ctx, env.Tx, repository.CreateContactRequest{FullName: in.FullName}, methods)
 		if errors.Is(err, service.ErrDuplicateMethodValue) {
@@ -245,7 +245,7 @@ func addContactMethod(methods *service.ContactMethodService) func(context.Contex
 		// given, and the service refuses a blank one.
 		if in.Value != "" {
 			if err := service.ValidateContactMethodValueFormat(in.Type, in.Value); err != nil {
-				return methodResult{}, invalidMethod(err)
+				return methodResult{}, InvalidMethod(err)
 			}
 		}
 		result, overwrites, err := methods.ApplyOperationsTx(ctx, env.Tx, in.ContactID, []service.ContactMethodOperation{

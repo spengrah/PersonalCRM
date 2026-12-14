@@ -12,6 +12,7 @@ import (
 	"personal-crm/backend/internal/mcpagent"
 	"personal-crm/backend/internal/mcpcontacts"
 	"personal-crm/backend/internal/mcpknowledge"
+	"personal-crm/backend/internal/mcpresearch"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +24,7 @@ type ToolDeps struct {
 	Calls     *repository.MCPRepository
 	Contacts  mcpcontacts.ContactToolDeps
 	Knowledge mcpknowledge.KnowledgeToolDeps
+	Research  mcpresearch.ResearchToolDeps
 }
 
 // Tools is the registry: the one list of registration groups the server
@@ -33,6 +35,7 @@ func Tools(deps ToolDeps) []mcp.Tool {
 		mcpagent.AgentTools(deps.Calls),
 		mcpcontacts.ContactTools(deps.Contacts),
 		mcpknowledge.KnowledgeTools(deps.Knowledge),
+		mcpresearch.ResearchTools(deps.Research),
 	)
 }
 

@@ -30,6 +30,18 @@ func (q *Queries) AcquireMCPRequestLock(ctx context.Context, arg AcquireMCPReque
 	return err
 }
 
+const AcquireMCPResearchLock = `-- name: AcquireMCPResearchLock :exec
+SELECT pg_advisory_xact_lock(hashtextextended('mcp_research', 0))
+`
+
+// The transaction-scoped advisory lock keyed mcp_research, which serializes
+// research submissions from their lookup to their commit. A call takes it
+// after its request-id lock.
+func (q *Queries) AcquireMCPResearchLock(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, AcquireMCPResearchLock)
+	return err
+}
+
 const FindMCPOKCall = `-- name: FindMCPOKCall :one
 SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at FROM mcp_call
 WHERE agent_id = $1

@@ -66,6 +66,7 @@ func mountOn(t *testing.T, h *synthetic.Harness, database *db.Database) *fixture
 			Households: service.NewHouseholdService(h.Database(), h.ContactService(), accelerated.GetCurrentTime),
 		},
 		Knowledge: mcptest.KnowledgeToolDeps(t, h),
+		Research:  mcptest.ResearchToolDeps(t, h),
 	}
 	router := gin.New()
 	mcpserver.Mount(router, mcpserver.Deps{Database: database, ToolDeps: deps})

@@ -353,7 +353,7 @@ behaviors:
   - id: MCP-022
     title: A research submission is refused for its shape alone, before any lookup
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with research:submit
     when: it calls submit_research
@@ -373,11 +373,15 @@ behaviors:
   - id: MCP-023
     title: A research submission matches a contact only on identifiers and an equal name
     type: business-logic
-    status: proposed
+    status: current
     surface: none
     given: a valid research submission, its identifiers normalized as stored methods are and its name by matching.NormalizePersonName
     when: the server resolves the person
     then:
+      - key: identifiers-normalized
+        text: each identifier is normalized for each method type it is looked up among as the database trigger normalizes a stored method of that type, and found exactly
+      - key: names-normalized
+        text: names compare after Unicode NFKC, case folding, diacritic removal, punctuation replaced by spaces, and whitespace collapsed and trimmed
       - key: lookup-types
         text: an email is looked up among email methods, a phone among phone, whatsapp and signal methods, and a handle among methods of its own type, by one table every lookup uses
       - key: one-contact-equal-name-matches
@@ -399,7 +403,7 @@ behaviors:
   - id: MCP-024
     title: A resolved research submission only adds
     type: business-logic
-    status: proposed
+    status: current
     surface: none
     given: a research submission that matched a contact or created one
     when: it is applied
@@ -417,7 +421,7 @@ behaviors:
   - id: MCP-025
     title: A research result reveals nothing but ambiguity
     type: api
-    status: proposed
+    status: current
     surface: api
     given: a valid research submission
     when: the server answers it
@@ -436,7 +440,7 @@ behaviors:
   - id: MCP-026
     title: Concurrent research about one new person creates one contact
     type: business-logic
-    status: proposed
+    status: current
     surface: none
     given: two research submissions with different request ids about the same person, who matches no contact
     when: they run concurrently
@@ -581,7 +585,7 @@ behaviors:
   - id: MCP-035
     title: A batch runs named write operations all or nothing
     type: business-logic
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write or research:submit
     when: it calls batch with 1 to 50 operations, each naming a write tool and its arguments

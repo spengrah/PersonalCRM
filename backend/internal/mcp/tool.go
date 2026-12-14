@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -11,9 +12,12 @@ import (
 	"slices"
 	"strconv"
 
+	"personal-crm/backend/internal/logger"
+
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -130,9 +134,13 @@ type Tool struct {
 	// operation validates a write tool's arguments as a batch operation
 	// carries them: without intent and request_id.
 	operation *jsonschema.Resolved
+	// shape is a write tool's rule on its input beyond the schema, run after
+	// the schema for a call and for a batch operation alike, before anything
+	// else. A *ToolError it returns is malformed input.
+	shape func(context.Context, json.RawMessage) error
 	// check runs after validate and before anything else: batch checks its
 	// operations there.
-	check func(Caller, json.RawMessage) *rejection
+	check func(context.Context, Caller, json.RawMessage) *rejection
 	// Exactly one of read and write is set.
 	read  func(context.Context, ReadEnv, json.RawMessage) (any, error)
 	write func(context.Context, *writeScope, uuid.UUID, json.RawMessage) (any, error)
@@ -194,6 +202,47 @@ func Write[In writeInput, Out any](name, description string, policy Policy, dest
 			}
 			return out, nil
 		})
+}
+
+// WriteShaped registers a write tool as Write does, with shape, a rule on
+// its input that the schema cannot state. The pipeline runs shape after the
+// schema, and batch runs it for each operation of the tool after the
+// operation's schema, so a refusal is malformed input wherever the tool is
+// called and nothing has run. shape answers from the input alone: a refusal
+// is a *ToolError saying what to change, and any other error is the server's
+// failure.
+func WriteShaped[In writeInput, Out any](name, description string, policy Policy, destructive bool,
+	shape func(context.Context, In) error,
+	h func(context.Context, WriteEnv, In) (Out, error),
+) Tool {
+	t := Write(name, description, policy, destructive, h)
+	t.shape = func(ctx context.Context, args json.RawMessage) error {
+		var in In
+		if err := decodeInput(args, &in); err != nil {
+			return fmt.Errorf("decode %s input: %w", name, err)
+		}
+		return shape(ctx, in)
+	}
+	return t
+}
+
+// shapeRejection runs t's shape rule over args, which passed t's schema, and
+// returns the rejection it calls for, or nil. where says what the arguments
+// are, and after follows a refusal's message.
+func (t Tool) shapeRejection(ctx context.Context, args json.RawMessage, where, after string) *rejection {
+	if t.shape == nil {
+		return nil
+	}
+	err := t.shape(ctx, args)
+	if err == nil {
+		return nil
+	}
+	var te *ToolError
+	if errors.As(err, &te) {
+		return malformed(fmt.Sprintf("%s: %s%s", where, te.Message, after))
+	}
+	logger.Error().Err(err).Str("tool", t.name).Msg("mcp: input shape check failed")
+	return &rejection{OutcomeToolError, errorCodeInternal, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: failedMessage}}
 }
 
 // newWrite builds every write tool, batch included, so each has an input

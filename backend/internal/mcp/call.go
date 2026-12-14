@@ -174,8 +174,11 @@ func (p *pipeline) run(ctx context.Context, c *call, t Tool) (*sdkmcp.CallToolRe
 	if err := validateArguments(t.validate, c.args); err != nil {
 		return p.reject(ctx, c, malformed(fmt.Sprintf("invalid arguments for %s: %v", t.name, err)))
 	}
+	if r := t.shapeRejection(ctx, c.args, "invalid arguments for "+t.name, ""); r != nil {
+		return p.reject(ctx, c, r)
+	}
 	if t.check != nil {
-		if r := t.check(c.caller, c.args); r != nil {
+		if r := t.check(ctx, c.caller, c.args); r != nil {
 			return p.reject(ctx, c, r)
 		}
 	}

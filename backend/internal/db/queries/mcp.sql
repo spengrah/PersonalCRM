@@ -123,3 +123,9 @@ ORDER BY seq;
 SELECT * FROM mcp_change
 WHERE call_id = ANY(sqlc.arg(call_ids)::uuid[])
 ORDER BY seq;
+
+-- name: AcquireMCPResearchLock :exec
+-- The transaction-scoped advisory lock keyed mcp_research, which serializes
+-- research submissions from their lookup to their commit. A call takes it
+-- after its request-id lock.
+SELECT pg_advisory_xact_lock(hashtextextended('mcp_research', 0));

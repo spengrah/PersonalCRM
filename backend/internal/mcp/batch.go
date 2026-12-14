@@ -107,7 +107,7 @@ func newBatch(operations map[string]Tool, policy Policy) Tool {
 	// a single call checks permission before schema, and one error form
 	// answers every refused tool, so a forbidden tool reads as a nonexistent
 	// one.
-	b.check = func(caller Caller, args json.RawMessage) *rejection {
+	b.check = func(ctx context.Context, caller Caller, args json.RawMessage) *rejection {
 		var in batchInput
 		if err := decodeInput(args, &in); err != nil {
 			return malformed(fmt.Sprintf("invalid arguments for batch: %v", err))
@@ -120,6 +120,10 @@ func newBatch(operations map[string]Tool, policy Policy) Tool {
 		for i, op := range in.Operations {
 			if err := validateArguments(operations[op.Tool].operation, op.Arguments); err != nil {
 				return malformed(fmt.Sprintf("operations[%d]: invalid arguments for %s: %v. Give the tool's arguments as a JSON object, without intent and request_id. Nothing was applied.", i, op.Tool, err))
+			}
+			where := fmt.Sprintf("operations[%d]: invalid arguments for %s", i, op.Tool)
+			if r := operations[op.Tool].shapeRejection(ctx, op.Arguments, where, " Nothing was applied."); r != nil {
+				return r
 			}
 		}
 		return nil

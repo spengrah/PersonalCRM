@@ -428,6 +428,12 @@ func (r *IdentityRepository) FindContactMethodsByValueTx(ctx context.Context, tx
 	return matches, nil
 }
 
+// ListLiveContactFullNamesTx returns every live contact's full name, read in
+// tx.
+func (r *IdentityRepository) ListLiveContactFullNamesTx(ctx context.Context, tx pgx.Tx) ([]string, error) {
+	return db.New(tx).ListLiveContactFullNames(ctx)
+}
+
 // BulkLinkToContact links multiple identities to a contact
 func (r *IdentityRepository) BulkLinkToContact(ctx context.Context, identityIDs []uuid.UUID, contactID uuid.UUID, matchType MatchType, confidence *float64) error {
 	matchTypeStr := string(matchType)

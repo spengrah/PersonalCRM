@@ -244,6 +244,13 @@ func (r *MCPRepository) LockRequestTx(ctx context.Context, tx pgx.Tx, agentID uu
 	return db.New(tx).AcquireMCPRequestLock(ctx, db.AcquireMCPRequestLockParams{AgentID: agentID, RequestID: requestID})
 }
 
+// LockResearchTx takes the transaction-scoped advisory lock keyed
+// mcp_research, waiting while another transaction holds it. The lock is
+// released when tx ends.
+func (r *MCPRepository) LockResearchTx(ctx context.Context, tx pgx.Tx) error {
+	return db.New(tx).AcquireMCPResearchLock(ctx)
+}
+
 // FindOKCallTx returns the top-level ok call that owns the agent's request id,
 // or nil when none does.
 func (r *MCPRepository) FindOKCallTx(ctx context.Context, tx pgx.Tx, agentID uuid.UUID, requestID string) (*MCPCall, error) {

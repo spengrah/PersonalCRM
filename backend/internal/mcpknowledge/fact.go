@@ -72,12 +72,11 @@ func offered(p *repository.Predicate) bool {
 }
 
 // AssertFact resolves f into an assert request about the subject contact and
-// asserts it in env's transaction: it checks the predicate is offered, types
-// the value, resolves an edge's object (a live contact, or a label through
-// EnsureEntityTx), stores an occurrence's day as valid_from at UTC midnight,
-// attaches the one agent locator naming env's call, and records each
-// existing assertion the write changed as an assertion change row. A refusal
-// is an *mcp.ToolError.
+// asserts it in env's transaction: it checks the fact as CheckFact does,
+// resolves an edge's object (a live contact, or a label through
+// EnsureEntityTx), attaches the one agent locator naming env's call, and
+// records each existing assertion the write changed as an assertion change
+// row. A refusal is an *mcp.ToolError.
 func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContactID uuid.UUID, in FactInput, opts AssertFactOptions) (service.AssertOutcome, error) {
 	live, err := f.contacts.ContactIsLiveTx(ctx, env.Tx, subjectContactID)
 	if err != nil {
@@ -86,17 +85,9 @@ func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContact
 	if !live {
 		return service.AssertOutcome{}, mcpcontacts.ErrContactNotFound
 	}
-	predicate, err := f.predicates.GetPredicateTx(ctx, env.Tx, in.Predicate)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return service.AssertOutcome{}, fmt.Errorf("load predicate: %w", err)
-	}
-	if err != nil || !offered(predicate) {
-		return service.AssertOutcome{}, f.notOffered(ctx, env, in.Predicate)
-	}
 
 	req := service.AssertRequest{
 		SubjectNodeID: subjectContactID,
-		PredicateKey:  predicate.Key,
 		Confidence:    agentConfidence,
 		Locators: []service.ProvenanceLocator{{
 			SourceKind:   repository.SourceKindAgentSession,
@@ -105,10 +96,11 @@ func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContact
 		}},
 		NoDisplace: opts.NoDisplace,
 	}
-	if err := validity(predicate, in, &req); err != nil {
+	predicate, err := check(ctx, repository.NewPredicateRepository(db.New(env.Tx)), in, &req)
+	if err != nil {
 		return service.AssertOutcome{}, err
 	}
-	if err := f.payload(ctx, env, predicate, in, &req); err != nil {
+	if err := f.object(ctx, env, predicate, in, &req); err != nil {
 		return service.AssertOutcome{}, err
 	}
 
@@ -124,10 +116,41 @@ func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContact
 	return out, nil
 }
 
+// CheckFact refuses, with an *mcp.ToolError, a fact AssertFact would refuse
+// for the fact alone, whatever the CRM holds about its subject or its object:
+// a predicate an agent may not assert, a value or day of the wrong form, or a
+// field the predicate does not take. It reads only the predicate catalog.
+// AssertFact runs the same check before it resolves or writes anything.
+func (f *Facts) CheckFact(ctx context.Context, in FactInput) error {
+	_, err := check(ctx, f.predicates, in, &service.AssertRequest{})
+	return err
+}
+
+// check loads the predicate from predicates, refuses a fact the predicate
+// does not take, and sets req's predicate, value and validity. It reads
+// nothing but the catalog.
+func check(ctx context.Context, predicates *repository.PredicateRepository, in FactInput, req *service.AssertRequest) (*repository.Predicate, error) {
+	predicate, err := predicates.GetPredicate(ctx, in.Predicate)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return nil, fmt.Errorf("load predicate: %w", err)
+	}
+	if err != nil || !offered(predicate) {
+		return nil, notOffered(ctx, predicates, in.Predicate)
+	}
+	req.PredicateKey = predicate.Key
+	if err := validity(predicate, in, req); err != nil {
+		return nil, err
+	}
+	if err := payload(predicate, in, req); err != nil {
+		return nil, err
+	}
+	return predicate, nil
+}
+
 // notOffered refuses a predicate an agent may not assert, naming those it
 // may, as the catalog holds them.
-func (f *Facts) notOffered(ctx context.Context, env mcp.WriteEnv, key string) error {
-	curated, err := f.predicates.ListCuratedTx(ctx, env.Tx)
+func notOffered(ctx context.Context, predicates *repository.PredicateRepository, key string) error {
+	curated, err := predicates.ListCurated(ctx)
 	if err != nil {
 		return fmt.Errorf("list predicates: %w", err)
 	}
@@ -139,12 +162,13 @@ func (f *Facts) notOffered(ctx context.Context, env mcp.WriteEnv, key string) er
 	}
 	return &mcp.ToolError{
 		Code:    "predicate_not_offered",
-		Message: fmt.Sprintf("predicate %q is not one assert_fact takes. Use one of: %s.", key, strings.Join(keys, ", ")),
+		Message: fmt.Sprintf("predicate %q is not one an agent may assert. Use one of: %s.", key, strings.Join(keys, ", ")),
 	}
 }
 
-// payload sets req's value or object as the predicate takes it.
-func (f *Facts) payload(ctx context.Context, env mcp.WriteEnv, predicate *repository.Predicate, in FactInput, req *service.AssertRequest) error {
+// payload refuses a fact whose fields are not those the predicate takes, and
+// sets req's value for a fact predicate.
+func payload(predicate *repository.Predicate, in FactInput, req *service.AssertRequest) error {
 	if predicate.Kind == repository.PredicateKindFact {
 		if in.ObjectContactID != nil || in.Label != nil {
 			return refuse("%s is a fact: give value, not object_contact_id or label.", predicate.Key)
@@ -159,6 +183,21 @@ func (f *Facts) payload(ctx context.Context, env mcp.WriteEnv, predicate *reposi
 		if in.ObjectContactID == nil || in.Label != nil {
 			return refuse("%s takes object_contact_id, the other contact's id from search_contacts, and no label.", predicate.Key)
 		}
+		return nil
+	}
+	if in.Label == nil || strings.TrimSpace(*in.Label) == "" || in.ObjectContactID != nil {
+		return refuse("%s takes label, the %s's name, and no object_contact_id.", predicate.Key, *predicate.ObjectType)
+	}
+	return nil
+}
+
+// object sets req's object for an edge predicate: the live contact
+// object_contact_id names, or the entity the label finds or creates.
+func (f *Facts) object(ctx context.Context, env mcp.WriteEnv, predicate *repository.Predicate, in FactInput, req *service.AssertRequest) error {
+	if predicate.Kind == repository.PredicateKindFact {
+		return nil
+	}
+	if *predicate.ObjectType == repository.NodeTypePerson {
 		live, err := f.contacts.ContactIsLiveTx(ctx, env.Tx, *in.ObjectContactID)
 		if err != nil {
 			return fmt.Errorf("check object contact: %w", err)
@@ -168,10 +207,6 @@ func (f *Facts) payload(ctx context.Context, env mcp.WriteEnv, predicate *reposi
 		}
 		req.ObjectNodeID = in.ObjectContactID
 		return nil
-	}
-
-	if in.Label == nil || strings.TrimSpace(*in.Label) == "" || in.ObjectContactID != nil {
-		return refuse("%s takes label, the %s's name, and no object_contact_id.", predicate.Key, *predicate.ObjectType)
 	}
 	object, err := f.assert.EnsureEntityTx(ctx, env.Tx, *predicate.ObjectType, *in.Label)
 	if err != nil {

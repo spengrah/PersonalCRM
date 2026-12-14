@@ -36,15 +36,11 @@ func noteOp(text string) string {
 // check and schema before any runs, the operations run in order in one
 // transaction, a failing operation applies nothing and claims no request
 // id, and a successful batch answers each operation's result in order, records
-// a child row per operation and replays by its request id. It observes
-// MCP-035's items same-rules-as-single, no-reads-no-nesting,
-// checked-before-running, all-or-nothing, failure-claims-nothing,
-// results-in-order and named-targets-only.
-//
-// TODO: cite those MCP-035 items in the spec marker below once
-// spec/mcp.yaml marks MCP-035 current; spec-coverage refuses a citation of a proposed behavior.
+// a child row per operation and replays by its request id.
 //
 // spec: MCP-028.batch-children
+// spec: MCP-035.same-rules-as-single, MCP-035.no-reads-no-nesting, MCP-035.checked-before-running, MCP-035.all-or-nothing
+// spec: MCP-035.failure-claims-nothing, MCP-035.results-in-order, MCP-035.named-targets-only
 func TestBatch(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

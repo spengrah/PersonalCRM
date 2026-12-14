@@ -14,6 +14,7 @@ import (
 	"personal-crm/backend/internal/events"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/mcpknowledge"
+	"personal-crm/backend/internal/mcpresearch"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic"
@@ -133,6 +134,24 @@ func KnowledgeToolDeps(t *testing.T, h *synthetic.Harness) mcpknowledge.Knowledg
 	return mcpknowledge.KnowledgeToolDeps{
 		Facts:     mcpknowledge.NewFacts(assert, repository.NewPredicateRepository(database.Queries), contacts),
 		Knowledge: mcpknowledge.NewKnowledge(database, assert, repository.NewKnowledgeToolRepository(database.Queries), contacts),
+	}
+}
+
+// ResearchToolDeps are submit_research's dependencies as crm-api builds
+// them, on the harness's database, over the production contact, contact
+// method and assert services with an event bus.
+func ResearchToolDeps(t *testing.T, h *synthetic.Harness) mcpresearch.ResearchToolDeps {
+	t.Helper()
+	database := h.Database()
+	contacts := repository.NewIdentityRepository(database.Queries)
+	predicates := repository.NewPredicateRepository(database.Queries)
+	return mcpresearch.ResearchToolDeps{
+		Calls:      repository.NewMCPRepository(database),
+		Identity:   contacts,
+		Predicates: predicates,
+		Facts:      mcpknowledge.NewFacts(AssertService(t, h), predicates, contacts),
+		Contacts:   h.ContactService(),
+		Methods:    ContactMethodService(t, h),
 	}
 }
 

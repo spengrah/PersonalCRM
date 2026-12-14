@@ -631,6 +631,31 @@ func (q *Queries) ListContactsWithKnowledgeColumns(ctx context.Context) ([]*List
 	return items, nil
 }
 
+const ListLiveContactFullNames = `-- name: ListLiveContactFullNames :many
+SELECT full_name FROM live_contact
+`
+
+// Every live contact's full name.
+func (q *Queries) ListLiveContactFullNames(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, ListLiveContactFullNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var full_name string
+		if err := rows.Scan(&full_name); err != nil {
+			return nil, err
+		}
+		items = append(items, full_name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ListOverdueContacts = `-- name: ListOverdueContacts :many
 SELECT id, full_name, location, birthday, how_met, cadence, last_contacted, profile_photo, deleted_at, created_at, updated_at, contact_by, last_interaction_at, last_outreach_at, last_response_at, awaiting_reply_until, last_skipped_at, last_skipped_contact_by, last_skip_reason, contact_by_direct_set_at, contact_by_direct_set_value FROM contact
 WHERE deleted_at IS NULL

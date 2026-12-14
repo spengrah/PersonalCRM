@@ -50,6 +50,40 @@ func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, 
 	return &i, err
 }
 
+const CreateNoteWithSourceRef = `-- name: CreateNoteWithSourceRef :one
+INSERT INTO note (contact_id, body, category, source_ref)
+VALUES ($1, $2, $3, $4)
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
+`
+
+type CreateNoteWithSourceRefParams struct {
+	ContactID uuid.UUID `json:"contact_id"`
+	Body      string    `json:"body"`
+	Category  *string   `json:"category"`
+	SourceRef *string   `json:"source_ref"`
+}
+
+// Inserts a note naming the row that wrote it, such as mcp:<call id>.
+func (q *Queries) CreateNoteWithSourceRef(ctx context.Context, arg CreateNoteWithSourceRefParams) (*Note, error) {
+	row := q.db.QueryRow(ctx, CreateNoteWithSourceRef,
+		arg.ContactID,
+		arg.Body,
+		arg.Category,
+		arg.SourceRef,
+	)
+	var i Note
+	err := row.Scan(
+		&i.ID,
+		&i.ContactID,
+		&i.Body,
+		&i.Category,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SourceRef,
+	)
+	return &i, err
+}
+
 const CreateNoteWithTimestamp = `-- name: CreateNoteWithTimestamp :one
 INSERT INTO note (contact_id, body, category, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5)

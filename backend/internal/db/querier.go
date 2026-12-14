@@ -27,6 +27,10 @@ type Querier interface {
 	// id>. hashtextextended folds the key into the bigint lock space; a hash
 	// collision only serializes two unrelated keys.
 	AcquireMCPRequestLock(ctx context.Context, arg AcquireMCPRequestLockParams) error
+	// The transaction-scoped advisory lock keyed mcp_research, which serializes
+	// research submissions from their lookup to their commit. A call takes it
+	// after its request-id lock.
+	AcquireMCPResearchLock(ctx context.Context) error
 	// The transaction-scoped advisory lock guarding the single-cardinality conflict
 	// check. The caller passes the Go-computed int64 slot key (e.g.
 	// hashtextextended of the slot identity); the lock auto-releases at tx end. This
@@ -492,6 +496,8 @@ type Querier interface {
 	// Caller supplies the id (for persons, id == contact.id); node has no default.
 	CreateNode(ctx context.Context, arg CreateNodeParams) (*Node, error)
 	CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, error)
+	// Inserts a note naming the row that wrote it, such as mcp:<call id>.
+	CreateNoteWithSourceRef(ctx context.Context, arg CreateNoteWithSourceRefParams) (*Note, error)
 	// Create a note with a specific created_at timestamp (for migrations)
 	CreateNoteWithTimestamp(ctx context.Context, arg CreateNoteWithTimestampParams) (*Note, error)
 	// Inserts an obligation's one task (lifecycle 'obligation'); the partial unique
@@ -1719,6 +1725,8 @@ type Querier interface {
 	// telegram / gcal_attendee / anarlog_* are out of scope (their own
 	// match/enrich flows). ORDER BY ec.id keeps the catchup deterministic.
 	ListLinkedAddressBookExternalContactsForReconcile(ctx context.Context, sources []string) ([]*ListLinkedAddressBookExternalContactsForReconcileRow, error)
+	// Every live contact's full name.
+	ListLiveContactFullNames(ctx context.Context) ([]string, error)
 	// The live contacts with a live observation on any of the interaction nodes,
 	// whether or not a correction excludes it: the contacts a merge of those
 	// nodes recomputes.

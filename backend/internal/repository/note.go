@@ -17,6 +17,9 @@ type NoteCategory string
 const (
 	// NoteCategoryNotepad is the category for the single "scratchpad" note per contact
 	NoteCategoryNotepad NoteCategory = "notepad"
+	// NoteCategoryNote is the category of a note that is not the notepad,
+	// whoever writes it.
+	NoteCategoryNote NoteCategory = "note"
 )
 
 // Note represents a note entity
@@ -155,4 +158,18 @@ func (r *NoteRepository) GetNote(ctx context.Context, id uuid.UUID) (*Note, erro
 // DeleteNote deletes a note by ID
 func (r *NoteRepository) DeleteNote(ctx context.Context, id uuid.UUID) error {
 	return r.queries.DeleteNote(ctx, id)
+}
+
+// CreateNoteWithSourceRef inserts a note in category with sourceRef naming
+// what wrote it.
+func (r *NoteRepository) CreateNoteWithSourceRef(ctx context.Context, contactID uuid.UUID, body string, category NoteCategory, sourceRef string) (*Note, error) {
+	c := string(category)
+	row, err := r.queries.CreateNoteWithSourceRef(ctx, db.CreateNoteWithSourceRefParams{
+		ContactID: contactID, Body: body, Category: &c, SourceRef: &sourceRef,
+	})
+	if err != nil {
+		return nil, err
+	}
+	note := convertDbNote(row)
+	return &note, nil
 }
