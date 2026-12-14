@@ -353,9 +353,8 @@ func TestCallRows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			agent := srv.Agent(t, "crm:read")
-			url := serveAs(t, h, mcp.Caller{AgentID: agent.ID, CredentialID: agent.CredentialID, Permissions: []mcp.Permission{mcp.PermissionCRMRead}}, tools)
-			resp := post(t, url, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tc.tool+
-				`","arguments":{"intent":"try","request_id":"t"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`,
+			resp := agent.PostWithHeader(t, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tc.tool+
+				`","arguments":{"intent":"try","request_id":"t"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`),
 				http.Header{"Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {"tools/call"}, "Mcp-Name": {tc.tool}})
 			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 			answer := readAnswer(t, resp)

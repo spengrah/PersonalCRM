@@ -1,7 +1,8 @@
 // Package mcptest drives mcp.NewHandler in a test: it serves the given tools
 // against a synthetic harness's database and stores agents whose requests
 // carry the mcp.Caller their stored grants give, loaded on every request as
-// the bearer-token middleware loads them.
+// the bearer-token middleware loads them, under the request deadline the
+// middleware starts before it loads them.
 package mcptest
 
 import (
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/events"
@@ -36,16 +38,33 @@ import (
 type Server struct {
 	handler http.Handler
 	calls   *repository.MCPRepository
+	timeout time.Duration
 }
 
-// New builds mcp.NewHandler for tools against the harness's database.
-func New(t *testing.T, h *synthetic.Harness, tools []mcp.Tool) *Server {
+// Option changes how New serves requests.
+type Option func(*Server)
+
+// RequestTimeout gives each request a deadline of d from when it arrives, in
+// place of mcp.RequestTimeout.
+func RequestTimeout(d time.Duration) Option {
+	return func(s *Server) { s.timeout = d }
+}
+
+// New builds mcp.NewHandler for tools against the harness's database. Each
+// request has a deadline of mcp.RequestTimeout from when it arrives, unless
+// an option gives another.
+func New(t *testing.T, h *synthetic.Harness, tools []mcp.Tool, opts ...Option) *Server {
 	t.Helper()
 	calls := repository.NewMCPRepository(h.Database())
-	return &Server{
+	s := &Server{
 		handler: mcp.NewHandler(mcp.HandlerDeps{Database: h.Database(), Calls: calls}, tools),
 		calls:   calls,
+		timeout: mcp.RequestTimeout,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Calls is the repository holding the server's agents and call log.
@@ -70,7 +89,9 @@ func (s *Server) Agent(t *testing.T, grants ...string) *Agent {
 	require.NoError(t, err)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth, err := s.calls.GetCredentialForAuth(r.Context(), keyID)
+		ctx, cancel := context.WithTimeout(r.Context(), s.timeout)
+		defer cancel()
+		auth, err := s.calls.GetCredentialForAuth(ctx, keyID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -80,7 +101,7 @@ func (s *Server) Agent(t *testing.T, grants ...string) *Agent {
 		if len(check.Problems) > 0 {
 			permissions = nil
 		}
-		s.handler.ServeHTTP(w, r.WithContext(mcp.WithCaller(r.Context(), mcp.Caller{
+		s.handler.ServeHTTP(w, r.WithContext(mcp.WithCaller(ctx, mcp.Caller{
 			AgentID: agent.ID, CredentialID: keyID, Permissions: permissions,
 		})))
 	}))
@@ -105,10 +126,22 @@ func (a *Agent) Session(t *testing.T) *sdkmcp.ClientSession {
 // The caller closes the response's body.
 func (a *Agent) Post(t *testing.T, body []byte) *http.Response {
 	t.Helper()
+	return a.PostWithHeader(t, body, nil)
+}
+
+// PostWithHeader sends body as Post does, with header's fields added to the
+// request's.
+func (a *Agent) PostWithHeader(t *testing.T, body []byte, header http.Header) *http.Response {
+	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, a.url, bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	for name, values := range header {
+		for _, v := range values {
+			req.Header.Add(name, v)
+		}
+	}
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	return resp

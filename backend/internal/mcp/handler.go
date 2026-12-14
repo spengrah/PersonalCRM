@@ -85,15 +85,15 @@ func NewHandler(deps HandlerDeps, tools []Tool) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), RequestTimeout)
 		defer cancel()
 		deadline, _ := ctx.Deadline()
+		state := &requestState{deadline: deadline, calls: map[jsonrpc.ID]bool{}}
 		// The SDK reads the whole body before any method runs, and a read
 		// ignores the context: the connection's read deadline bounds it.
-		// Reading the body is the call's work, so it ends RecordReserve
-		// before the request's deadline.
-		if err := http.NewResponseController(w).SetReadDeadline(deadline.Add(-RecordReserve)); err != nil {
+		// Reading the body is the call's work, so it ends at the work
+		// deadline.
+		if err := http.NewResponseController(w).SetReadDeadline(state.workDeadline()); err != nil {
 			logger.Warn().Err(err).Str("agent_id", caller.AgentID.String()).
 				Msg("mcp: the request body's read has no deadline")
 		}
-		state := &requestState{deadline: deadline, calls: map[jsonrpc.ID]bool{}}
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		body := &receivedBody{ReadCloser: r.Body}
 		sdkReq := r.WithContext(context.WithValue(ctx, requestStateKey{}, state))
@@ -143,8 +143,8 @@ type requestState struct {
 	calls      map[jsonrpc.ID]bool
 }
 
-// workDeadline is when a call's work must end: RecordReserve before the
-// request's deadline.
+// workDeadline is when a call's work, reading the request body among it,
+// must end: RecordReserve before the request's deadline.
 func (s *requestState) workDeadline() time.Time {
 	return s.deadline.Add(-RecordReserve)
 }

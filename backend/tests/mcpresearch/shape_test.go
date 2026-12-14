@@ -115,7 +115,7 @@ func TestShapeRefusals(t *testing.T) {
 		{"a works_at label of 501 characters", `{"predicate":"works_at","label":` + tooLong + `}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// spec: MCP-022.shape-only
+			// spec: MCP-022.long-fact-text-refused
 			t.Parallel()
 			g := f.own(t)
 			sh := withFacts(tc.fact)()

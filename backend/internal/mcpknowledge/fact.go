@@ -21,13 +21,14 @@ import (
 // (spec "Knowledge", Provenance).
 const agentConfidence = 80
 
-// maxFactText is the most characters a text value or a label holds. The
+// MaxFactText is the most characters a text value or a label holds. The
 // store keys an assertion by its normalized value (proposition_key) and an
 // entity by its normalized name, each in a btree index whose entry holds at
 // most 2,704 bytes. 500 characters of at most 4 bytes each, with the rest of
 // the key, always fit, so the check refuses what the store cannot hold
-// before any write or research lookup.
-const maxFactText = 500
+// before any write or research lookup. Tool text that states the limit
+// derives it from here.
+const MaxFactText = 500
 
 // PredicateOccurrence is the one predicate whose day an agent gives as
 // occurred_on, stored as the assertion's valid_from (MCP-017.occurrence-day).
@@ -39,9 +40,9 @@ const PredicateOccurrence = "occurrence"
 // kind of entity, and occurred_on for an occurrence.
 type FactInput struct {
 	Predicate       string     `json:"predicate" jsonschema:"The predicate key, from the tool description."`
-	Value           any        `json:"value,omitempty" jsonschema:"A fact's value: text of at most 500 characters, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. An occurrence's value says briefly what happened; put the detail in a note."`
+	Value           any        `json:"value,omitempty" jsonschema:"A fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. An occurrence's value says briefly what happened; put the detail in a note."`
 	ObjectContactID *uuid.UUID `json:"object_contact_id,omitempty" jsonschema:"The other contact's id, for a relationship to a contact."`
-	Label           *string    `json:"label,omitempty" jsonschema:"The place, organization, topic or tag, for lives_in, works_at, interested_in and tagged_as, in at most 500 characters."`
+	Label           *string    `json:"label,omitempty" jsonschema:"The place, organization, topic or tag, for lives_in, works_at, interested_in and tagged_as."`
 	OccurredOn      *string    `json:"occurred_on,omitempty" jsonschema:"The day an occurrence happened, YYYY-MM-DD."`
 	ValidFrom       *string    `json:"valid_from,omitempty" jsonschema:"The first day the fact holds, YYYY-MM-DD. Omit when it holds now."`
 	ValidTo         *string    `json:"valid_to,omitempty" jsonschema:"The day the fact stopped or stops holding, YYYY-MM-DD. Omit when it holds with no end."`
@@ -201,8 +202,8 @@ func payload(predicate *repository.Predicate, in FactInput, req *service.AssertR
 	if in.Label == nil || strings.TrimSpace(*in.Label) == "" {
 		return refuse("%s takes label, the %s's name.", predicate.Key, *predicate.ObjectType)
 	}
-	if utf8.RuneCountInString(*in.Label) > maxFactText {
-		return refuse("%s's label is longer than %d characters. Give the %s's name alone, and put any detail in a note.", predicate.Key, maxFactText, *predicate.ObjectType)
+	if utf8.RuneCountInString(*in.Label) > MaxFactText {
+		return refuse("%s's label is longer than %d characters. Give the %s's name alone, and put any detail in a note.", predicate.Key, MaxFactText, *predicate.ObjectType)
 	}
 	return nil
 }
@@ -249,8 +250,8 @@ func typedValue(predicate *repository.Predicate, value any, req *service.AssertR
 		if !ok || strings.TrimSpace(s) == "" {
 			return refuse("%s takes text as value.", predicate.Key)
 		}
-		if utf8.RuneCountInString(s) > maxFactText {
-			return refuse("%s's value is longer than %d characters. State it in a short value, and put the detail in a note.", predicate.Key, maxFactText)
+		if utf8.RuneCountInString(s) > MaxFactText {
+			return refuse("%s's value is longer than %d characters. State it in a short value, and put the detail in a note.", predicate.Key, MaxFactText)
 		}
 		req.ValueText = &s
 	case repository.PredicateValueTypeNum:

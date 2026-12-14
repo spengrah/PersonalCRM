@@ -33,7 +33,7 @@ var labelPredicates = []string{"lives_in", "works_at", "interested_in"}
 type submitResearchInput struct {
 	mcp.WriteCall
 	Person person `json:"person"`
-	Facts  []fact `json:"facts,omitempty" jsonschema:"Up to 20 facts about the person."`
+	Facts  []fact `json:"facts,omitempty" jsonschema:"Facts about the person."`
 	Note   string `json:"note,omitempty" jsonschema:"Your findings in prose, with the source of each and its links."`
 }
 
@@ -53,8 +53,8 @@ type handle struct {
 // contact, so it cannot state a person edge or a range of time (MCP-022).
 type fact struct {
 	Predicate  string  `json:"predicate" jsonschema:"A predicate key such as job_title, birthday, lives_in, works_at, interested_in or occurrence."`
-	Value      any     `json:"value,omitempty" jsonschema:"The fact's value: text of at most 500 characters, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. An occurrence's value says briefly what happened; put the detail in note."`
-	Label      *string `json:"label,omitempty" jsonschema:"The place, organization or topic, in at most 500 characters, for a predicate the tool description gives a label."`
+	Value      any     `json:"value,omitempty" jsonschema:"The fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. An occurrence's value says briefly what happened; put the detail in note."`
+	Label      *string `json:"label,omitempty" jsonschema:"The place, organization or topic, for a predicate the tool description gives a label."`
 	OccurredOn *string `json:"occurred_on,omitempty" jsonschema:"The day an occurrence happened, YYYY-MM-DD."`
 }
 

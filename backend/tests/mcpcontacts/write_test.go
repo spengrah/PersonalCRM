@@ -98,10 +98,10 @@ func TestCreateContact(t *testing.T) {
 	})
 
 	t.Run("a full_name of only whitespace", func(t *testing.T) {
-		// spec: MCP-014.create-rules, MCP-014.no-clearing
+		// spec: MCP-014.no-blank-name, MCP-014.no-clearing
 		blank := "   "
 		text := f.Refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"`+blank+`"}`)
-		assert.Contains(t, text, "whitespace")
+		assert.Contains(t, text, "full_name", "the guidance names the field to correct")
 		c := f.seed(t)
 		f.Refused(t, "update_contact", `{"intent":"fix a name","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","full_name":"`+blank+`"}`)
 		f.Refused(t, "update_contact", `{"intent":"fix a name","request_id":"`+requestID()+`","contact_id":"`+c.ID.String()+`","full_name":"\t\n"}`)
@@ -124,9 +124,8 @@ func TestCreateContact(t *testing.T) {
 		m := marker()
 		text := f.Refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Di `+m+`",`+
 			`"methods":[{"type":"phone","value":"+5055550199"},{"type":"phone","value":"5055550199"}]}`)
-		// The guidance names the duplicate value, and one of its sentences
-		// tells the agent to give each method once.
-		assert.Contains(t, strings.ToLower(text), "same value")
+		// One of the guidance's sentences tells the agent to give each method
+		// once.
 		assert.True(t, slices.ContainsFunc(strings.Split(strings.ToLower(text), "."), func(sentence string) bool {
 			return strings.Contains(sentence, "each method") && strings.Contains(sentence, "once")
 		}), "a sentence tells the agent to give each method once: %q", text)
@@ -306,10 +305,10 @@ func TestGoneContacts(t *testing.T) {
 		assert.Empty(t, f.search(t, `{"intent":"find","query":"`+m+`"}`).Items, "search does not find it")
 
 		text := f.Refused(t, "get_contact", `{"intent":"read","contact_id":"`+id.String()+`"}`)
-		assert.Contains(t, text, "deleted or merged")
+		assert.Contains(t, text, "search_contacts", "the guidance names the tool that finds the contact")
 
 		text = f.Refused(t, "update_contact", `{"intent":"rename","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","full_name":"New Name"}`)
-		assert.Contains(t, text, "deleted or merged")
+		assert.Contains(t, text, "search_contacts", "the guidance names the tool that finds the contact")
 		assert.Equal(t, "tool_error", f.LastCall(t).Outcome)
 
 		f.Refused(t, "add_contact_method", `{"intent":"new email","request_id":"`+requestID()+`","contact_id":"`+id.String()+`","type":"email","value":"gone@example.test"}`)

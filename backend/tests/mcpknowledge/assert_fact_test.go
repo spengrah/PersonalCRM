@@ -99,15 +99,19 @@ func TestAssertFactPredicates(t *testing.T) {
 	longest := strings.Repeat("𝄞", 500)
 	for _, tc := range []struct {
 		name, fields string
+		stored       func(t *testing.T, listed listedFact) string
 	}{
-		{"an occurrence value", `"predicate":"occurrence","occurred_on":"2026-03-01","value":`},
-		{"a label", `"predicate":"works_at","label":`},
+		{"an occurrence value", `"predicate":"occurrence","occurred_on":"2026-03-01","value":`,
+			func(t *testing.T, listed listedFact) string { return listed.textValue(t) }},
+		{"a label", `"predicate":"works_at","label":`,
+			func(_ *testing.T, listed listedFact) string { return listed.Object.Label.Text }},
 	} {
 		t.Run(tc.name+" of 500 characters is stored, and of 501 refused", func(t *testing.T) {
-			// spec: MCP-017.predicates-offered, MCP-007.is-error-result
+			// spec: MCP-017.long-text-refused, MCP-007.is-error-result
 			t.Parallel()
 			c := f.seed(t)
-			f.assertFact(t, c, tc.fields+jsonString(longest))
+			got := f.assertFact(t, c, tc.fields+jsonString(longest))
+			assert.Equal(t, longest, tc.stored(t, byID(t, f.facts(t, c, `"limit":25`).Items, got.ID)), "list_facts reads back all 500 characters")
 			before := f.count(t, c)
 			message := f.refused(t, "assert_fact", factArgs(c, tc.fields+jsonString(longest+"x")))
 			assert.Contains(t, message, "500 characters")

@@ -5,15 +5,11 @@ package mcpplatform
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
-	"personal-crm/backend/internal/repository"
-	"personal-crm/backend/internal/synthetic"
 	"personal-crm/backend/tests/mcptest"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -43,11 +39,11 @@ func TestWorkOutOfTime(t *testing.T) {
 			}),
 		contacts.update("update_contact"),
 	}
-	srv := mcptest.New(t, h, tools)
+	srv := mcptest.New(t, h, tools, mcptest.RequestTimeout(mcp.RecordReserve+workTime))
 
 	t.Run("a read that runs out of time", func(t *testing.T) {
 		agent := srv.Agent(t, "crm:read")
-		session := serveWithin(t, h, agent, []mcp.Permission{mcp.PermissionCRMRead}, tools)
+		session := agent.Session(t)
 		args := `{"intent":"wait for a read","text":"x"}`
 
 		res, err := callWithin(t, session, "wait_read", args)
@@ -63,7 +59,7 @@ func TestWorkOutOfTime(t *testing.T) {
 
 	t.Run("a write that waits on a row lock until it runs out of time, then its retry", func(t *testing.T) {
 		agent := srv.Agent(t, "crm:read", "crm:write")
-		session := serveWithin(t, h, agent, []mcp.Permission{mcp.PermissionCRMRead, mcp.PermissionCRMWrite}, tools)
+		session := agent.Session(t)
 		contact := seedContact(t, h)
 		name, _ := contactName(t, h, contact)
 		args := `{"intent":"rename a contact","request_id":"r","contact_id":"` + contact.String() + `","full_name":"Renamed Person"}`
@@ -111,24 +107,4 @@ func callWithin(t *testing.T, s *sdkmcp.ClientSession, name, args string) (*sdkm
 	ctx, cancel := context.WithTimeout(t.Context(), mcp.RecordReserve+workTime)
 	defer cancel()
 	return s.CallTool(ctx, &sdkmcp.CallToolParams{Name: name, Arguments: json.RawMessage(args)})
-}
-
-// serveWithin returns a session acting as the agent with the permissions,
-// against mcp.NewHandler over tools, whose every request has a deadline of
-// mcp.RecordReserve and workTime from when it arrives.
-func serveWithin(t *testing.T, h *synthetic.Harness, agent *mcptest.Agent, permissions []mcp.Permission, tools []mcp.Tool) *sdkmcp.ClientSession {
-	t.Helper()
-	handler := mcp.NewHandler(mcp.HandlerDeps{Database: h.Database(), Calls: repository.NewMCPRepository(h.Database())}, tools)
-	caller := mcp.Caller{AgentID: agent.ID, CredentialID: agent.CredentialID, Permissions: permissions}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(mcp.WithCaller(r.Context(), caller), mcp.RecordReserve+workTime)
-		defer cancel()
-		handler.ServeHTTP(w, r.WithContext(ctx))
-	}))
-	t.Cleanup(server.Close)
-	session, err := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "mcpplatform", Version: "1"}, nil).
-		Connect(t.Context(), &sdkmcp.StreamableClientTransport{Endpoint: server.URL, DisableStandaloneSSE: true}, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = session.Close() })
-	return session
 }

@@ -214,8 +214,10 @@ behaviors:
         text: update_contact changes only full_name and cadence fields present in the call; fields left out keep their stored values
       - key: no-clearing
         text: update_contact accepts no empty or null value, so it cannot clear a field
+      - key: no-blank-name
+        text: create_contact and update_contact refuse a full_name of only whitespace as they refuse an empty one, as a tool error asking for the contact's name, and change nothing
     provenance: [MCP server design (2026-12-13), ContactService.UpdateContact]
-    notes: The patch is a service operation under a row lock, never a full replace built from an earlier read (CON-006 is the GUI's full replace).
+    notes: The patch is a service operation under a row lock, never a full replace built from an earlier read (CON-006 is the GUI's full replace). The blank-name refusal is MCP's own; the REST contact routes keep CON-002's rule unchanged.
 
   - id: MCP-015
     title: Contact methods are added or changed, never removed
@@ -284,7 +286,10 @@ behaviors:
         text: the assertion carries one locator with producer kind agent, source kind agent_session and source id mcp:<call id>
       - key: catalog-decides-landing
         text: the predicate's catalog review policy decides whether a new assertion lands accepted or proposed; the tool exposes no ForceConfirm
+      - key: long-text-refused
+        text: a text value or a label of up to 500 characters is stored whole; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
     provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx]
+    notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit.
 
   - id: MCP-018
     title: A logged interaction follows the GUI's manual path
@@ -367,6 +372,8 @@ behaviors:
         text: a name or identifier that normalizes to empty is refused
       - key: fact-cap
         text: a submission with more than 20 facts is refused
+      - key: long-fact-text-refused
+        text: a submission with a fact whose text value or label is longer than 500 characters is refused, with a message that says to shorten it and put the detail in the note (MCP-017.long-text-refused)
       - key: no-crm-references
         text: the input has no field naming a CRM object, and facts admit no validity ranges and no person edges
       - key: shape-only
