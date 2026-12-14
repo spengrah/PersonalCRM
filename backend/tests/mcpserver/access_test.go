@@ -59,6 +59,10 @@ var toolPolicy = map[string][]mcp.Permission{
 	"list_calls":            {mcp.PermissionCallsRead},
 	"get_call":              {mcp.PermissionCallsRead},
 	"send_feedback":         nil,
+	"list_facts":            {mcp.PermissionCRMRead},
+	"list_proposals":        {mcp.PermissionCRMWrite},
+	"assert_fact":           {mcp.PermissionCRMWrite},
+	"review_proposal":       {mcp.PermissionCRMWrite},
 }
 
 // TestAccessOverTheRegistry observes, for every valid grant set and every
@@ -110,13 +114,13 @@ func TestAccessOverTheRegistry(t *testing.T) {
 						stated = append(stated, name)
 					}
 				}
-				var listedPR2 []string
+				var listedStated []string
 				for _, name := range listed {
 					if _, ok := toolPolicy[name]; ok {
-						listedPR2 = append(listedPR2, name)
+						listedStated = append(listedStated, name)
 					}
 				}
-				assert.ElementsMatch(t, stated, listedPR2, "PR2's tools against arc section 4's table")
+				assert.ElementsMatch(t, stated, listedStated, "the tools toolPolicy states against arc section 4's table")
 
 				_, err := callTool(t, session, "no_such_tool", `{"intent":"probe"}`)
 				unknown := rpcError(t, err)

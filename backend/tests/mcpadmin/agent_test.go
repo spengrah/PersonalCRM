@@ -43,17 +43,17 @@ func agentName() string {
 	return "mcpadmin-" + uuid.NewString()
 }
 
-// warnsCallsRead reports whether out holds a line that names calls:read and
-// each thing a grant of it states it reads: every call's arguments, results
-// and previous values (MCP-003.calls-read-warned).
+// warnsCallsRead reports whether out states, across line breaks, that
+// calls:read reads every call, and each thing it reads of a call: its
+// arguments, results and previous values (MCP-003.calls-read-warned).
 func warnsCallsRead(out string) bool {
-	for line := range strings.SplitSeq(out, "\n") {
-		if strings.Contains(line, "calls:read") && strings.Contains(line, "arguments") &&
-			strings.Contains(line, "results") && strings.Contains(line, "previous values") {
-			return true
+	text := strings.ToLower(strings.Join(strings.Fields(out), " "))
+	for _, subject := range []string{"calls:read", "every call", "arguments", "results", "previous values"} {
+		if !strings.Contains(text, subject) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 var tokenPattern = regexp.MustCompile(`crm_[0-9a-f-]{36}_[0-9a-f]{64}`)

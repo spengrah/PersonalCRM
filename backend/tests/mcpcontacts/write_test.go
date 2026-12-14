@@ -111,8 +111,11 @@ func TestCreateContact(t *testing.T) {
 		// The database's normalization equates the two spellings, which the
 		// create path's own duplicate check tells apart.
 		m := marker()
-		f.refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Di `+m+`",`+
+		text := f.refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Di `+m+`",`+
 			`"methods":[{"type":"phone","value":"+5055550199"},{"type":"phone","value":"5055550199"}]}`)
+		// The guidance names the duplicate value and asks for each method once.
+		assert.Contains(t, strings.ToLower(text), "same value")
+		assert.Contains(t, strings.ToLower(text), "once")
 		call := f.lastCall(t)
 		assert.Equal(t, "tool_error", call.Outcome)
 		assert.Equal(t, "invalid_method", call.ErrorCode, "a refusal the agent can correct, not a failure to retry")

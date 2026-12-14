@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/tests/testsupport"
@@ -49,9 +50,7 @@ func (h *assertHarness) acceptExpectingRefusal(t *testing.T, ctx context.Context
 // accepted assertions an acceptance would supersede or bound, and that an
 // acceptance naming that set applies only while the set still holds.
 //
-// TODO: cite MCP-020.list-evidence and MCP-020.accept-checks-seen-current here
-// once MCP-020 is current; spec-coverage refuses a citation of a proposed
-// behavior.
+// spec: MCP-020.list-evidence, MCP-020.accept-checks-seen-current
 func TestAssertService_AcceptChecksReplaces(t *testing.T) {
 	testsupport.RequireDatabase(t)
 	t.Parallel()
@@ -126,8 +125,11 @@ func TestAssertService_AcceptChecksReplaces(t *testing.T) {
 		t.Parallel()
 		gen, _ := migrationGenerator(t)
 		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
+		// The first stint holds today and ends before the later stint starts,
+		// whatever year the test runs in.
+		year := accelerated.GetCurrentTime().UTC().Year()
 		stintReq := textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "a")
-		stintReq.ValidFrom, stintReq.ValidTo = day(2020, 1, 1), day(2040, 1, 1)
+		stintReq.ValidFrom, stintReq.ValidTo = day(year-5, 1, 1), day(year+10, 1, 1)
 		stint := h.assertTx(t, ctx, stintReq).Assertion
 		// Undated, the write would widen the stint's validity, so it lands proposed.
 		proposal := h.assertTx(t, ctx, noDisplace(textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "b"))).Assertion
@@ -135,7 +137,7 @@ func TestAssertService_AcceptChecksReplaces(t *testing.T) {
 		expect := h.replacesTx(t, ctx, proposal.ID)
 		require.Empty(t, expect, "accepting it would only widen the stint")
 		laterReq := textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "c")
-		laterReq.ValidFrom = day(2041, 1, 1)
+		laterReq.ValidFrom = day(year+11, 1, 1)
 		later := h.assertTx(t, ctx, laterReq).Assertion
 		require.Equal(t, repository.AssertionStatusAccepted, later.Status)
 		require.Equal(t, []uuid.UUID{later.ID}, h.replacesTx(t, ctx, proposal.ID), "accepting it would now merge the later stint")

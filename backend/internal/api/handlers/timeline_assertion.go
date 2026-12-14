@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// TimelineAssertionHandler serves the one HTTP read of the assertion store
-// (KNW-038): the assertions beside the content a timeline item's drill-down
-// displays. It is read-only.
+// TimelineAssertionHandler serves the timeline's HTTP read of the assertion
+// store, one of the routes KNW-092 names: the assertions beside the content
+// a timeline item's drill-down displays. It is read-only.
 type TimelineAssertionHandler struct {
 	assertions *service.TimelineAssertionService
 }

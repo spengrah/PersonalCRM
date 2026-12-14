@@ -142,7 +142,7 @@ behaviors:
   - id: MCP-010
     title: Facts read as current accepted assertions, with history on request
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:read
     when: it calls list_facts for a contact
@@ -269,7 +269,7 @@ behaviors:
   - id: MCP-017
     title: Facts are asserted through the knowledge write path with agent provenance
     type: business-logic
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls assert_fact
@@ -325,7 +325,7 @@ behaviors:
   - id: MCP-020
     title: Proposals are listed with what they would replace, and reviewed one at a time
     type: api
-    status: proposed
+    status: current
     surface: api
     given: an agent with crm:write
     when: it calls list_proposals or review_proposal

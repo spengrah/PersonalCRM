@@ -2,9 +2,10 @@
 
 // Assertion-store route ABSENCE pin against the PRODUCTION route tree.
 //
-// KNW-038 is an invariant over the ENTIRE application route set: no HTTP
-// endpoint other than the timeline item assertions read and the bench's
-// judgment and Threads routes exposes assertions, graph nodes, edges,
+// KNW-092 is an invariant over the ENTIRE application route set: no HTTP
+// endpoint other than the timeline item assertions read, the bench's
+// judgment and Threads routes, and the MCP endpoint, whose knowledge tools
+// read and write the store, exposes assertions, graph nodes, edges,
 // predicates, or provenance.
 // A handler-level test cannot prove an absence claim — only enumerating the
 // real router built by the real registerRoutes can. This file reuses the
@@ -27,7 +28,7 @@ import (
 // assertionStoreStems are lowercase substrings that mark a route as exposing
 // the assertion store. Substring (not whole-segment) matching is deliberate:
 // a rename like /graph-nodes or /assertion-list must still trip the scan.
-// Each stem is derived from the KNW-038 statement text and the internal
+// Each stem is derived from the KNW-092 statement text and the internal
 // package surface it names:
 //
 //   - "assert":     assertions themselves (internal/repository/assertion.go,
@@ -78,6 +79,12 @@ var judgmentRoutes = []string{
 	"POST /api/v1/threads/:thread_id/close",
 }
 
+// mcpRoute is the MCP endpoint, whose knowledge tools (list_facts,
+// assert_fact, list_proposals and review_proposal) read and write the
+// assertion store. Which tools expose the store is the registry's, not the
+// route's.
+const mcpRoute = "POST /mcp"
+
 // testJudgmentRoutes record and read judgments for browser tests while no
 // method runs. registerRoutes serves them only under CRM_ENV testing or test.
 var testJudgmentRoutes = []string{
@@ -87,7 +94,7 @@ var testJudgmentRoutes = []string{
 
 // allowedAssertionStoreRoutes are the only routes that may expose the
 // assertion store.
-var allowedAssertionStoreRoutes = slices.Concat([]string{assertionStoreRead}, judgmentRoutes, testJudgmentRoutes)
+var allowedAssertionStoreRoutes = slices.Concat([]string{assertionStoreRead, mcpRoute}, judgmentRoutes, testJudgmentRoutes)
 
 // requireNoAssertionStoreRoutes scans every registered route path other than
 // the allowed ones for the forbidden stems and fails naming the offending
@@ -147,7 +154,7 @@ func TestKnowledgeRouteAbsence_AssertionStoreInvisible(t *testing.T) {
 	testsupport.RequireDatabase(t)
 
 	t.Run("maximal route surface exposes no other assertion-store route", func(t *testing.T) {
-		// spec: KNW-038
+		// spec: KNW-092
 		t.Parallel()
 		cfg := oauthWiringConfig(t)
 		cfg.Features.EnableExternalSync = true
@@ -165,7 +172,7 @@ func TestKnowledgeRouteAbsence_AssertionStoreInvisible(t *testing.T) {
 	})
 
 	t.Run("external-sync-disabled surface exposes no other assertion-store route", func(t *testing.T) {
-		// spec: KNW-038
+		// spec: KNW-092
 		t.Parallel()
 		cfg := oauthWiringConfig(t)
 		cfg.Features.EnableExternalSync = false

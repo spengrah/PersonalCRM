@@ -13,6 +13,7 @@ import (
 
 	"personal-crm/backend/internal/events"
 	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/mcpknowledge"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic"
@@ -112,11 +113,47 @@ func (a *Agent) Post(t *testing.T, body []byte) *http.Response {
 // harness's database, with an event bus and a rematch registry as crm-api
 // passes it, so a method write publishes its rematch event and job in its
 // transaction. The registry holds a stand-in handler for which a new email
-// method is eligible. The bus's River client only inserts, onto the
-// harness's private queue, whose client works each job; the test's cleanup
-// waits for those jobs to finalize before the harness's teardown stops that
-// client.
+// method is eligible.
 func ContactMethodService(t *testing.T, h *synthetic.Harness) *service.ContactMethodService {
+	t.Helper()
+	rematch := service.NewRematchService()
+	rematch.Register(emailRematchHandler{})
+	return service.NewContactMethodService(h.Database(), bus(t, h), rematch)
+}
+
+// KnowledgeToolDeps are the knowledge tools' dependencies as crm-api builds
+// them, over the production AssertService on the harness's database with an
+// event bus, so an assertion publishes its events and jobs in its
+// transaction.
+func KnowledgeToolDeps(t *testing.T, h *synthetic.Harness) mcpknowledge.KnowledgeToolDeps {
+	t.Helper()
+	database := h.Database()
+	assert := AssertService(t, h)
+	reads := repository.NewKnowledgeToolRepository(database.Queries)
+	return mcpknowledge.KnowledgeToolDeps{
+		Database: database,
+		Facts:    mcpknowledge.NewFacts(assert, repository.NewPredicateRepository(database.Queries), reads),
+		Assert:   assert,
+		Reads:    reads,
+	}
+}
+
+// AssertService is the production assert service on the harness's database,
+// with an event bus.
+func AssertService(t *testing.T, h *synthetic.Harness) *service.AssertService {
+	t.Helper()
+	database := h.Database()
+	return service.NewAssertService(database.Pool,
+		repository.NewNodeRepository(database.Queries), repository.NewEntityRepository(database.Queries),
+		repository.NewPredicateRepository(database.Queries), repository.NewAssertionRepository(database.Queries),
+		bus(t, h))
+}
+
+// bus is an event bus on the harness's database whose River client only
+// inserts, onto the harness's private queue, whose client works each job; the
+// test's cleanup waits for those jobs to finalize before the harness's
+// teardown stops that client.
+func bus(t *testing.T, h *synthetic.Harness) *events.Bus {
 	t.Helper()
 	drainCtx := context.WithoutCancel(t.Context())
 	t.Cleanup(func() { require.NoError(t, h.DrainGateB(drainCtx)) })
@@ -125,10 +162,7 @@ func ContactMethodService(t *testing.T, h *synthetic.Harness) *service.ContactMe
 		Hooks: []rivertype.Hook{&queueRouter{queue: replay.SyntheticQueueName(h.Namespace())}},
 	})
 	require.NoError(t, err)
-	bus := events.NewBus(database.Pool, client, repository.NewEventRepository(database.Queries))
-	rematch := service.NewRematchService()
-	rematch.Register(emailRematchHandler{})
-	return service.NewContactMethodService(database, bus, rematch)
+	return events.NewBus(database.Pool, client, repository.NewEventRepository(database.Queries))
 }
 
 // queueRouter puts every job its client inserts on one queue.

@@ -1,0 +1,248 @@
+//go:build integration_testdb
+
+package mcpknowledge
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/repository"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestAssertFactPredicates observes assert_fact accepting exactly the curated
+// predicates about a person that are neither judgment nor correction
+// predicates, with a value of the predicate's type, and refusing anything
+// else with a tool error that says what to change.
+func TestAssertFactPredicates(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+
+	t.Run("an offered fact predicate", func(t *testing.T) {
+		// spec: MCP-017.predicates-offered
+		t.Parallel()
+		c := f.seed(t)
+		got := f.assertFact(t, c, `"predicate":"job_title","value":"Engineer"`)
+		assert.Equal(t, repository.AssertionStatusAccepted, got.Status)
+		assert.Equal(t, "Engineer", byID(t, f.facts(t, c, `"limit":25`).Items, got.ID).textValue(t))
+	})
+
+	// Each refusal names every predicate assert_fact takes, as the catalog
+	// holds them: a curated predicate about a person that is neither a
+	// judgment nor a correction predicate.
+	curated, err := repository.NewPredicateRepository(f.h.Database().Queries).ListCurated(f.ctx)
+	require.NoError(t, err)
+	// requireNamesOffered requires message to name each offered predicate
+	// and no other, apart from the refused one it names once.
+	requireNamesOffered := func(t *testing.T, message, refused string) {
+		t.Helper()
+		for _, p := range curated {
+			want := 0
+			if p.SubjectType == repository.NodeTypePerson && !p.Judgment && !p.Correction && p.Key != "home_address" {
+				want = 1
+			}
+			if p.Key == refused {
+				want++
+			}
+			named := len(regexp.MustCompile(`\b`+p.Key+`\b`).FindAllString(message, -1))
+			assert.Equal(t, want, named, "times %s is named in %q", p.Key, message)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, predicate string
+	}{
+		{"a judgment predicate", "judgment_answer"},
+		{"a correction predicate", "not_participant_in"},
+		{"home_address", "home_address"},
+		{"a predicate whose subject is not a person", "within"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// spec: MCP-017.predicates-offered
+			t.Parallel()
+			c := f.seed(t)
+			before := f.count(t, c)
+			message := f.refused(t, "assert_fact", factArgs(c, `"predicate":"`+tc.predicate+`","value":"x"`))
+			assert.Contains(t, message, tc.predicate)
+			requireNamesOffered(t, message, tc.predicate)
+			assert.Equal(t, before, f.count(t, c), "nothing is asserted")
+		})
+	}
+
+	for _, tc := range []struct {
+		name, fields, wantMessage string
+	}{
+		{"text where a date belongs", `"predicate":"birthday","value":"next spring"`, "YYYY-MM-DD"},
+		{"a number where text belongs", `"predicate":"job_title","value":42`, "text"},
+		{"text where true or false belongs", `"predicate":"traveling","value":"yes"`, "true or false"},
+		{"a value where a contact belongs", `"predicate":"knows","value":"Bob"`, "object_contact_id"},
+	} {
+		t.Run("a value of the wrong type: "+tc.name, func(t *testing.T) {
+			// spec: MCP-017.predicates-offered
+			t.Parallel()
+			c := f.seed(t)
+			before := f.count(t, c)
+			message := f.refused(t, "assert_fact", factArgs(c, tc.fields))
+			assert.Contains(t, message, tc.wantMessage)
+			assert.Equal(t, before, f.count(t, c), "nothing is asserted")
+		})
+	}
+
+	t.Run("a soft-deleted subject contact", func(t *testing.T) {
+		// spec: MCP-017.predicates-offered
+		t.Parallel()
+		message := f.refused(t, "assert_fact", factArgs(f.deleted(t), `"predicate":"job_title","value":"Engineer"`))
+		assert.Contains(t, message, "search_contacts")
+	})
+}
+
+// TestAssertFactObjects observes an edge's object resolving by its kind: a
+// person edge to a live contact by object_contact_id, and lives_in, works_at,
+// interested_in and tagged_as to an entity found or created by the label's
+// normalized name under the predicate's object subtype.
+func TestAssertFactObjects(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	assertions := repository.NewAssertionRepository(f.h.Database().Queries)
+	entities := repository.NewEntityRepository(f.h.Database().Queries)
+
+	// objectOf reads the node an asserted edge points at.
+	objectOf := func(t *testing.T, id uuid.UUID) uuid.UUID {
+		t.Helper()
+		a, err := assertions.GetAssertion(f.ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, a.ObjectNodeID)
+		return *a.ObjectNodeID
+	}
+
+	t.Run("a person edge to a live contact", func(t *testing.T) {
+		// spec: MCP-017.object-resolution
+		t.Parallel()
+		c, introducer := f.seed(t), f.seed(t)
+		got := f.assertFact(t, c, `"predicate":"introduced_by","object_contact_id":"`+introducer.String()+`"`)
+		assert.Equal(t, introducer, objectOf(t, got.ID))
+		assert.Equal(t, &introducer, byID(t, f.facts(t, c, `"limit":25`).Items, got.ID).Object.ContactID)
+	})
+
+	t.Run("a person edge to a soft-deleted contact", func(t *testing.T) {
+		// spec: MCP-017.object-resolution
+		t.Parallel()
+		c := f.seed(t)
+		before := f.count(t, c)
+		message := f.refused(t, "assert_fact", factArgs(c, `"predicate":"introduced_by","object_contact_id":"`+f.deleted(t).String()+`"`))
+		assert.Contains(t, message, "search_contacts")
+		assert.Equal(t, before, f.count(t, c), "nothing is asserted")
+	})
+
+	for _, tc := range []struct {
+		predicate, subtype string
+	}{
+		{"lives_in", repository.EntitySubtypePlace},
+		{"works_at", repository.EntitySubtypeOrganization},
+		{"interested_in", repository.EntitySubtypeTopic},
+		{"tagged_as", repository.EntitySubtypeTag},
+	} {
+		t.Run("a label for "+tc.predicate, func(t *testing.T) {
+			// spec: MCP-017.object-resolution
+			t.Parallel()
+			c := f.seed(t)
+			label := "Label " + uuid.NewString()[:8]
+			got := f.assertFact(t, c, `"predicate":"`+tc.predicate+`","label":`+jsonString(label))
+
+			entity, err := entities.FindEntityBySubtypeName(f.ctx, tc.subtype, strings.ToLower(label))
+			require.NoError(t, err, "the label resolves to a %s entity by its normalized name", tc.subtype)
+			assert.Equal(t, entity.NodeID, objectOf(t, got.ID))
+			assert.Equal(t, label, byID(t, f.facts(t, c, `"limit":25`).Items, got.ID).Object.Label.Text)
+		})
+	}
+
+	t.Run("one label asserted twice resolves to one entity", func(t *testing.T) {
+		// spec: MCP-017.object-resolution
+		t.Parallel()
+		label := "Climber " + uuid.NewString()[:8]
+		first := f.assertFact(t, f.seed(t), `"predicate":"tagged_as","label":`+jsonString(label))
+		second := f.assertFact(t, f.seed(t), `"predicate":"tagged_as","label":`+jsonString("  "+strings.ToUpper(label)+" "))
+		assert.Equal(t, objectOf(t, first.ID), objectOf(t, second.ID))
+	})
+}
+
+// TestAssertFactProvenance observes each assertion assert_fact writes
+// carrying one agent locator naming its call, at confidence 80, and landing
+// as the predicate's catalog review policy decides.
+func TestAssertFactProvenance(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	assertions := repository.NewAssertionRepository(f.h.Database().Queries)
+
+	// requireAgentLocator requires the assertion's one locator to name call.
+	requireAgentLocator := func(t *testing.T, assertionID, callID uuid.UUID) {
+		t.Helper()
+		provenance, err := assertions.ListProvenance(f.ctx, assertionID)
+		require.NoError(t, err)
+		require.Len(t, provenance, 1)
+		assert.Equal(t, repository.ProducerKindAgent, provenance[0].ProducerKind)
+		assert.Equal(t, repository.SourceKindAgentSession, provenance[0].SourceKind)
+		assert.Equal(t, mcp.SourceRef(callID), provenance[0].SourceID)
+		a, err := assertions.GetAssertion(f.ctx, assertionID)
+		require.NoError(t, err)
+		assert.EqualValues(t, 80, a.Confidence)
+	}
+
+	t.Run("a single call", func(t *testing.T) {
+		// spec: MCP-017.agent-provenance
+		t.Parallel()
+		f := f.own(t)
+		got := f.assertFact(t, f.seed(t), `"predicate":"job_title","value":"Engineer"`)
+		call := f.lastCall(t)
+		require.Equal(t, "assert_fact", call.Tool)
+		requireAgentLocator(t, got.ID, call.ID)
+	})
+
+	t.Run("an operation in a batch", func(t *testing.T) {
+		// spec: MCP-017.agent-provenance
+		t.Parallel()
+		f := f.own(t)
+		c := f.seed(t)
+		var out struct {
+			Results []asserted `json:"results"`
+		}
+		f.ok(t, "batch", `{"intent":"record what Spencer learned","request_id":"`+uuid.NewString()+`","operations":[`+
+			`{"tool":"assert_fact","arguments":{"contact_id":"`+c.String()+`","predicate":"how_met","value":"at a conference"}},`+
+			`{"tool":"assert_fact","arguments":{"contact_id":"`+c.String()+`","predicate":"job_title","value":"Engineer"}}]}`, &out)
+		require.Len(t, out.Results, 2)
+		batch := f.lastCall(t)
+		require.Equal(t, "batch", batch.Tool)
+		require.Len(t, batch.Operations, 2)
+		for i, op := range batch.Operations {
+			requireAgentLocator(t, out.Results[i].ID, op.ID)
+		}
+	})
+
+	t.Run("an auto-apply predicate lands accepted", func(t *testing.T) {
+		// spec: MCP-017.catalog-decides-landing
+		t.Parallel()
+		got := f.assertFact(t, f.seed(t), `"predicate":"preference","value":"tea"`)
+		assert.Equal(t, repository.AssertionStatusAccepted, got.Status)
+	})
+
+	t.Run("partner_of lands proposed", func(t *testing.T) {
+		// spec: MCP-017.catalog-decides-landing
+		t.Parallel()
+		got := f.assertFact(t, f.seed(t), `"predicate":"partner_of","object_contact_id":"`+f.seed(t).String()+`"`)
+		assert.Equal(t, repository.AssertionStatusProposed, got.Status)
+	})
+
+	t.Run("an argument named force_confirm is refused by schema", func(t *testing.T) {
+		// spec: MCP-017.catalog-decides-landing
+		t.Parallel()
+		c := f.seed(t)
+		before := f.count(t, c)
+		f.malformed(t, "assert_fact", factArgs(c, `"predicate":"job_title","value":"Engineer","force_confirm":true`))
+		assert.Equal(t, before, f.count(t, c), "nothing is asserted")
+	})
+}

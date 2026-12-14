@@ -418,7 +418,7 @@ behaviors:
         text: a refused request changes no interaction, judgment, cadence field or task and publishes nothing
       - key: removal-is-only-delete
         text: the removal request is the only way over HTTP to remove a participation; the surface has no request that deletes an interaction
-    notes: No correction answer carries an assertion, predicate or provenance (KNW-038).
+    notes: No correction answer carries an assertion, predicate or provenance (KNW-092).
 
   - id: IXN-020
     title: A missed call without voicemail appears as cadence-inert evidence
@@ -637,7 +637,7 @@ behaviors:
       - key: no-cited-content-empty
         text: an item with no cited content answers an empty list
     provenance: [TimelineAssertionService.ListTimelineAssertions]
-    notes: The displayed content is IXN-034's content read for the same identity and contact. This read is the one HTTP read of the assertion store (KNW-038).
+    notes: The displayed content is IXN-034's content read for the same identity and contact. This read is the timeline's HTTP read of the assertion store, one of the routes KNW-092 names.
 
   - id: IXN-041
     title: The Interactions tab lists every interaction across contacts, one row per interaction

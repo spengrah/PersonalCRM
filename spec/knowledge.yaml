@@ -535,11 +535,11 @@ behaviors:
   - id: KNW-038
     title: HTTP reads the assertion store only beside the content a timeline drill-down displays
     type: invariant
-    status: current
+    status: retired
     surface: api
     statement: the only HTTP endpoints that expose assertions, graph nodes, edges, predicates, or provenance are the read-only timeline item assertions read, which returns the non-correction assertions whose provenance cites content a timeline item's drill-down displays, and the bench's judgment routes (KNW-049, KNW-050), which read decision-model judgments and record the user's reviews; the contact payload's derived location, birthday, and how-met fields remain a client-visible projection of the store.
     provenance: [TimelineAssertionService, RegisterContactRoutes, contact_dto.go, RegisterJudgmentRoutes]
-    notes: Supersedes KNW-033. What the read returns is IXN-039; its rendering beside the content is IXN-023.
+    notes: Supersedes KNW-033. What the read returns is IXN-039; its rendering beside the content is IXN-023. Retired when the MCP server's knowledge tools began reading and writing the assertion store over HTTP. KNW-092 replaces it.
 
   # --- Decision-model judgments ---
 
@@ -1316,11 +1316,11 @@ behaviors:
   - id: KNW-092
     title: HTTP exposes the assertion store through the timeline read, the judgment routes and the MCP tools
     type: invariant
-    status: proposed
+    status: current
     surface: api
     statement: the HTTP routes that expose assertions, graph nodes, edges, predicates or provenance are the read-only timeline item assertions read, the bench's judgment routes (KNW-049, KNW-050), and the MCP tools at /mcp that read facts (MCP-010), assert them (MCP-017), and list and review proposals (MCP-020); no MCP tool returns provenance quotes; the contact payload's derived location, birthday and how-met fields remain a client-visible projection of the store.
     provenance: [MCP server design (2026-12-13)]
-    notes: Replaces KNW-038 when the MCP server ships; retire KNW-038 in the same PR that flips this to current.
+    notes: Replaces KNW-038.
 
   - id: KNW-093
     title: A write that must not displace lands proposed instead
@@ -1345,7 +1345,7 @@ behaviors:
   - id: KNW-094
     title: An occurrence lands accepted by default
     type: data
-    status: proposed
+    status: current
     surface: none
     when: a write of the occurrence predicate lands
     then:

@@ -69,7 +69,7 @@ func RegisterContactRoutes(v1 *gin.RouterGroup, deps ContactRouteDeps) {
 	}
 
 	v1.GET("/timeline-items/:kind/:id/content", deps.Interaction.GetTimelineItemContent)
-	// The one HTTP read of the assertion store (KNW-038).
+	// The timeline's HTTP read of the assertion store (KNW-092).
 	v1.GET("/timeline-items/:kind/:id/assertions", deps.TimelineAssertion.GetTimelineItemAssertions)
 
 	// Interaction routes (non-contact-scoped)

@@ -1417,6 +1417,12 @@ type Querier interface {
 	// deterministic across runs (flake-free tests + stable UI). Casts to
 	// text[]/uuid[] keep the generated Go types concrete.
 	ListAnarlogTitleGroups(ctx context.Context) ([]*ListAnarlogTitleGroupsRow, error)
+	// The newest notes of live contacts whose source_ref names a call whose
+	// agent_session locator backs the assertion: the notes an MCP call wrote with
+	// the evidence it asserted.
+	ListAssertionCallNotes(ctx context.Context, arg ListAssertionCallNotesParams) ([]*ListAssertionCallNotesRow, error)
+	// The producer kinds of an assertion's provenance, each once.
+	ListAssertionProducerKinds(ctx context.Context, assertionID uuid.UUID) ([]string, error)
 	// All assertions for a subject node (any status), newest first — the review /
 	// history surface.
 	ListAssertionsBySubject(ctx context.Context, subjectNodeID uuid.UUID) ([]*Assertion, error)
@@ -1467,6 +1473,18 @@ type Querier interface {
 	// to comms_message), so the re-derivation never spends Gmail quota re-fetching
 	// mail for a deleted contact.
 	ListCommsMessagesMissingParticipantNames(ctx context.Context, arg ListCommsMessagesMissingParticipantNamesParams) ([]*ListCommsMessagesMissingParticipantNamesRow, error)
+	// The MCP knowledge tools' reads of the assertion store (KNW-092). The reads
+	// leave out correction and judgment predicates: those hold the user's
+	// corrections of interactions and the decision model's judgments, which no
+	// MCP tool serves.
+	// A contact's facts and edges for list_facts: the assertions whose subject is
+	// the contact, and the edges whose object is the contact under a symmetric or
+	// inverse-paired predicate, which the store keeps in canonical form with the
+	// other end as subject. A row is current when it is accepted and its validity
+	// holds at now. With include_history, superseded rows and accepted rows whose
+	// validity ended by now come too. Both ends of a row are live nodes. Keyset
+	// paging on (created_at, id).
+	ListContactFacts(ctx context.Context, arg ListContactFactsParams) ([]*ListContactFactsRow, error)
 	// Lightweight IDs-only variant of ListContacts for navigation (no pagination);
 	// same WHERE + ORDER BY shape as ListContacts.
 	ListContactIDs(ctx context.Context, arg ListContactIDsParams) ([]uuid.UUID, error)
@@ -1482,6 +1500,13 @@ type Querier interface {
 	// names its linked address-book records carry.
 	ListContactNamesForMasking(ctx context.Context) ([]*ListContactNamesForMaskingRow, error)
 	ListContactNotes(ctx context.Context, arg ListContactNotesParams) ([]*Note, error)
+	// Proposed assertions about a live contact, oldest first, for list_proposals
+	// and review_proposal. The contact is contact_id when it is given, and the
+	// subject otherwise: a proposal about it has it as subject, or as the object
+	// of a symmetric or inverse-paired edge, and the proposal's other end is a
+	// live node. proposal_id, when given, keeps that one proposal. Keyset paging
+	// on (created_at, id).
+	ListContactProposals(ctx context.Context, arg ListContactProposalsParams) ([]*ListContactProposalsRow, error)
 	// ListContactTagsWithLiveContact returns every contact_tag whose contact is NOT
 	// soft-deleted (the `crm-admin --migrate-tags` source set). Deleted contacts are
 	// skipped permanently — the assertion write path rejects a tombstoned subject
@@ -1753,6 +1778,9 @@ type Querier interface {
 	// matched, by the call's id, and to the half-open range of its start; each
 	// narrowing is absent when its argument is NULL. Latest first.
 	ListMissedCalls(ctx context.Context, arg ListMissedCallsParams) ([]*PhoneCall, error)
+	// The label of each node: its canonical label, and for a person node that is
+	// a live contact, the contact's id and full name.
+	ListNodeLabels(ctx context.Context, ids []uuid.UUID) ([]*ListNodeLabelsRow, error)
 	// List non-sensitive credential info for all credentials of a provider
 	ListOAuthCredentialStatuses(ctx context.Context, provider string) ([]*ListOAuthCredentialStatusesRow, error)
 	// List all OAuth credentials for a provider
@@ -3252,6 +3280,9 @@ type Querier interface {
 	// TEST ONLY. See TestInsertExternalContactRawEmails. Same rationale for
 	// calendar_event.attendees.
 	TestInsertCalendarEventRawAttendees(ctx context.Context, arg TestInsertCalendarEventRawAttendeesParams) (*CalendarEvent, error)
+	// Test-only: inserts a note as an MCP call writes one, its source_ref naming
+	// the call, at a given time. Production code MUST NOT call this.
+	TestInsertCallNote(ctx context.Context, arg TestInsertCallNoteParams) (uuid.UUID, error)
 	// Test-only: inserts a comms_message already linked to an interaction. Used by
 	// the venue backfill test to seed an email/gchat thread container row.
 	// Production code MUST NOT call this.

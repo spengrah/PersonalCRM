@@ -18,8 +18,7 @@ import (
 // gives occurrence: it lands accepted from every producer kind unless the
 // writer forces confirmation, and no other predicate's policy changes.
 //
-// TODO: cite KNW-094.auto-if-confident and KNW-094.others-unchanged here once
-// KNW-094 is current; spec-coverage refuses a citation of a proposed behavior.
+// spec: KNW-094.auto-if-confident, KNW-094.others-unchanged
 func TestAssertTx_OccurrencePolicy(t *testing.T) {
 	testsupport.RequireDatabase(t)
 	t.Parallel()

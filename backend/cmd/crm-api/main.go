@@ -446,7 +446,7 @@ func run() int {
 		AnarlogDiscoveryHandler:  anarlogDiscoveryHandler,
 		SuggestionHandler:        suggestionHandler,
 		ExternalContactRepo:      externalContactRepo,
-		MCP:                      buildMCP(database, contactService, handlersCore),
+		MCP:                      buildMCP(database, contactService, handlersCore, graph),
 		ContactService:           contactService,
 		MeetingNoteRepoForIngest: meetingNoteRepoForIngest,
 	})

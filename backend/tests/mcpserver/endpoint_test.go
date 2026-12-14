@@ -82,11 +82,18 @@ func TestEndpointBounds(t *testing.T) {
 		t.Parallel()
 		instructions := f.session(t, f.agent(t).token).InitializeResult().Instructions
 		assert.Less(t, utf8.RuneCountInString(instructions), 1000)
-		// The instructions name what they must explain: the CRM, the intent
-		// argument and the send_feedback tool.
-		for _, name := range []string{"CRM", "intent", "send_feedback"} {
-			assert.Contains(t, instructions, name)
+		// Each subject the instructions explain is a sentence that names it
+		// with what it says of it: what the CRM holds, the job intent names,
+		// and when send_feedback is the tool.
+		sentences := strings.Split(strings.ToLower(instructions), ". ")
+		explains := func(name string, about ...string) bool {
+			return slices.ContainsFunc(sentences, func(s string) bool {
+				return strings.Contains(s, name) && slices.ContainsFunc(about, func(a string) bool { return strings.Contains(s, a) })
+			})
 		}
+		assert.True(t, explains("crm", "people", "contacts"), "what the CRM holds: %s", instructions)
+		assert.True(t, explains("intent", "job", "task"), "the job intent names: %s", instructions)
+		assert.True(t, explains("send_feedback", "fit", "no tool", "unexpected", "expected"), "when to call send_feedback: %s", instructions)
 	})
 }
 

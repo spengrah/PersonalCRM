@@ -237,7 +237,17 @@ func getPredicate(ctx context.Context, q db.Querier, key string) (*Predicate, er
 
 // ListCurated returns all curated-core predicates, ordered by key.
 func (r *PredicateRepository) ListCurated(ctx context.Context) ([]Predicate, error) {
-	rows, err := r.queries.ListCuratedPredicates(ctx)
+	return listCurated(ctx, r.queries)
+}
+
+// ListCuratedTx is the tx-bound variant of ListCurated, for a caller inside a
+// tx (see GetPredicateTx).
+func (r *PredicateRepository) ListCuratedTx(ctx context.Context, tx pgx.Tx) ([]Predicate, error) {
+	return listCurated(ctx, db.New(tx))
+}
+
+func listCurated(ctx context.Context, q db.Querier) ([]Predicate, error) {
+	rows, err := q.ListCuratedPredicates(ctx)
 	if err != nil {
 		return nil, err
 	}

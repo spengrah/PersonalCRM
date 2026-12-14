@@ -446,40 +446,49 @@ func (s *AssertService) Assert(ctx context.Context, req AssertRequest) (a *repos
 // writer changes an assertion the write read without a row lock before the
 // write changes it, the write runs again from fresh reads.
 func (s *AssertService) AssertTx(ctx context.Context, tx pgx.Tx, req AssertRequest) (AssertOutcome, error) {
+	return retryInSavepoint(ctx, tx, func(sp pgx.Tx) (AssertOutcome, error) {
+		changes := newChangeSet()
+		a, err := s.assertTx(ctx, sp, req, changes)
+		if err != nil {
+			return AssertOutcome{}, err
+		}
+		return s.outcome(ctx, sp, a, changes)
+	})
+}
+
+// retryInSavepoint runs attempt in a savepoint of tx, and runs it again in a
+// fresh savepoint while it ends in errAssertionChanged and the savepoint
+// rolled back, so each attempt starts from what tx held before the first.
+func retryInSavepoint[T any](ctx context.Context, tx pgx.Tx, attempt func(sp pgx.Tx) (T, error)) (T, error) {
 	for {
-		out, err := s.assertAttempt(ctx, tx, req)
+		out, err := attemptInSavepoint(ctx, tx, attempt)
 		if !errors.Is(err, errAssertionChanged) {
 			return out, err
 		}
 	}
 }
 
-// assertAttempt runs one attempt of the write in a savepoint of tx. An attempt
-// that fails, errAssertionChanged among the causes, rolls back to the
-// savepoint, so the next attempt starts from what tx held before it.
-func (s *AssertService) assertAttempt(ctx context.Context, tx pgx.Tx, req AssertRequest) (out AssertOutcome, err error) {
+// attemptInSavepoint runs attempt once in a savepoint of tx. When attempt
+// fails, the savepoint rolls back and attempt's error is returned; when the
+// rollback fails, its error is returned instead, carrying attempt's only as
+// text, so a conflict whose rollback failed is never retried. When attempt
+// succeeds, the savepoint is released; a failed release closes the savepoint,
+// so its error is returned without a rollback.
+func attemptInSavepoint[T any](ctx context.Context, tx pgx.Tx, attempt func(sp pgx.Tx) (T, error)) (T, error) {
+	var zero T
 	sp, err := tx.Begin(ctx)
 	if err != nil {
-		return AssertOutcome{}, fmt.Errorf("begin assert savepoint: %w", err)
+		return zero, fmt.Errorf("begin assert savepoint: %w", err)
 	}
-	defer func() {
-		if err == nil {
-			return
-		}
-		if rb := sp.Rollback(ctx); rb != nil {
-			err = errors.Join(err, fmt.Errorf("roll back assert savepoint: %w", rb))
-		}
-	}()
-	changes := newChangeSet()
-	a, err := s.assertTx(ctx, sp, req, changes)
+	out, err := attempt(sp)
 	if err != nil {
-		return AssertOutcome{}, err
+		if rb := sp.Rollback(ctx); rb != nil {
+			return zero, fmt.Errorf("roll back assert savepoint after %v: %w", err, rb) //nolint:errorlint // the attempt's error must not match errAssertionChanged, or the caller would retry on a transaction in an unknown state
+		}
+		return zero, err
 	}
-	if out, err = s.outcome(ctx, sp, a, changes); err != nil {
-		return AssertOutcome{}, err
-	}
-	if err = sp.Commit(ctx); err != nil {
-		return AssertOutcome{}, fmt.Errorf("release assert savepoint: %w", err)
+	if err := sp.Commit(ctx); err != nil {
+		return zero, fmt.Errorf("release assert savepoint: %w", err)
 	}
 	return out, nil
 }
