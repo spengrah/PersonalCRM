@@ -18,8 +18,8 @@ import (
 // call's row, or inside a batch at the operation's child row, and that a
 // call failing after it recorded leaves none (MCP-027.same-transaction).
 //
-// TODO: cite MCP-027.same-transaction in a spec marker once PR6 marks
-// MCP-027 current; spec-coverage refuses a citation of a proposed behavior.
+// TODO: cite MCP-027.same-transaction in a spec marker once
+// spec/mcp.yaml marks MCP-027 current; spec-coverage refuses a citation of a proposed behavior.
 func TestChangeRows(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

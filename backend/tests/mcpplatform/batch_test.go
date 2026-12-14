@@ -41,8 +41,8 @@ func noteOp(text string) string {
 // checked-before-running, all-or-nothing, failure-claims-nothing,
 // results-in-order and named-targets-only.
 //
-// TODO: cite those MCP-035 items in the spec marker below once PR5 marks
-// MCP-035 current; spec-coverage refuses a citation of a proposed behavior.
+// TODO: cite those MCP-035 items in the spec marker below once
+// spec/mcp.yaml marks MCP-035 current; spec-coverage refuses a citation of a proposed behavior.
 //
 // spec: MCP-028.batch-children
 func TestBatch(t *testing.T) {

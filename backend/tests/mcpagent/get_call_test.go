@@ -25,7 +25,7 @@ func TestGetCall(t *testing.T) {
 	t.Run("a change row's previous value over 2,000 characters", func(t *testing.T) {
 		// spec: MCP-030.get-whole
 		// The change row read whole is also MCP-027's readable-whole, which
-		// flips in PR6.
+		// stays proposed in spec/mcp.yaml, so it carries no spec marker.
 		agent := srv.Agent(t, "crm:read", "crm:write")
 		callTool(t, agent.Session(t), "overwrite", `{"intent":"rename","request_id":"ow-1","contact_id":"`+contact.String()+`","previous":"`+long+`","current":"Short"}`)
 		page := listCalls(t, reader, `{"intent":"audit","agent_id":"`+agent.ID.String()+`"}`)

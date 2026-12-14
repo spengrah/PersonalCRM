@@ -42,12 +42,11 @@ func admits(d mcp.Declaration, set []mcp.Permission) bool {
 	return d.AnyAgent || slices.ContainsFunc(d.Permissions, func(p mcp.Permission) bool { return slices.Contains(set, p) })
 }
 
-// pr2Policy is arc section 4's policy table for PR2's tools, stated here
-// rather than read from the tools' declarations: the permission that lists
-// each tool, and "" for send_feedback, which every agent lists. At PR2 a
-// batch may hold only crm:write tools, so batch is listed exactly with
-// crm:write (ruling R12).
-var pr2Policy = map[string]mcp.Permission{
+// toolPolicy is the design's policy table for the registered tools, stated
+// here rather than read from the tools' declarations: the permission that
+// lists each tool, and "" for send_feedback, which every agent lists. While
+// only crm:write tools are batchable, batch is listed exactly with crm:write.
+var toolPolicy = map[string]mcp.Permission{
 	"search_contacts":       mcp.PermissionCRMRead,
 	"get_contact":           mcp.PermissionCRMRead,
 	"create_contact":        mcp.PermissionCRMWrite,
@@ -64,8 +63,7 @@ var pr2Policy = map[string]mcp.Permission{
 // tool of the registry mcpserver.Tools assembles, batch included, that an
 // agent holding the set lists the tool and can call it exactly when the
 // tool's declared policy admits the set, a forbidden call answering as a
-// nonexistent tool does; and that PR2's tools are listed as arc section 4's
-// policy table states.
+// nonexistent tool does; and that the tools are listed as toolPolicy states.
 //
 // spec: MCP-005
 func TestAccessOverTheRegistry(t *testing.T) {
@@ -105,14 +103,14 @@ func TestAccessOverTheRegistry(t *testing.T) {
 				assert.ElementsMatch(t, want, listed, "tools/list derives from the declarations")
 
 				var stated []string
-				for name, p := range pr2Policy {
+				for name, p := range toolPolicy {
 					if p == "" || slices.Contains(vs.set, p) {
 						stated = append(stated, name)
 					}
 				}
 				var listedPR2 []string
 				for _, name := range listed {
-					if _, ok := pr2Policy[name]; ok {
+					if _, ok := toolPolicy[name]; ok {
 						listedPR2 = append(listedPR2, name)
 					}
 				}

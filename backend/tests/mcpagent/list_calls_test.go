@@ -90,8 +90,8 @@ func TestListCallsFilters(t *testing.T) {
 // TestListCallsPages observes list_calls' pages: 10 calls when no limit is
 // given, at most 25 for any limit, and a cursor that continues by
 // (created_at, id), so calls sharing one created_at are each returned once,
-// newest first. These are MCP-008's page limits and order, which flip in
-// PR6, so no subtest carries a spec marker.
+// newest first. These are MCP-008's page limits and order, which
+// spec/mcp.yaml marks proposed, so no subtest carries a spec marker.
 func TestListCallsPages(t *testing.T) {
 	t.Parallel()
 	h, srv := newServer(t)
@@ -149,8 +149,8 @@ func TestListCallsPages(t *testing.T) {
 // TestListCallsItems observes each listed call carrying its stored id, agent
 // id, tool, intent, request id, arguments, result, outcome and time, newest
 // first across calls with distinct times, with a result over 2,000
-// characters cut and flagged (MCP-008's order and truncation, which flip in
-// PR6, so the test carries no spec marker).
+// characters cut and flagged (MCP-008's order and truncation, which spec/mcp.yaml
+// marks proposed, so the test carries no spec marker).
 func TestListCallsItems(t *testing.T) {
 	t.Parallel()
 	_, srv := newServer(t, overwriteTool())
@@ -211,7 +211,8 @@ func TestListCallsItems(t *testing.T) {
 // TestListCallsTruncatesLongText observes every list_calls field that can
 // exceed 2,000 characters cut to 2,000 and flagged, whatever outcome kept
 // it, and get_call returning it whole. The cut is MCP-008's truncation of
-// list text, which flips in PR6, so only the whole read carries a marker.
+// list text, which spec/mcp.yaml marks proposed, so only the whole read
+// carries a marker.
 func TestListCallsTruncatesLongText(t *testing.T) {
 	t.Parallel()
 	_, srv := newServer(t)
