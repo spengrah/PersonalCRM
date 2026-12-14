@@ -56,7 +56,12 @@ export function HouseholdRows({
   // The drawer edits what it was opened on, even if a save there takes this
   // contact out of that household, so it closes only when the user closes it.
   const [target, setTarget] = useState<DrawerTarget | null>(null)
+  // The inline address editor's draft. Opening the drawer discards it: a save
+  // there can change the household or its address, and a draft read before
+  // it would overwrite that address with stale fields.
+  const [draft, setDraft] = useState<Address | null>(null)
   const openDrawer = (next: DrawerTarget) => {
+    setDraft(null)
     setTarget(next)
     onDrawerOpenChange(true)
   }
@@ -79,6 +84,8 @@ export function HouseholdRows({
           location={location}
           status={status}
           household={data?.household ?? null}
+          draft={draft}
+          onDraftChange={setDraft}
           onOpenDrawer={openDrawer}
         />
       </Row>
@@ -143,6 +150,8 @@ function LocationLines({
   location,
   status,
   household,
+  draft,
+  onDraftChange: setDraft,
   onOpenDrawer,
 }: {
   contactId: string
@@ -150,10 +159,14 @@ function LocationLines({
   location?: string | null
   status: ReactNode
   household: HouseholdResponse | null
+  draft: Address | null
+  onDraftChange: (draft: Address | null) => void
   onOpenDrawer: (target: DrawerTarget) => void
 }) {
   const save = useSetContactMailingAddress(contactId)
-  const [draft, setDraft] = useState<Address | null>(null)
+  // The disagreement the user answered with Keep. It lives here, not in the
+  // offer, so editing the address and cancelling does not bring it back.
+  const [keptOffer, setKeptOffer] = useState<string | null>(null)
   const others = household?.contacts.filter(c => c.contact_id !== contactId) ?? []
 
   return (
@@ -208,7 +221,13 @@ function LocationLines({
               <p className="text-gray-400">None</p>
             ))}
           {draft === null && household && (
-            <LocationOffer contactId={contactId} contactName={contactName} household={household} />
+            <LocationOffer
+              contactId={contactId}
+              contactName={contactName}
+              household={household}
+              hidden={keptOffer}
+              onHide={setKeptOffer}
+            />
           )}
         </Line>
         {household && (
@@ -272,13 +291,17 @@ function LocationOffer({
   contactId,
   contactName,
   household,
+  hidden,
+  onHide: setHidden,
 }: {
   contactId: string
   contactName: string
   household: HouseholdResponse
+  /** The disagreement the user has answered, which stays hidden. */
+  hidden: string | null
+  onHide: (disagreement: string) => void
 }) {
   const adopt = useAdoptAddressCity()
-  const [hidden, setHidden] = useState<string | null>(null)
   const stale = household.stale.find(s => s.contact_id === contactId)
   if (!stale) return null
   const disagreement = `${stale.location}\n${household.location_label}`

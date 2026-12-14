@@ -182,6 +182,9 @@ function HouseholdForm({
   const [address, setAddress] = useState<MailingAddress>(initial ? initial.address : EMPTY_ADDRESS)
   const [query, setQuery] = useState('')
   const [joinQuery, setJoinQuery] = useState('')
+  // A household the contact is joining stays a proposal until its first save:
+  // the form offers no other write on it (the Location offer) before then.
+  const [joinPending, setJoinPending] = useState(joined)
   const [keptLocations, setKeptLocations] = useState<string[]>([])
   const [showLocationOffer, setShowLocationOffer] = useState(true)
   const save = useSaveHousehold()
@@ -190,7 +193,7 @@ function HouseholdForm({
   const joinSearch = useHouseholdSearch(contact && !saved ? joinQuery : '')
   // Opened from the contact page's Sending switch: a household created, or
   // joined, here is Sending for the year in the same save.
-  const savesSending = sendingYear !== undefined && (!saved || joined)
+  const savesSending = sendingYear !== undefined && (!saved || joinPending)
 
   const envelopeValue = envelope ?? proposedEnvelopeName(members.map(m => m.full_name))
   const memberIds = new Set(members.map(m => m.contact_id))
@@ -201,7 +204,7 @@ function HouseholdForm({
   // The Location offer reads the saved household's stale members, so it shows
   // only while the form holds the saved address.
   const offers =
-    showLocationOffer && addressUnchanged && saved
+    showLocationOffer && addressUnchanged && saved && !joinPending
       ? saved.stale.filter(
           s => memberIds.has(s.contact_id) && !keptLocations.includes(s.contact_id)
         )
@@ -232,6 +235,7 @@ function HouseholdForm({
           setMembers(membersOf(result))
           setEnvelope(result.envelope_name)
           setAddress(result.address)
+          setJoinPending(false)
           if (!saved) onCreated(result)
           // A save that changes whether a member's Location contradicts the
           // address keeps the drawer open on the offer: a member newly stale,
@@ -458,7 +462,7 @@ function HouseholdForm({
       </div>
       {contact && savesSending && (
         <p className="border-t border-gray-200 bg-blue-50 px-5 py-3 text-sm text-blue-900">
-          {joined
+          {joinPending
             ? `Opened from Sending: saving adds ${firstName(contact.full_name)} to this household and marks it Sending in ${sendingYear}.`
             : `Opened from Sending: saving creates this household, Sending in ${sendingYear}. Cancel creates nothing.`}
         </p>

@@ -94,8 +94,12 @@ func (a Address) trimmed() Address {
 func (a Address) isEmpty() bool { return a.trimmed() == Address{} }
 
 // cityLabel is the Location the household editor offers for this address:
-// "City, State", or the city alone when there is no state.
+// "City, State", the city alone when there is no state, and empty when there
+// is no city.
 func (a Address) cityLabel() string {
+	if a.City == "" {
+		return ""
+	}
 	if a.State == "" {
 		return a.City
 	}
@@ -592,9 +596,7 @@ func (s *HouseholdService) detail(ctx context.Context, h *db.Household) (*Househ
 		ID: h.ID, EnvelopeName: h.EnvelopeName, Address: addr, HasAddress: h.HasAddress,
 		Members: members, Stale: staleLocations(h.City, members),
 		Suggestions: make([]RelatedContact, 0, len(related)), History: make([]CardYear, 0, len(history)),
-	}
-	if addr.City != "" {
-		d.LocationLabel = addr.cityLabel()
+		LocationLabel: addr.cityLabel(),
 	}
 	for _, r := range related {
 		d.Suggestions = append(d.Suggestions, RelatedContact{

@@ -399,15 +399,17 @@ behaviors:
       - key: household-line
         text: whenever the contact belongs to a household, including a household of one, a Household line shows the envelope name, which opens the household editor, and beneath it "with" and each other member's full name, each linking to that contact's page
       - key: location-offer
-        text: when the household address's city and the contact's Location disagree, by the household editor's rule and through its endpoint, the row offers to set Location to the address's city or keep it; choosing either hides the offer, Keep is not stored, and a reload offers it again while the two still disagree
+        text: when the household address's city and the contact's Location disagree, by the household editor's rule and through its endpoint, the row offers to set Location to the address's city or keep it; choosing either hides the offer, which stays hidden while the page is open, Keep is not stored, and a reload offers it again while the two still disagree
       - key: edit-address-inline
         text: a contact with a household is offered Edit address, which edits the household's address in place
       - key: no-household-actions
         text: a contact with no household is offered Add address, which edits an address in place and says that saving puts the contact in a household of one, and Set up household, which opens the household editor in Add mode
+      - key: editor-discards-inline-draft
+        text: opening the household editor discards an unsaved inline address edit, so an address saved in the editor is never overwritten by the older draft
       - key: no-card-history
         text: the page shows no holiday card history, and the household editor opened from it leaves the history out
     serves: [OCC-001]
-    provenance: [components/contacts/household-rows.tsx, .agents/docs/spec/2026-12-14-holiday-cards-contact-page.md]
+    provenance: [components/contacts/household-rows.tsx]
 
   - id: OCC-025
     title: The contact page's Occasions row holds the birthday and this year's holiday card
@@ -428,7 +430,7 @@ behaviors:
       - key: no-household-opens-editor
         text: for a contact with no household, turning the switch on opens the household editor in Add mode, set to create the household Sending for the year; nothing is written until Save, and closing the editor creates nothing and leaves the switch off
     serves: [OCC-001]
-    provenance: [components/contacts/household-rows.tsx, .agents/docs/spec/2026-12-14-holiday-cards-contact-page.md]
+    provenance: [components/contacts/household-rows.tsx]
 
   - id: OCC-026
     title: The household editor opened from a contact puts the contact in a new or existing household
@@ -448,6 +450,8 @@ behaviors:
         text: choosing a household switches the editor to editing it with the contact added as a member, unsaved until Save
       - key: join-from-sending-marks-sending
         text: when opened from the Sending switch, saving a household the contact joined also marks it Sending for the year
+      - key: join-writes-nothing-before-save
+        text: until the first Save, the editor offers no write on a household the contact is joining, including the Location offer for its members
       - key: modal-on-contact-page
         text: the editor is modal on the contact page; Escape closes only the editor, and the page's keyboard navigation is suspended while it is open and resumes when it closes for any reason
     serves: [OCC-001]
@@ -467,5 +471,5 @@ behaviors:
       - key: no-household-not-sending
         text: a contact with no household reads as not Sending, not Sent and not Received
       - key: search-names-city
-        text: each household the search matches carries its address's "City, State"
+        text: each household the search matches carries its address's "City, State", empty when the address has no city
     provenance: [HouseholdService.GetContactHousehold, HouseholdService.Search]

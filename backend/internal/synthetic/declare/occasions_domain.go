@@ -86,12 +86,12 @@ func init() {
 		},
 	})
 
-	// An existing household's two members, and two contacts in no household
-	// who will join it.
+	// An existing household's two members, one with a Location its address
+	// will contradict, and two contacts in no household who will join it.
 	Register(Declaration{
 		Behavior: "OCC-026",
 		Entities: []Entity{
-			Contact("arjun"),
+			Contact("arjun", Location("Denver, CO")),
 			Contact("meera"),
 			Contact("priya"),
 			Contact("sol"),

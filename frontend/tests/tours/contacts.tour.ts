@@ -200,9 +200,11 @@ test('contacts tour — current ux behaviors', async ({ page, tour }) => {
   // RECORDED in this capture.
   await tour.waitForApi(page, 'GET', CONTACTS_LIST_PATH) // ids_only nav order
   await page.getByRole('button', { name: 'Edit' }).waitFor({ state: 'visible' })
+  // The same capture shows the detail page's Location and Occasions rows,
+  // the evidence OCC-001's judge reads for the contact page (OCC-024, OCC-025).
   await tour.capture(page, {
-    behaviors: ['CON-038'],
-    note: 'contact detail opened from default list; prev/next nav bar',
+    behaviors: ['CON-038', 'OCC-024', 'OCC-025'],
+    note: 'contact detail opened from default list; prev/next nav bar; Location and Occasions rows',
     pair: { id: 'default-order-CON-038', role: 'detail' },
   })
 

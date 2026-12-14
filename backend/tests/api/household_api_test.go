@@ -161,6 +161,15 @@ func TestHouseholdAPI(t *testing.T) {
 		// spec: OCC-027.search-names-city
 		match, _ := matches[0].(map[string]any)
 		assert.Equal(t, "Taos, NM", match["location_label"])
+
+		code, _ = a.do(http.MethodPost, "/api/v1/households", map[string]any{"envelope_name": gen.Prefix() + "stateonly", "address": map[string]any{"state": "NM"}, "contact_ids": []string{}})
+		require.Equal(t, http.StatusCreated, code)
+		code, env = a.do(http.MethodGet, "/api/v1/households/search?q="+gen.Prefix()+"stateonly", nil)
+		require.Equal(t, http.StatusOK, code)
+		matches, _ = data(env)["households"].([]any)
+		require.Len(t, matches, 1)
+		match, _ = matches[0].(map[string]any)
+		assert.Empty(t, match["location_label"], "an address with no city has no label")
 	})
 
 	t.Run("the contact's household carries the current year's card", func(t *testing.T) {
