@@ -52,19 +52,49 @@ func init() {
 	Register(Declaration{
 		Behavior: "OCC-022",
 		Entities: []Entity{
-			// theo's birthday puts a card on the Birthdays tab to measure.
-			Contact("theo", BirthdayInDays(10)),
+			// theo's birthday puts a card on the Birthdays tab to measure, and
+			// theo's Location will contradict the household address, so the
+			// contact page shows the Location offer.
+			Contact("theo", BirthdayInDays(10), Location("Denver, CO")),
+			Contact("priya"),
+			// A contact in no household, for the contact page's no-household
+			// actions and the editor's join search.
+			Contact("solo"),
+		},
+	})
+
+	// A couple whose address will contradict theo's Location, and a contact
+	// with no Location and no household.
+	Register(Declaration{
+		Behavior: "OCC-024",
+		Entities: []Entity{
+			Contact("theo", Location("Denver, CO")),
+			Contact("ana"),
 			Contact("priya"),
 		},
 	})
 
-	// Two contacts who will share a household, and one with no address.
+	// A couple, one with a birthday; a household-of-one sent a card last
+	// year; and a contact in no household.
 	Register(Declaration{
-		Behavior: "OCC-023",
+		Behavior: "OCC-025",
 		Entities: []Entity{
-			Contact("theo"),
+			Contact("theo", BirthdayInDays(40)),
 			Contact("ana"),
+			Contact("marcus"),
 			Contact("priya"),
+		},
+	})
+
+	// An existing household's two members, and two contacts in no household
+	// who will join it.
+	Register(Declaration{
+		Behavior: "OCC-026",
+		Entities: []Entity{
+			Contact("arjun"),
+			Contact("meera"),
+			Contact("priya"),
+			Contact("sol"),
 		},
 	})
 }

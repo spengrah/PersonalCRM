@@ -18,13 +18,12 @@ import { useContactNote, useSaveContactNote } from '@/hooks/use-contact-note'
 import { useContactTasks } from '@/hooks/use-contact-tasks'
 import { useKeyboardNavigation } from '@/hooks/use-keyboard-navigation'
 import { ContactNavigationBar } from '@/components/contacts/contact-navigation-bar'
-import { formatBirthday, formatDateOnly, formatRelativeTime, getErrorMessage } from '@/lib/utils'
+import { formatDateOnly, formatRelativeTime, getErrorMessage } from '@/lib/utils'
 import { useAcceleratedTime } from '@/hooks/use-accelerated-time'
 import {
   Edit,
   Trash2,
   MessageCircle,
-  MapPin,
   Calendar,
   ChevronDown,
   GitMerge,
@@ -58,7 +57,7 @@ import {
 import { MergeContactModal } from '@/components/contacts/merge-contact-modal'
 import { TasksSection } from '@/components/contacts/tasks-section'
 import { LogInteractionModal } from '@/components/contacts/log-interaction-modal'
-import { MailingAddress } from '@/components/contacts/mailing-address'
+import { HouseholdRows } from '@/components/contacts/household-rows'
 import { isAnyDetailModalOpen, isContactMainRendered } from './modal-gate'
 
 type SaveStep = 'contact' | 'methods' | 'notes'
@@ -734,36 +733,14 @@ export default function ContactDetailPage() {
                 </dd>
               </div>
 
-              {contact.location && (
-                <div className="py-4 sm:py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
-                  <dt className="text-sm font-medium text-gray-500">Location</dt>
-                  <dd className="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
-                    <div className="flex items-center">
-                      <MapPin className="w-4 h-4 mr-2 text-gray-400" />
-                      {contact.location}
-                    </div>
-                  </dd>
-                </div>
-              )}
-
-              <MailingAddress
+              <HouseholdRows
                 contactId={contact.id}
                 contactName={contact.full_name}
+                location={contact.location}
+                birthday={contact.birthday}
                 drawerOpen={isHouseholdDrawerOpen}
                 onDrawerOpenChange={setIsHouseholdDrawerOpen}
               />
-
-              {contact.birthday && (
-                <div className="py-4 sm:py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
-                  <dt className="text-sm font-medium text-gray-500">Birthday</dt>
-                  <dd className="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
-                    <div className="flex items-center">
-                      <Calendar className="w-4 h-4 mr-2 text-gray-400" />
-                      {formatBirthday(contact.birthday)}
-                    </div>
-                  </dd>
-                </div>
-              )}
 
               {contact.cadence && (
                 <div className="py-4 sm:py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">

@@ -467,10 +467,11 @@ behaviors:
     when: the profile section renders
     then:
       - key: known-location-appears-labeled
-        text: a known location appears as a labeled row; an unknown location renders no row at all
+        text: a known location appears as the Location row's labeled Lives in line; an unknown location renders no Lives in line
       - key: known-birthday-appears-labeled
-        text: a known birthday appears as a labeled, human-readable date row; an unknown birthday renders no row
-    provenance: ["contacts/[id]/page.tsx knowledge rows"]
+        text: a known birthday appears as the Occasions row's labeled, human-readable Birthday line; an unknown birthday renders no Birthday line
+    provenance: ["contacts/[id]/page.tsx knowledge rows", components/contacts/household-rows.tsx]
+    notes: The Location and Occasions rows themselves always show (OCC-024, OCC-025).
 
   - id: KNW-035
     title: Year-less birthdays display without a year or age

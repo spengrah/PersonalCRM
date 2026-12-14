@@ -24,6 +24,7 @@ import { downloadCsv, ExportDialog } from './export-dialog'
 import { HouseholdDrawer } from './household-drawer'
 import { cityLine, staleLabel, streetLine } from './household-format'
 import { LogCardSearch } from './log-card-search'
+import { SendingSwitch } from './sending-switch'
 
 const FILTERS = [
   { key: 'all', label: 'All', test: () => true },
@@ -317,7 +318,11 @@ function HolidayCardsYear({
                       </td>
                       <td className="px-4 py-3 text-gray-600">{lastYearText(r)}</td>
                       <td className="px-4 py-3">
-                        <SendingSwitch row={r} onChange={sending => patch(r, { sending })} />
+                        <SendingSwitch
+                          checked={r.sending}
+                          label={`Sending a card to ${r.envelope_name}`}
+                          onChange={sending => patch(r, { sending })}
+                        />
                       </td>
                       <td className="px-4 py-3">
                         <CardCheckbox
@@ -360,7 +365,11 @@ function HolidayCardsYear({
                     />
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                       <label className="flex min-h-11 items-center gap-2 text-sm text-gray-800">
-                        <SendingSwitch row={r} onChange={sending => patch(r, { sending })} />
+                        <SendingSwitch
+                          checked={r.sending}
+                          label={`Sending a card to ${r.envelope_name}`}
+                          onChange={sending => patch(r, { sending })}
+                        />
                         Sending
                       </label>
                       <label className="flex min-h-11 items-center gap-2 text-sm text-gray-800">
@@ -509,40 +518,6 @@ function AddressCell({
         </div>
       ))}
     </div>
-  )
-}
-
-function SendingSwitch({
-  row,
-  onChange,
-}: {
-  row: HolidayCardRowResponse
-  onChange: (next: boolean) => void
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={row.sending}
-      aria-label={`Sending a card to ${row.envelope_name}`}
-      onClick={() => onChange(!row.sending)}
-      className="flex h-11 items-center sm:h-6"
-    >
-      <span
-        aria-hidden="true"
-        className={clsx(
-          'relative inline-block h-6 w-11 rounded-full transition-colors',
-          row.sending ? 'bg-blue-600' : 'bg-gray-300'
-        )}
-      >
-        <span
-          className={clsx(
-            'absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform',
-            row.sending ? 'translate-x-[22px]' : 'translate-x-0.5'
-          )}
-        />
-      </span>
-    </button>
   )
 }
 

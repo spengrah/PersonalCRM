@@ -12,14 +12,15 @@ import {
 } from '@/hooks/use-holiday-cards'
 import type {
   HolidayCardStateResponse,
+  HouseholdMatchResponse,
   HouseholdResponse,
   MailingAddress,
   RelatedContactResponse,
 } from '@/types/generated/contact'
-import { EMPTY_ADDRESS, firstName, proposedEnvelopeName } from './household-format'
+import { EMPTY_ADDRESS, firstName, memberNames, proposedEnvelopeName } from './household-format'
 import { MailingAddressFields } from './mailing-address-fields'
 
-interface Member {
+export interface Member {
   contact_id: string
   full_name: string
 }
@@ -32,11 +33,18 @@ interface HouseholdDrawerProps {
   /**
    * The year a household created here is Sending for. With onPickExisting, a
    * search that finds an existing household offers it for that year instead
-   * of a new one.
+   * of a new one. With contact, a household the contact joins here is
+   * Sending for that year too.
    */
   sendingYear?: number
   onPickExisting?: (householdId: string) => void
-  /** The contact page leaves card history out (OCC-023). */
+  /**
+   * The contact the editor was opened from on the contact page (OCC-026). In
+   * Add mode it is listed as a member, and the join search can add it to an
+   * existing household instead.
+   */
+  contact?: Member
+  /** The contact page leaves card history out (OCC-024). */
   showHistory?: boolean
 }
 
@@ -47,10 +55,14 @@ export function HouseholdDrawer({
   onClose,
   sendingYear,
   onPickExisting,
+  contact,
   showHistory = true,
 }: HouseholdDrawerProps) {
   const titleId = useId()
   const [id, setId] = useState(householdId)
+  // Whether the contact joined the household the drawer now edits; nothing is
+  // stored until Save.
+  const [joined, setJoined] = useState(false)
   const { data: household, error, isFetchedAfterMount } = useHousehold(id)
   // The form starts from a successful read made after the drawer opened, never
   // from a cached household another page may have changed since.
@@ -111,6 +123,12 @@ export function HouseholdDrawer({
               currentYear={currentYear}
               sendingYear={sendingYear}
               onPickExisting={onPickExisting}
+              contact={contact}
+              joined={joined}
+              onJoin={householdToJoin => {
+                setId(householdToJoin)
+                setJoined(true)
+              }}
               showHistory={showHistory}
               onClose={onClose}
               onCreated={created => setId(created.id)}
@@ -127,6 +145,10 @@ interface HouseholdFormProps {
   currentYear: number
   sendingYear?: number
   onPickExisting?: (householdId: string) => void
+  contact?: Member
+  /** The form edits a household the contact is joining, with the contact added. */
+  joined: boolean
+  onJoin: (householdId: string) => void
   showHistory: boolean
   onClose: () => void
   onCreated: (household: HouseholdResponse) => void
@@ -137,6 +159,9 @@ function HouseholdForm({
   currentYear,
   sendingYear,
   onPickExisting,
+  contact,
+  joined,
+  onJoin,
   showHistory,
   onClose,
   onCreated,
@@ -145,16 +170,27 @@ function HouseholdForm({
   // The household as the server last returned it: the read the drawer opened
   // with, then each save's or adoption's response.
   const [saved, setSaved] = useState(initial)
-  const [members, setMembers] = useState<Member[]>(initial ? membersOf(initial) : [])
+  const [members, setMembers] = useState<Member[]>(() => {
+    const listed = initial ? membersOf(initial) : []
+    // A new household, or one the contact is joining, lists the contact.
+    const addContact =
+      contact && (!initial || joined) && !listed.some(m => m.contact_id === contact.contact_id)
+    return addContact ? [...listed, contact] : listed
+  })
   // A new household's envelope name follows its contacts until the user types one.
   const [envelope, setEnvelope] = useState<string | null>(initial ? initial.envelope_name : null)
   const [address, setAddress] = useState<MailingAddress>(initial ? initial.address : EMPTY_ADDRESS)
   const [query, setQuery] = useState('')
+  const [joinQuery, setJoinQuery] = useState('')
   const [keptLocations, setKeptLocations] = useState<string[]>([])
   const [showLocationOffer, setShowLocationOffer] = useState(true)
   const save = useSaveHousehold()
   const adopt = useAdoptAddressCity()
   const search = useHouseholdSearch(query)
+  const joinSearch = useHouseholdSearch(contact && !saved ? joinQuery : '')
+  // Opened from the contact page's Sending switch: a household created, or
+  // joined, here is Sending for the year in the same save.
+  const savesSending = sendingYear !== undefined && (!saved || joined)
 
   const envelopeValue = envelope ?? proposedEnvelopeName(members.map(m => m.full_name))
   const memberIds = new Set(members.map(m => m.contact_id))
@@ -186,7 +222,7 @@ function HouseholdForm({
           envelope_name: envelopeValue,
           address,
           contact_ids: members.map(m => m.contact_id),
-          ...(!saved && sendingYear !== undefined && { sending_year: sendingYear }),
+          ...(savesSending && { sending_year: sendingYear }),
         },
       },
       {
@@ -331,6 +367,16 @@ function HouseholdForm({
           ))}
         </div>
 
+        {contact && !saved && (
+          <JoinExistingHousehold
+            contact={contact}
+            query={joinQuery}
+            onQueryChange={setJoinQuery}
+            households={joinQuery.trim() === '' ? undefined : joinSearch.data?.households}
+            onJoin={onJoin}
+          />
+        )}
+
         <MailingAddressFields value={address} onChange={setAddress}>
           {saved &&
             offers.map(s => (
@@ -410,6 +456,13 @@ function HouseholdForm({
           </div>
         )}
       </div>
+      {contact && savesSending && (
+        <p className="border-t border-gray-200 bg-blue-50 px-5 py-3 text-sm text-blue-900">
+          {joined
+            ? `Opened from Sending: saving adds ${firstName(contact.full_name)} to this household and marks it Sending in ${sendingYear}.`
+            : `Opened from Sending: saving creates this household, Sending in ${sendingYear}. Cancel creates nothing.`}
+        </p>
+      )}
       {save.error && (
         <p role="alert" className="px-5 pb-2 text-sm text-red-700">
           {save.error.message}
@@ -429,6 +482,62 @@ function HouseholdForm({
         </Button>
       </div>
     </>
+  )
+}
+
+/** Add mode from a contact: find an existing household for the contact to join (OCC-026). */
+function JoinExistingHousehold({
+  contact,
+  query,
+  onQueryChange,
+  households,
+  onJoin,
+}: {
+  contact: Member
+  query: string
+  onQueryChange: (query: string) => void
+  households: HouseholdMatchResponse[] | undefined
+  onJoin: (householdId: string) => void
+}) {
+  const inputId = useId()
+  return (
+    <div className="space-y-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+      <Input
+        id={inputId}
+        label="Or join an existing household"
+        value={query}
+        onChange={e => onQueryChange(e.target.value)}
+        placeholder="Search households or people…"
+        className="min-h-11 sm:min-h-0"
+      />
+      {households && (
+        <ul className="space-y-2">
+          {households.map(h => (
+            <li
+              key={h.id}
+              className="flex items-center justify-between gap-3 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm"
+            >
+              <div className="min-w-0">
+                <p className="font-semibold text-gray-900">{h.envelope_name}</p>
+                <p className="text-xs text-gray-500">
+                  {[memberNames(h.contacts), h.location_label].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                className="min-h-11 shrink-0 sm:min-h-0"
+                onClick={() => onJoin(h.id)}
+              >
+                Add {firstName(contact.full_name)} here
+              </Button>
+            </li>
+          ))}
+          {households.length === 0 && (
+            <li className="text-sm text-gray-500">No matching households</li>
+          )}
+        </ul>
+      )}
+    </div>
   )
 }
 

@@ -133,7 +133,17 @@ export const INTENT_CATALOG: Record<string, IntentSpec> = {
     statement:
       'the user keeps their holiday card list where their contacts already are — who to send to this year, who they sent to, who sent to them, and a mailing list ready to upload — without a spreadsheet and without the cards disturbing cadence',
     status: 'current',
-    servedBy: ['OCC-002', 'OCC-018', 'OCC-019', 'OCC-020', 'OCC-021', 'OCC-022'],
+    servedBy: [
+      'OCC-002',
+      'OCC-018',
+      'OCC-019',
+      'OCC-020',
+      'OCC-021',
+      'OCC-022',
+      'OCC-024',
+      'OCC-025',
+      'OCC-026',
+    ],
     visual: true,
   },
 }

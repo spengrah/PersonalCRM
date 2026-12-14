@@ -86,6 +86,8 @@ behaviors:
         text: the year's list holds every household with card state for Y or marked I sent in Y-1
       - key: create-with-year-sending
         text: a household created for a year is Sending for that year, written in the transaction that creates it
+      - key: save-with-year-sending
+        text: a household saved for a year is Sending for that year, written in the transaction that saves it
     provenance: [holiday_card_effective, ListHolidayCardYear]
 
   - id: OCC-006
@@ -348,21 +350,23 @@ behaviors:
     status: current
     surface: ui
     given: a phone-width viewport
-    when: the Occasions page, the household drawer or the contact page's mailing address renders
+    when: the Occasions page, the household drawer or the contact page's Location and Occasions rows render
     then:
       - key: rows-become-cards
         text: each household is a stacked card in place of a table row
       - key: controls-44px
-        text: every control this feature adds is at least 44 px tall, including the Occasions tabs, the Birthdays tab's contact links, the card controls and links, Create one from a contact, the drawer's Remove buttons and the contact page's shared household link
+        text: every control this feature adds is at least 44 px tall, including the Occasions tabs, the Birthdays tab's contact links, the card controls and links, Create one from a contact, the drawer's Remove buttons and join controls, and the contact page's household link, household-mate links, address and household actions, Location offer buttons and Sending switch
+      - key: contact-lines-stack
+        text: on the contact page each labeled line of the Location and Occasions rows stacks its label above its value
       - key: filters-scroll-horizontally
         text: the filters scroll horizontally in one row
     serves: [OCC-001]
-    provenance: [components/occasions/holiday-cards-tab.tsx, app/occasions/page.tsx, components/occasions/birthdays-tab.tsx, components/occasions/household-drawer.tsx, components/contacts/mailing-address.tsx]
+    provenance: [components/occasions/holiday-cards-tab.tsx, app/occasions/page.tsx, components/occasions/birthdays-tab.tsx, components/occasions/household-drawer.tsx, components/contacts/household-rows.tsx]
 
   - id: OCC-023
     title: The contact page shows and edits the mailing address
     type: ux
-    status: current
+    status: retired
     surface: ui
     given: a contact detail page
     when: the contact page renders
@@ -376,3 +380,92 @@ behaviors:
       - key: no-card-history
         text: the page shows no holiday card history
     provenance: [components/contacts/mailing-address.tsx]
+    notes: Retired when the Mailing address row became part of the Location row with a Household line in place of the "Shared with" sentence. Superseded by OCC-024, OCC-025 and OCC-026.
+
+  - id: OCC-024
+    title: The contact page's Location row shows where the contact lives and with whom
+    type: ux
+    status: current
+    surface: ui
+    given: a contact detail page
+    when: the contact page renders
+    then:
+      - key: row-always-shows
+        text: the Location row always shows, holding labeled lines, and the page has no separate Mailing address row
+      - key: lives-in-line
+        text: a Lives in line shows the contact's Location, and is omitted when Location is unset
+      - key: mailing-address-line
+        text: a Mailing address line shows the household's address, or None
+      - key: household-line
+        text: whenever the contact belongs to a household, including a household of one, a Household line shows the envelope name, which opens the household editor, and beneath it "with" and each other member's full name, each linking to that contact's page
+      - key: location-offer
+        text: when the household address's city and the contact's Location disagree, by the household editor's rule and through its endpoint, the row offers to set Location to the address's city or keep it; choosing either hides the offer, Keep is not stored, and a reload offers it again while the two still disagree
+      - key: edit-address-inline
+        text: a contact with a household is offered Edit address, which edits the household's address in place
+      - key: no-household-actions
+        text: a contact with no household is offered Add address, which edits an address in place and says that saving puts the contact in a household of one, and Set up household, which opens the household editor in Add mode
+      - key: no-card-history
+        text: the page shows no holiday card history, and the household editor opened from it leaves the history out
+    serves: [OCC-001]
+    provenance: [components/contacts/household-rows.tsx, .agents/docs/spec/2026-12-14-holiday-cards-contact-page.md]
+
+  - id: OCC-025
+    title: The contact page's Occasions row holds the birthday and this year's holiday card
+    type: ux
+    status: current
+    surface: ui
+    given: a contact detail page
+    when: the contact page renders
+    then:
+      - key: birthday-line
+        text: the Birthday row is an Occasions row, whose Birthday line shows the birthday and is omitted when none is set
+      - key: holiday-card-current-year
+        text: a Holiday card line always shows, for the server's current year
+      - key: sent-state
+        text: when the household has I sent marked for that year, the line shows Sent in that year and no switch
+      - key: sending-switch
+        text: otherwise the line is a Sending switch reading Sending or Not sending in that year, reflecting the household's effective Sending (its explicit choice, or else the prior-year default), and toggling it sets the household's explicit Sending choice for the year
+      - key: no-household-opens-editor
+        text: for a contact with no household, turning the switch on opens the household editor in Add mode, set to create the household Sending for the year; nothing is written until Save, and closing the editor creates nothing and leaves the switch off
+    serves: [OCC-001]
+    provenance: [components/contacts/household-rows.tsx, .agents/docs/spec/2026-12-14-holiday-cards-contact-page.md]
+
+  - id: OCC-026
+    title: The household editor opened from a contact puts the contact in a new or existing household
+    type: ux
+    status: current
+    surface: ui
+    given: a contact with no household, on its detail page
+    when: the user opens the household editor from Set up household or the Sending switch
+    then:
+      - key: add-mode-lists-contact
+        text: the editor opens in Add mode with the contact listed as a member, the envelope name prefilled from the members, and an empty address
+      - key: sending-note
+        text: when opened from the Sending switch, a note says that saving creates the household, Sending in that year, and that Cancel creates nothing
+      - key: join-search-lists-households
+        text: an "Or join an existing household" search lists households by envelope name or member name, each with its members and city
+      - key: joining-edits-that-household
+        text: choosing a household switches the editor to editing it with the contact added as a member, unsaved until Save
+      - key: join-from-sending-marks-sending
+        text: when opened from the Sending switch, saving a household the contact joined also marks it Sending for the year
+      - key: modal-on-contact-page
+        text: the editor is modal on the contact page; Escape closes only the editor, and the page's keyboard navigation is suspended while it is open and resumes when it closes for any reason
+    serves: [OCC-001]
+    provenance: [components/occasions/household-drawer.tsx, components/contacts/household-rows.tsx]
+
+  - id: OCC-027
+    title: The contact's household read carries this year's card state and household search names each city
+    type: api
+    status: current
+    surface: api
+    when: the contact page reads the contact's household, or searches households to join
+    then:
+      - key: card-is-current-year
+        text: the contact's household read carries a card state for the server's current year
+      - key: card-is-effective-state
+        text: the card state is the household's effective Sending, I sent and They sent for that year, Sending by default when the household was sent a card the year before
+      - key: no-household-not-sending
+        text: a contact with no household reads as not Sending, not Sent and not Received
+      - key: search-names-city
+        text: each household the search matches carries its address's "City, State"
+    provenance: [HouseholdService.GetContactHousehold, HouseholdService.Search]
