@@ -158,6 +158,18 @@ WHERE id = sqlc.arg(id)
   AND contact_id = sqlc.arg(contact_id)
 RETURNING *;
 
+-- name: GetContactMethodByContactForUpdate :one
+-- Reads one method of one contact and row-locks it until the caller's
+-- transaction ends. A service reads a value it is about to change through
+-- this query, so the value it reports as previous is the one its update
+-- replaces: an update of the row in another transaction waits for this lock,
+-- and a read that waited on a concurrent update returns the committed value.
+-- FOR UPDATE locks only the one row the WHERE clause matches.
+SELECT * FROM contact_method
+WHERE id = sqlc.arg(id)
+  AND contact_id = sqlc.arg(contact_id)
+FOR UPDATE;
+
 -- name: DeleteContactMethodByContact :exec
 -- Contact-scoped single-row delete. Used both for removals and for the first
 -- phase of the delete-and-reinsert applied to key-changing rows.

@@ -26,7 +26,7 @@ func (q *Queries) CountContactNotes(ctx context.Context, contactID uuid.UUID) (i
 const CreateNote = `-- name: CreateNote :one
 INSERT INTO note (contact_id, body, category) 
 VALUES ($1, $2, $3) 
-RETURNING id, contact_id, body, category, created_at, updated_at
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
 type CreateNoteParams struct {
@@ -45,6 +45,7 @@ func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, 
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
@@ -52,7 +53,7 @@ func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, 
 const CreateNoteWithTimestamp = `-- name: CreateNoteWithTimestamp :one
 INSERT INTO note (contact_id, body, category, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, contact_id, body, category, created_at, updated_at
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
 type CreateNoteWithTimestampParams struct {
@@ -80,6 +81,7 @@ func (q *Queries) CreateNoteWithTimestamp(ctx context.Context, arg CreateNoteWit
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
@@ -110,7 +112,7 @@ func (q *Queries) DeleteNote(ctx context.Context, id uuid.UUID) error {
 }
 
 const GetContactNoteByCategory = `-- name: GetContactNoteByCategory :one
-SELECT id, contact_id, body, category, created_at, updated_at FROM note
+SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note
 WHERE contact_id = $1 AND category = $2
 `
 
@@ -130,13 +132,14 @@ func (q *Queries) GetContactNoteByCategory(ctx context.Context, arg GetContactNo
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
 
 const GetNote = `-- name: GetNote :one
 
-SELECT id, contact_id, body, category, created_at, updated_at FROM note WHERE id = $1
+SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note WHERE id = $1
 `
 
 // Note queries
@@ -150,12 +153,13 @@ func (q *Queries) GetNote(ctx context.Context, id uuid.UUID) (*Note, error) {
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
 
 const ListContactNotes = `-- name: ListContactNotes :many
-SELECT id, contact_id, body, category, created_at, updated_at FROM note 
+SELECT id, contact_id, body, category, created_at, updated_at, source_ref FROM note 
 WHERE contact_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -183,6 +187,7 @@ func (q *Queries) ListContactNotes(ctx context.Context, arg ListContactNotesPara
 			&i.Category,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SourceRef,
 		); err != nil {
 			return nil, err
 		}
@@ -200,7 +205,7 @@ UPDATE note SET
   category = $3,
   updated_at = NOW()
 WHERE id = $1
-RETURNING id, contact_id, body, category, created_at, updated_at
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
 type UpdateNoteParams struct {
@@ -219,6 +224,7 @@ func (q *Queries) UpdateNote(ctx context.Context, arg UpdateNoteParams) (*Note, 
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }
@@ -228,7 +234,7 @@ INSERT INTO note (contact_id, body, category)
 VALUES ($1, $2, $3)
 ON CONFLICT (contact_id) WHERE category = 'notepad'
 DO UPDATE SET body = EXCLUDED.body, updated_at = NOW()
-RETURNING id, contact_id, body, category, created_at, updated_at
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
 `
 
 type UpsertContactNoteByCategoryParams struct {
@@ -249,6 +255,7 @@ func (q *Queries) UpsertContactNoteByCategory(ctx context.Context, arg UpsertCon
 		&i.Category,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SourceRef,
 	)
 	return &i, err
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
+	"unicode/utf8"
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
@@ -169,6 +171,16 @@ type resolution struct {
 	hasSnapshot bool
 }
 
+// MethodOverwrite is one overwritten field of an existing method. Field is
+// "value" or "is_primary". Previous is read under the row lock the update
+// takes: a string for "value", a bool for "is_primary".
+type MethodOverwrite struct {
+	MethodID uuid.UUID
+	Field    string
+	Previous any
+	Current  any
+}
+
 // ApplyOperations applies a batch of contact-method operations in one
 // transaction: fold, validate, publish, apply, commit.
 //
@@ -184,10 +196,6 @@ func (s *ContactMethodService) ApplyOperations(
 	contactID uuid.UUID,
 	ops []ContactMethodOperation,
 ) (result *ApplyContactMethodsResult, err error) {
-	if err := validateOperationShapes(ops); err != nil {
-		return nil, err
-	}
-
 	tx, err := s.database.Pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -200,6 +208,50 @@ func (s *ContactMethodService) ApplyOperations(
 		}
 	}()
 
+	result, _, eligibleMethods, err := s.applyOperationsTx(ctx, tx, contactID, ops)
+	if err != nil {
+		return nil, err
+	}
+
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	if result.RematchJobID != uuid.Nil && s.rematchRegistry != nil {
+		s.rematchRegistry.RegisterPending(result.RematchJobID, contactID, eligibleMethods)
+	}
+	return result, nil
+}
+
+// ApplyOperationsTx applies ApplyOperations' rules inside the caller's
+// transaction; it never begins, commits or rolls back one. Everything it
+// writes, a rematch event and job included, commits or rolls back with tx. It
+// returns one MethodOverwrite per changed value or is_primary of an existing
+// method, the method a new primary demotes included. An add that does not ask
+// for primary overwrites nothing.
+func (s *ContactMethodService) ApplyOperationsTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	contactID uuid.UUID,
+	ops []ContactMethodOperation,
+) (*ApplyContactMethodsResult, []MethodOverwrite, error) {
+	result, overwrites, _, err := s.applyOperationsTx(ctx, tx, contactID, ops)
+	return result, overwrites, err
+}
+
+// applyOperationsTx is the body ApplyOperations and ApplyOperationsTx share.
+// It also returns the methods it published a rematch for, which ApplyOperations
+// registers once its transaction commits.
+func (s *ContactMethodService) applyOperationsTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	contactID uuid.UUID,
+	ops []ContactMethodOperation,
+) (*ApplyContactMethodsResult, []MethodOverwrite, []Method, error) {
+	if err := validateOperationShapes(ops); err != nil {
+		return nil, nil, nil, err
+	}
+
 	txQueries := db.New(tx)
 	contactRepo := repository.NewContactRepository(txQueries)
 	methodRepo := repository.NewContactMethodRepository(txQueries)
@@ -208,14 +260,14 @@ func (s *ContactMethodService) ApplyOperations(
 		// Translated here, not at the handler: db.ErrNotFound is a persistence
 		// classification and must not cross the service boundary.
 		if errors.Is(err, db.ErrNotFound) {
-			return nil, ErrContactNotFound
+			return nil, nil, nil, ErrContactNotFound
 		}
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	preState, err := methodRepo.ListContactMethodsByContact(ctx, contactID)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	// Resolve every id-bearing operation against this contact's pre-state,
@@ -225,20 +277,25 @@ func (s *ContactMethodService) ApplyOperations(
 	// Those two are indistinguishable from pre-state alone.
 	absentIDs, err := s.resolveOwnership(ctx, methodRepo, contactID, preState, ops)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	if err := validateOperationInteractions(ops); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	finalState, resolutions, err := foldOperations(preState, ops, absentIDs)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	if err := validateFinalState(finalState); err != nil {
-		return nil, err
+		return nil, nil, nil, err
+	}
+
+	locked, err := lockChangedMethods(ctx, methodRepo, contactID, finalState)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	// Publish BEFORE mutating. The diff is semantic — values newly present in
@@ -259,15 +316,15 @@ func (s *ContactMethodService) ApplyOperations(
 		refs := rematchMethodsToRefs(eligibleMethods)
 		env, marshalErr := buildContactMethodsAddedEnvelope("manual", contactID, refs, jobID)
 		if marshalErr != nil {
-			return nil, marshalErr
+			return nil, nil, nil, marshalErr
 		}
 		if err := s.bus.PublishTx(ctx, tx, env); err != nil {
-			return nil, fmt.Errorf("publish contact_methods.added: %w", err)
+			return nil, nil, nil, fmt.Errorf("publish contact_methods.added: %w", err)
 		}
 	}
 
 	if err := applyFinalState(ctx, methodRepo, contactID, preState, finalState); err != nil {
-		return nil, classifyApplyError(err)
+		return nil, nil, nil, classifyApplyError(err)
 	}
 
 	// Read the committed-to-be rows back so every result snapshot carries the
@@ -276,31 +333,79 @@ func (s *ContactMethodService) ApplyOperations(
 	// what Go believes rather than what the database stored.
 	postState, err := methodRepo.ListContactMethodsByContact(ctx, contactID)
 	if err != nil {
-		return nil, err
-	}
-
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-
-	if jobID != uuid.Nil && s.rematchRegistry != nil {
-		s.rematchRegistry.RegisterPending(jobID, contactID, eligibleMethods)
+		return nil, nil, nil, err
 	}
 
 	return &ApplyContactMethodsResult{
 		Methods:      postState,
 		RematchJobID: jobID,
 		Results:      buildOperationResults(resolutions, postState),
-	}, nil
+	}, methodOverwrites(locked, postState), eligibleMethods, nil
+}
+
+// lockChangedMethods row-locks each existing method the apply writes, in id
+// order, and returns the rows as read under those locks: every surviving
+// method whose type, value or is_primary the final state changes. A type
+// change counts although no overwrite names a type, because the apply
+// reinserts that row with the value the fold read before the lock, which
+// overwrites a value committed in between. Only those rows are locked, and
+// the apply stage's writes take the same row locks, so each locked row holds
+// the values the apply replaces.
+func lockChangedMethods(
+	ctx context.Context,
+	methodRepo *repository.ContactMethodRepository,
+	contactID uuid.UUID,
+	final []*foldedMethod,
+) ([]repository.ContactMethod, error) {
+	changed := make([]*foldedMethod, 0, len(final))
+	for _, f := range final {
+		if f.fromPreState && (f.Type != f.preType || f.Value != f.preValue || f.IsPrimary != f.prePrimary) {
+			changed = append(changed, f)
+		}
+	}
+	sort.Slice(changed, func(i, j int) bool { return changed[i].ID.String() < changed[j].ID.String() })
+
+	locked := make([]repository.ContactMethod, 0, len(changed))
+	for _, f := range changed {
+		method, err := methodRepo.GetContactMethodByContactForUpdate(ctx, contactID, f.ID)
+		if err != nil {
+			return nil, fmt.Errorf("lock contact method %s: %w", f.ID, err)
+		}
+		locked = append(locked, *method)
+	}
+	return locked, nil
+}
+
+// methodOverwrites returns one MethodOverwrite per value or is_primary that
+// differs between a locked row and the same method's row after the apply.
+// Current is what the database stored, never what the fold intended: an
+// update that only moves the primary leaves a value another transaction
+// committed before the lock was granted, and that value is no overwrite.
+func methodOverwrites(locked, postState []repository.ContactMethod) []MethodOverwrite {
+	post := make(map[uuid.UUID]repository.ContactMethod, len(postState))
+	for _, m := range postState {
+		post[m.ID] = m
+	}
+
+	var overwrites []MethodOverwrite
+	for _, before := range locked {
+		after := post[before.ID] // a locked method survives the apply
+		if before.Value != after.Value {
+			overwrites = append(overwrites, MethodOverwrite{MethodID: before.ID, Field: "value", Previous: before.Value, Current: after.Value})
+		}
+		if before.IsPrimary != after.IsPrimary {
+			overwrites = append(overwrites, MethodOverwrite{MethodID: before.ID, Field: "is_primary", Previous: before.IsPrimary, Current: after.IsPrimary})
+		}
+	}
+	return overwrites
 }
 
 // validateOperationShapes checks each operation against its own required and
 // forbidden fields.
 //
-// Deliberately NOT the shared normalizeContactMethodRequests/
-// validateContactMethods helpers used by the create path: those silently DISCARD
-// blank entries, which would turn update(id, value:"") into a successful-looking
-// no-op. That is a silent-success failure — the same class this endpoint exists
+// Deliberately NOT PrepareContactMethodInputs, the create path's rules: it
+// silently DISCARDS blank entries, which would turn update(id, value:"") into a
+// successful-looking no-op. That is a silent-success failure — the same class this endpoint exists
 // to eliminate, merely inverted. An unsatisfiable intent must be rejected, not
 // quietly dropped.
 //
@@ -362,6 +467,9 @@ func requireTypeAndValue(i int, op ContactMethodOperation) error {
 	if !isKnownContactMethodType(op.Type) {
 		return opErrf(i, "%s has unknown type %q", op.Op, op.Type)
 	}
+	if utf8.RuneCountInString(op.Value) > MaxContactMethodValueLength {
+		return opErrf(i, "%s value must be at most %d characters", op.Op, MaxContactMethodValueLength)
+	}
 	// A value that is non-empty but normalizes to empty — "@@@" for a handle,
 	// whitespace, a phone with no digits — is just as unsatisfiable as a blank
 	// one. Accepting it stores a row with an empty value_normalized, which the
@@ -372,10 +480,11 @@ func requireTypeAndValue(i int, op ContactMethodOperation) error {
 	if repository.NormalizeContactMethodValueForUniqueness(op.Type, op.Value) == "" {
 		return opErrf(i, "%s value %q is empty once normalized", op.Op, op.Value)
 	}
-	// Value FORMAT rules (email shape, phone length) are enforced at the
-	// handler, which owns the same validator the create path uses. What is
-	// enforced here is the domain rule the create path deliberately does NOT
-	// share: a blank value is rejected rather than dropped.
+	// Value FORMAT rules (email shape, phone length) are
+	// ValidateContactMethodValueFormat, which the caller applies as the create
+	// path does. What is enforced here is the domain rule the create path
+	// deliberately does NOT share: a blank value is rejected rather than
+	// dropped.
 	return nil
 }
 

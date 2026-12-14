@@ -23,6 +23,10 @@ type Querier interface {
 	// corrections take it. The key namespace prefix keeps it apart from the other
 	// hashtextextended advisory keys; a hash collision only over-serializes.
 	AcquireInteractionCorrectionLocks(ctx context.Context, nodeIds []uuid.UUID) error
+	// The transaction-scoped advisory lock keyed mcp_request:<agent id>:<request
+	// id>. hashtextextended folds the key into the bigint lock space; a hash
+	// collision only serializes two unrelated keys.
+	AcquireMCPRequestLock(ctx context.Context, arg AcquireMCPRequestLockParams) error
 	// The transaction-scoped advisory lock guarding the single-cardinality conflict
 	// check. The caller passes the Go-computed int64 slot key (e.g.
 	// hashtextextended of the slot identity); the lock auto-releases at tx end. This
@@ -791,6 +795,8 @@ type Querier interface {
 	// knowledge-closed) for a proposition_key. Backed by idx_assertion_live_proposition.
 	FindLiveProposition(ctx context.Context, propositionKey string) (*Assertion, error)
 	FindLiveVenueFlag(ctx context.Context, arg FindLiveVenueFlagParams) (uuid.UUID, error)
+	// The top-level ok row that owns an agent's request id.
+	FindMCPOKCall(ctx context.Context, arg FindMCPOKCallParams) (*McpCall, error)
 	FindMethodsByNormalizedValue(ctx context.Context, arg FindMethodsByNormalizedValueParams) ([]*FindMethodsByNormalizedValueRow, error)
 	// Find a pending follow-up task for a contact. Matches both 'managed'
 	// and 'pending_remote_create' live states so the two-step create flow
@@ -910,6 +916,13 @@ type Querier interface {
 	// unsafe alternative. Read-only catalog access; production code never calls
 	// this.
 	GetContactIdNodeFkCatalog(ctx context.Context) (*GetContactIdNodeFkCatalogRow, error)
+	// Reads one method of one contact and row-locks it until the caller's
+	// transaction ends. A service reads a value it is about to change through
+	// this query, so the value it reports as previous is the one its update
+	// replaces: an update of the row in another transaction waits for this lock,
+	// and a read that waited on a concurrent update returns the committed value.
+	// FOR UPDATE locks only the one row the WHERE clause matches.
+	GetContactMethodByContactForUpdate(ctx context.Context, arg GetContactMethodByContactForUpdateParams) (*ContactMethod, error)
 	// Get a single note for a contact by category (e.g., 'notepad')
 	GetContactNoteByCategory(ctx context.Context, arg GetContactNoteByCategoryParams) (*Note, error)
 	GetContactTags(ctx context.Context, contactID uuid.UUID) ([]*Tag, error)
@@ -994,6 +1007,9 @@ type Querier interface {
 	// pre-migration rows). Multiple action rows are possible per
 	// contact/provider; this returns the most recent.
 	GetLegacyActionTaskByContact(ctx context.Context, arg GetLegacyActionTaskByContactParams) (*ContactTask, error)
+	GetMCPAgentByName(ctx context.Context, name string) (*McpAgent, error)
+	GetMCPCall(ctx context.Context, id uuid.UUID) (*McpCall, error)
+	GetMCPCredentialForAuth(ctx context.Context, id uuid.UUID) (*GetMCPCredentialForAuthRow, error)
 	GetMacHost(ctx context.Context, id uuid.UUID) (*MacHost, error)
 	// Reads the host's cursor_epoch with a row lock. Used by the cursor
 	// commit path to serialize concurrent commits per host and to bind
@@ -1251,6 +1267,19 @@ type Querier interface {
 	// Subscribe event so it cannot double-count and skew the aggregates, without
 	// erroring the writer.
 	InsertJobExecSample(ctx context.Context, arg InsertJobExecSampleParams) error
+	// MCP server queries: agents, credentials, the call log and the change log.
+	// repository.MCPRepository is their only caller. mcp_call and mcp_change are
+	// insert-only: no query here updates or deletes them.
+	// ON CONFLICT DO NOTHING turns a taken name into no row, which the repository
+	// reports as db.ErrDuplicate. A NULL grants array, a Go nil slice, stores as
+	// no grants.
+	InsertMCPAgent(ctx context.Context, arg InsertMCPAgentParams) (*McpAgent, error)
+	InsertMCPCall(ctx context.Context, arg InsertMCPCallParams) error
+	// A NULL previous or current, a Go nil json.RawMessage, stores as the JSON
+	// null, as encoding/json marshals a nil json.RawMessage.
+	InsertMCPChange(ctx context.Context, arg InsertMCPChangeParams) error
+	// Inserts nothing, and so returns no row, when the agent does not exist.
+	InsertMCPCredential(ctx context.Context, arg InsertMCPCredentialParams) (uuid.UUID, error)
 	// First-commit insert path. ON CONFLICT DO NOTHING handles the
 	// concurrent-first-write race: the loser gets zero rows, re-reads the
 	// now-committed state, and surfaces ErrCursorBaseMismatch with the
@@ -1666,6 +1695,17 @@ type Querier interface {
 	// so a soft-deleted (merged-away or deleted) endpoint drops the row. A fact
 	// (object_node_id NULL) is gated on the subject only.
 	ListLiveEdgesForNode(ctx context.Context, arg ListLiveEdgesForNodeParams) ([]*Assertion, error)
+	ListMCPAgents(ctx context.Context) ([]*McpAgent, error)
+	// The child rows of the given calls, in the order their batches inserted them.
+	ListMCPCallChildren(ctx context.Context, parentIds []uuid.UUID) ([]*McpCall, error)
+	// Top-level calls, newest first, keyset-paged by (created_at, id). A NULL
+	// filter matches every row. feedback true selects send_feedback calls and
+	// false excludes them.
+	ListMCPCalls(ctx context.Context, arg ListMCPCallsParams) ([]*McpCall, error)
+	// The change rows of the given calls, in the order they were recorded.
+	ListMCPChanges(ctx context.Context, callIds []uuid.UUID) ([]*McpChange, error)
+	// Every credential of every agent, without the secret's digest.
+	ListMCPCredentials(ctx context.Context) ([]*ListMCPCredentialsRow, error)
 	ListMacHosts(ctx context.Context) ([]*MacHost, error)
 	// List all managed tasks for a provider (for reconciliation)
 	ListManagedContactTasks(ctx context.Context, provider string) ([]*ListManagedContactTasksRow, error)
@@ -2240,6 +2280,10 @@ type Querier interface {
 	// comes back live with the new content. Defensive WHERE deleted_at IS
 	// NOT NULL keeps it idempotent across concurrent revive races.
 	ReviveMeetingNote(ctx context.Context, arg ReviveMeetingNoteParams) (*MeetingNote, error)
+	// A second revocation keeps the first revocation's time.
+	RevokeMCPAgent(ctx context.Context, arg RevokeMCPAgentParams) (uuid.UUID, error)
+	// Revokes every unrevoked credential of the agent.
+	RevokeMCPAgentCredentials(ctx context.Context, arg RevokeMCPAgentCredentialsParams) error
 	RevokeMacHost(ctx context.Context, id uuid.UUID) (*MacHost, error)
 	// The rollover job: terminalize the bounded-with-pending-successor rows whose
 	// bound has been reached, among the candidate ids the job locked (rows that
@@ -2339,6 +2383,8 @@ type Querier interface {
 	// Records the obligation task an outcome's live effect is; NULL when its
 	// effect is no obligation.
 	SetJudgmentOutcomeObligation(ctx context.Context, arg SetJudgmentOutcomeObligationParams) error
+	// A NULL grants array, a Go nil slice, stores as no grants.
+	SetMCPAgentGrants(ctx context.Context, arg SetMCPAgentGrantsParams) (uuid.UUID, error)
 	// Test-only: stamps last_heartbeat_at to a caller-supplied (typically past)
 	// value so staleness-watchdog tests can simulate a host that has not
 	// heartbeated recently. SeedHostForTest bumps last_heartbeat_at to NOW() via

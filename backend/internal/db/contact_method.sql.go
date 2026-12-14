@@ -159,6 +159,40 @@ func (q *Queries) FindMethodsByNormalizedValue(ctx context.Context, arg FindMeth
 	return items, nil
 }
 
+const GetContactMethodByContactForUpdate = `-- name: GetContactMethodByContactForUpdate :one
+SELECT id, contact_id, type, value, is_primary, created_at, updated_at, value_normalized FROM contact_method
+WHERE id = $1
+  AND contact_id = $2
+FOR UPDATE
+`
+
+type GetContactMethodByContactForUpdateParams struct {
+	ID        uuid.UUID `json:"id"`
+	ContactID uuid.UUID `json:"contact_id"`
+}
+
+// Reads one method of one contact and row-locks it until the caller's
+// transaction ends. A service reads a value it is about to change through
+// this query, so the value it reports as previous is the one its update
+// replaces: an update of the row in another transaction waits for this lock,
+// and a read that waited on a concurrent update returns the committed value.
+// FOR UPDATE locks only the one row the WHERE clause matches.
+func (q *Queries) GetContactMethodByContactForUpdate(ctx context.Context, arg GetContactMethodByContactForUpdateParams) (*ContactMethod, error) {
+	row := q.db.QueryRow(ctx, GetContactMethodByContactForUpdate, arg.ID, arg.ContactID)
+	var i ContactMethod
+	err := row.Scan(
+		&i.ID,
+		&i.ContactID,
+		&i.Type,
+		&i.Value,
+		&i.IsPrimary,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ValueNormalized,
+	)
+	return &i, err
+}
+
 const InsertContactMethodWithIdentity = `-- name: InsertContactMethodWithIdentity :one
 INSERT INTO contact_method (
     id,

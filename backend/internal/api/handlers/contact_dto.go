@@ -73,7 +73,7 @@ type OverdueContactResponse struct {
 // @Description Create contact request
 type CreateContactRequest struct {
 	FullName     string                 `json:"full_name" validate:"required,min=1,max=255" example:"John Doe"`
-	Methods      []ContactMethodRequest `json:"methods,omitempty" validate:"omitempty,dive"`
+	Methods      []ContactMethodRequest `json:"methods,omitempty"`
 	Location     *string                `json:"location,omitempty" validate:"omitempty,max=255" example:"San Francisco, CA"`
 	Birthday     *DateOnly              `json:"birthday,omitempty" example:"1990-01-15" tstype:"string"`
 	HowMet       *string                `json:"how_met,omitempty" validate:"omitempty,max=500" example:"Met at tech conference"`

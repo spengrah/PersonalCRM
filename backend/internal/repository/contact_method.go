@@ -300,6 +300,24 @@ func (r *ContactMethodRepository) UpdateContactMethodByContact(
 	return &method, nil
 }
 
+// GetContactMethodByContactForUpdate reads one method of one contact and holds
+// its row lock until the caller's transaction ends. Returns db.ErrNotFound when
+// the contact has no method with the id.
+func (r *ContactMethodRepository) GetContactMethodByContactForUpdate(ctx context.Context, contactID, id uuid.UUID) (*ContactMethod, error) {
+	dbMethod, err := r.queries.GetContactMethodByContactForUpdate(ctx, db.GetContactMethodByContactForUpdateParams{
+		ID:        id,
+		ContactID: contactID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, db.ErrNotFound
+		}
+		return nil, err
+	}
+	method := convertDbContactMethod(dbMethod)
+	return &method, nil
+}
+
 // DeleteContactMethodByContact deletes one method of one contact.
 func (r *ContactMethodRepository) DeleteContactMethodByContact(ctx context.Context, contactID, id uuid.UUID) error {
 	return r.queries.DeleteContactMethodByContact(ctx, db.DeleteContactMethodByContactParams{

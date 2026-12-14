@@ -703,6 +703,51 @@ type MacHostPairingToken struct {
 	CreatedAt      *time.Time `json:"created_at"`
 }
 
+type McpAgent struct {
+	ID        uuid.UUID  `json:"id"`
+	Name      string     `json:"name"`
+	Grants    []string   `json:"grants"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+}
+
+type McpCall struct {
+	ID              uuid.UUID  `json:"id"`
+	Seq             *int64     `json:"seq"`
+	AgentID         uuid.UUID  `json:"agent_id"`
+	CredentialID    uuid.UUID  `json:"credential_id"`
+	Tool            string     `json:"tool"`
+	Intent          *string    `json:"intent"`
+	Arguments       []byte     `json:"arguments"`
+	RequestID       *string    `json:"request_id"`
+	ArgumentsSha256 []byte     `json:"arguments_sha256"`
+	Outcome         string     `json:"outcome"`
+	ErrorCode       *string    `json:"error_code"`
+	ReplayOf        *uuid.UUID `json:"replay_of"`
+	ParentCallID    *uuid.UUID `json:"parent_call_id"`
+	Result          []byte     `json:"result"`
+	DurationMs      int32      `json:"duration_ms"`
+	CreatedAt       time.Time  `json:"created_at"`
+}
+
+type McpChange struct {
+	Seq      int64     `json:"seq"`
+	CallID   uuid.UUID `json:"call_id"`
+	Entity   string    `json:"entity"`
+	EntityID uuid.UUID `json:"entity_id"`
+	Field    string    `json:"field"`
+	Previous []byte    `json:"previous"`
+	Current  []byte    `json:"current"`
+}
+
+type McpCredential struct {
+	ID           uuid.UUID  `json:"id"`
+	AgentID      uuid.UUID  `json:"agent_id"`
+	SecretSha256 []byte     `json:"secret_sha256"`
+	CreatedAt    time.Time  `json:"created_at"`
+	RevokedAt    *time.Time `json:"revoked_at"`
+}
+
 type MeetingNote struct {
 	ID               uuid.UUID  `json:"id"`
 	AnarlogSessionID uuid.UUID  `json:"anarlog_session_id"`
@@ -779,6 +824,7 @@ type Note struct {
 	Category  *string    `json:"category"`
 	CreatedAt *time.Time `json:"created_at"`
 	UpdatedAt *time.Time `json:"updated_at"`
+	SourceRef *string    `json:"source_ref"`
 }
 
 type OauthCredential struct {
