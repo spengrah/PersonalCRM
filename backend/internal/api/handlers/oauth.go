@@ -162,6 +162,26 @@ func (h *OAuthHandler) GetGoogleAuthURL(c *gin.Context) {
 	}, nil)
 }
 
+// redirectConnected sends a successful connect back to the provider's settings tab.
+func (h *OAuthHandler) redirectConnected(c *gin.Context, provider string) {
+	h.redirectToProviderTab(c, provider, url.Values{"auth": {"success"}})
+}
+
+// redirectConnectFailed sends a failed connect, with its typed reason, back to the
+// provider's settings tab.
+func (h *OAuthHandler) redirectConnectFailed(c *gin.Context, provider, reason string) {
+	h.redirectToProviderTab(c, provider, url.Values{"auth": {"error"}, "message": {reason}})
+}
+
+// redirectToProviderTab redirects a callback to the settings page's tab for the provider
+// (the provider name is the tab's key), carrying the one-time outcome parameters. Every
+// callback outcome goes through it, so every outcome lands on the provider's tab.
+func (h *OAuthHandler) redirectToProviderTab(c *gin.Context, provider string, outcome url.Values) {
+	outcome.Set("provider", provider)
+	outcome.Set("tab", provider)
+	c.Redirect(http.StatusFound, h.frontendURL+"/settings?"+outcome.Encode())
+}
+
 // GoogleCallback handles the OAuth callback from Google
 // @Summary Google OAuth callback
 // @Description Handle the OAuth callback from Google (redirects to frontend)
@@ -176,36 +196,22 @@ func (h *OAuthHandler) GoogleCallback(c *gin.Context) {
 	state := c.Query("state")
 	errorParam := c.Query("error")
 
-	redirectBase := h.frontendURL + "/settings"
-
 	// Handle errors from Google
 	if errorParam != "" {
-		params := url.Values{}
-		params.Set("auth", "error")
-		params.Set("provider", "google")
-		params.Set("message", errorParam)
-		c.Redirect(http.StatusFound, redirectBase+"?"+params.Encode())
+		h.redirectConnectFailed(c, "google", errorParam)
 		return
 	}
 
 	// Validate state (CSRF protection)
 	if !h.validateState(state) {
-		params := url.Values{}
-		params.Set("auth", "error")
-		params.Set("provider", "google")
-		params.Set("message", "invalid_state")
-		c.Redirect(http.StatusFound, redirectBase+"?"+params.Encode())
+		h.redirectConnectFailed(c, "google", "invalid_state")
 		return
 	}
 
 	// Exchange code for tokens
 	_, err := h.googleOAuth.ExchangeCode(c.Request.Context(), code)
 	if err != nil {
-		params := url.Values{}
-		params.Set("auth", "error")
-		params.Set("provider", "google")
-		params.Set("message", "exchange_failed")
-		c.Redirect(http.StatusFound, redirectBase+"?"+params.Encode())
+		h.redirectConnectFailed(c, "google", "exchange_failed")
 		return
 	}
 
@@ -230,10 +236,7 @@ func (h *OAuthHandler) GoogleCallback(c *gin.Context) {
 		}
 	}
 
-	params := url.Values{}
-	params.Set("auth", "success")
-	params.Set("provider", "google")
-	c.Redirect(http.StatusFound, redirectBase+"?"+params.Encode())
+	h.redirectConnected(c, "google")
 }
 
 // ListGoogleAccounts returns all connected Google accounts
@@ -394,43 +397,26 @@ func (h *OAuthHandler) TodoistCallback(c *gin.Context) {
 	state := c.Query("state")
 	errorParam := c.Query("error")
 
-	redirectBase := h.frontendURL + "/settings"
-
 	// Handle errors from Todoist
 	if errorParam != "" {
-		params := url.Values{}
-		params.Set("auth", "error")
-		params.Set("provider", "todoist")
-		params.Set("message", errorParam)
-		c.Redirect(http.StatusFound, redirectBase+"?"+params.Encode())
+		h.redirectConnectFailed(c, "todoist", errorParam)
 		return
 	}
 
 	// Validate state (CSRF protection)
 	if !h.validateState(state) {
-		params := url.Values{}
-		params.Set("auth", "error")
-		params.Set("provider", "todoist")
-		params.Set("message", "invalid_state")
-		c.Redirect(http.StatusFound, redirectBase+"?"+params.Encode())
+		h.redirectConnectFailed(c, "todoist", "invalid_state")
 		return
 	}
 
 	// Exchange code for tokens
 	_, err := h.todoistOAuth.ExchangeCode(c.Request.Context(), code)
 	if err != nil {
-		params := url.Values{}
-		params.Set("auth", "error")
-		params.Set("provider", "todoist")
-		params.Set("message", "exchange_failed")
-		c.Redirect(http.StatusFound, redirectBase+"?"+params.Encode())
+		h.redirectConnectFailed(c, "todoist", "exchange_failed")
 		return
 	}
 
-	params := url.Values{}
-	params.Set("auth", "success")
-	params.Set("provider", "todoist")
-	c.Redirect(http.StatusFound, redirectBase+"?"+params.Encode())
+	h.redirectConnected(c, "todoist")
 }
 
 // ListTodoistAccounts returns all connected Todoist accounts

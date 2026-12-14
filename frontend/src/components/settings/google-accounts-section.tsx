@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SyncBadge } from '@/components/settings/sync-badge'
+import { settingsTabHref } from '@/components/settings/settings-tabs'
 import { useGoogleAccounts, useRevokeGoogleAccount } from '@/hooks/use-google-accounts'
 import {
   useSyncStates,
@@ -194,7 +195,7 @@ export function GoogleAccountsSection() {
 
       // Clear the query params after showing notification
       const timeout = setTimeout(() => {
-        window.history.replaceState({}, '', '/settings')
+        window.history.replaceState({}, '', settingsTabHref('google'))
       }, 500)
 
       return () => clearTimeout(timeout)

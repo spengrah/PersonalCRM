@@ -1,15 +1,14 @@
 'use client'
 
 import { Suspense } from 'react'
-import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { clsx } from 'clsx'
 import {
   InteractionsTab,
   interactionFiltersFrom,
   interactionsAddress,
 } from '@/components/bench/interactions-tab'
 import { Navigation } from '@/components/layout/navigation'
+import { TabBar } from '@/components/layout/tab-bar'
 import { listFiltersFrom, threadsAddress } from '@/components/threads/address'
 import { ReviewSwitch } from '@/components/threads/review-switch'
 import { ThreadsList } from '@/components/threads/threads-list'
@@ -35,28 +34,7 @@ function InteractionsPageContent() {
           </h2>
           <ReviewSwitch />
         </div>
-        <div
-          role="tablist"
-          aria-label="Interactions views"
-          className="mb-4 flex gap-1 border-b border-gray-200"
-        >
-          {TABS.map(({ key, label, href }) => (
-            <Link
-              key={key}
-              role="tab"
-              aria-selected={tab === key}
-              href={href}
-              className={clsx(
-                '-mb-px border-b-2 px-4 py-2 text-sm font-medium',
-                tab === key
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-gray-500 hover:text-gray-700'
-              )}
-            >
-              {label}
-            </Link>
-          ))}
-        </div>
+        <TabBar label="Interactions views" tabs={TABS} selected={tab} className="mb-4" />
         <section
           role="tabpanel"
           aria-label={tab === 'threads' ? 'Threads' : 'All interactions'}

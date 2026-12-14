@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SyncBadge, PermissionBadge } from '@/components/settings/sync-badge'
+import { settingsTabHref } from '@/components/settings/settings-tabs'
 import { useTodoistAccounts, useRevokeTodoistAccount } from '@/hooks/use-todoist-accounts'
 import {
   useTodoistSettings,
@@ -139,7 +140,7 @@ export function TodoistAccountsSection() {
       }
 
       const timeout = setTimeout(() => {
-        window.history.replaceState({}, '', '/settings')
+        window.history.replaceState({}, '', settingsTabHref('todoist'))
       }, 500)
 
       return () => clearTimeout(timeout)

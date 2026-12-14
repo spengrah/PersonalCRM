@@ -26,5 +26,6 @@ func init() {
 	RegisterNone("SET-026", "the citing test fulfils /auth/todoist/accounts and /sync/status plus the three endpoints the picker reads (/todoist/settings, /todoist/projects, /todoist/labels); the options come from the Todoist API, not from any local table")
 	RegisterNone("SET-028", "the citing test mocks nothing: it drives the LIVE /export and /import endpoints and asserts the download filename and the import request. The backup surface reports on whatever the database already holds, so no fixture changes what it shows")
 	RegisterNone("SET-035", "the citing test mocks nothing: it reads the build-stamped version out of the live System Information region. The value comes from ldflags, not from any row")
+	RegisterNone("SET-038", "the citing tests read the tabs, their addresses and which section mounts against the live backend, whatever each provider's state; the banner test fulfils /sync/staleness with a breach. No stored row changes which tab opens or what the tab bar shows")
 	RegisterNone("TDS-034", "the citing test fulfils /auth/todoist/accounts, /sync/status, the three /todoist settings endpoints and /sync/todoist/trigger; a live trigger would need a Todoist provider the E2E environment does not have")
 }

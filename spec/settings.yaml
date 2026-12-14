@@ -65,6 +65,8 @@ behaviors:
         text: a failure carries an outcome of error plus the provider name and a typed reason (the provider error, invalid_state, or exchange_failed)
       - key: redirect-params-url-encoded
         text: all redirect query parameters are URL-encoded rather than string-concatenated
+      - key: redirect-lands-on-provider-tab
+        text: every outcome, success or failure, addresses the redirect to the provider's own tab on the settings page (SET-038)
     provenance: [OAuthHandler.GoogleCallback, OAuthHandler.TodoistCallback, url.Values.Encode]
     notes: Google's callback additionally runs email/gchat sync reconciliation post-exchange (SET-013); those steps are non-fatal and do not change the redirect outcome.
 
@@ -268,12 +270,13 @@ behaviors:
     when: it renders
     then:
       - key: each-provider-section-shows-state
-        text: each supported provider has its own section showing whether an account is connected
+        text: each supported provider has its own section, on its own settings tab, showing whether an account is connected
       - key: connected-account-shows-identity
         text: a connected account shows its identity and when it was connected
       - key: section-offers-connect-disconnect
         text: each section offers a way to connect an account and to disconnect a connected one
     provenance: [settings/page.tsx, google-accounts-section.tsx, todoist-accounts-section.tsx]
+    notes: The tabs that hold the sections are SET-038.
 
   - id: SET-020
     title: Connecting a provider hands off to the provider's consent screen
@@ -292,7 +295,7 @@ behaviors:
     type: ux
     status: current
     surface: ui
-    given: a redirect back to the settings surface carrying a connect outcome
+    given: a redirect back to the provider's settings tab carrying a connect outcome
     when: the settings page mounts
     then:
       - key: success-outcome-shows-success
@@ -301,6 +304,8 @@ behaviors:
         text: an error outcome shows the failure reason to the user
       - key: one-time-outcome-parameters
         text: the one-time outcome parameters are stripped from the URL so a refresh does not re-trigger the notification
+      - key: outcome-stays-on-provider-tab
+        text: the outcome shows on the provider's tab, and stripping the one-time parameters keeps that tab in the address
     provenance: [google-accounts-section.tsx auth-param effect, todoist-accounts-section.tsx, .agents/rules/core.md one-time action gotcha]
 
   - id: SET-022
@@ -381,43 +386,70 @@ behaviors:
     provenance: [todoist-accounts-section.tsx Sync Configuration, use-todoist-settings.ts]
 
   - id: SET-027
-    title: The Telegram section renders on settings with a not-configured state when the feature is off
+    title: The Telegram section renders on its settings tab with a not-configured state when the feature is off
     type: ux
     status: current
     surface: ui
-    given: the settings page
+    given: the settings page's Telegram tab
     when: the Telegram section renders
     then:
       - key: section-present-settings-surface
-        text: the section is present on the settings surface
+        text: the section is present on the settings page's Telegram tab
       - key: not-configured-state-when-disabled
         text: when the Telegram feature is not enabled on the backend, the section shows a not-configured state naming the configuration required to enable it
     provenance: [telegram-section.tsx not_configured state, use-telegram.ts status 404 handling]
     notes: The connect / code-verification / two-factor / disconnect flow and group-chat tracking live under this section but are telegram-domain scope; settings owns only that the section renders and its not-configured empty state.
 
   - id: SET-036
-    title: The WhatsApp section renders on settings with a not-configured state when the feature is off
+    title: The WhatsApp section renders on its settings tab with a not-configured state when the feature is off
     type: ux
     status: current
     surface: ui
-    given: the settings page
+    given: the settings page's WhatsApp tab
     when: the WhatsApp section renders
     then:
       - key: section-present-settings-surface
-        text: the section is present on the settings surface
+        text: the section is present on the settings page's WhatsApp tab
       - key: not-configured-state-when-disabled
         text: when the WhatsApp feature is not enabled on the backend, the section shows a not-configured state naming the configuration required to enable it
     provenance: [whatsapp-section.tsx not_configured state, use-whatsapp.ts status 404 handling]
     notes: The pairing / status / unlink flow and group-chat tracking live under this section but are whatsapp-domain scope; settings owns only that the section renders and its not-configured empty state.
 
-  # --- Data backup & restore ---
-
-  - id: SET-028
-    title: The settings page presents a data backup and restore surface
+  - id: SET-038
+    title: The settings page splits into URL-addressed tabs
     type: ux
     status: current
     surface: ui
     given: the settings page
+    when: the user opens it
+    then:
+      - key: six-tabs-in-order
+        text: the page shows six tabs in this order — Google, Todoist, Telegram, WhatsApp, Mac Daemon, and Data & System
+      - key: tab-query-addresses-tab
+        text: the tab query parameter selects a tab, so each tab has its own address and the tab bar's links are those addresses
+      - key: no-or-unknown-tab-opens-google
+        text: an address naming no tab, or a tab the page does not know, opens Google
+      - key: each-tab-holds-its-section
+        text: Google and Todoist hold their provider's accounts, Telegram and WhatsApp their sections, Mac Daemon the paired-Mac management (the host list, refresh and pairing), and Data & System holds data backup and restore, then time acceleration status, then system information
+      - key: only-selected-tab-renders
+        text: only the selected tab's content renders; a section on another tab does not mount and fetches nothing
+      - key: staleness-banner-on-every-tab
+        text: the sync staleness banner sits above the tabs and shows on every tab
+      - key: mac-address-opens-mac-tab
+        text: /settings/mac opens the settings page on the Mac Daemon tab
+      - key: phone-tab-bar-scrolls-sideways
+        text: on a phone-width screen the tab bar scrolls sideways rather than wrapping, the selected tab is in view when the page loads, and every tab is at least 44 px tall
+    provenance: [app/settings/page.tsx, components/settings/settings-tabs.ts, components/layout/tab-bar.tsx, app/settings/mac/page.tsx]
+    notes: The tab bar is the one Interactions and Occasions use. A connect callback lands on its provider's tab (SET-004, SET-021).
+
+  # --- Data backup & restore ---
+
+  - id: SET-028
+    title: The settings page's Data & System tab presents a data backup and restore surface
+    type: ux
+    status: current
+    surface: ui
+    given: the settings page's Data & System tab
     when: the data backup and restore section renders
     then:
       - key: export-affordance-downloads-user
@@ -426,7 +458,7 @@ behaviors:
         text: an import affordance accepts a backup file to restore from
       - key: import-not-yet-functional
         text: the surface communicates that import does not yet modify stored data
-    provenance: [settings/page.tsx Data Backup & Restore section, handleExportData, handleImportData]
+    provenance: [components/settings/data-system-section.tsx Data Backup & Restore section, handleExportData, handleImportData]
     notes: Export is live and its HTTP contract is SET-030; it streams the current dataset — contacts only today — as a JSON download, even though the surface copy frames it as a complete backup. The restore path itself is not yet implemented and is recorded as proposed (SET-029).
 
   - id: SET-029
@@ -522,18 +554,18 @@ behaviors:
   # --- System information ---
 
   - id: SET-035
-    title: The settings page reports system information
+    title: The settings page's Data & System tab reports system information
     type: ux
     status: current
     surface: ui
-    given: the settings page
+    given: the settings page's Data & System tab
     when: the system information section renders
     then:
       - key: system-information-section-present
-        text: a system information section is present on the settings surface
+        text: a system information section is present on the settings page's Data & System tab
       - key: non-empty-application-version
         text: a non-empty application version is shown
-    provenance: [settings/page.tsx System Information section]
+    provenance: [components/settings/data-system-section.tsx System Information section]
     notes: The version string is build-stamped (NEXT_PUBLIC_BUILD_VERSION, with a dev fallback when unstamped); the backend build stamp is covered separately by TestHealthEndpoint_StampedBuildInfo. Pinning the exact fallback copy is deliberately avoided.
 
   # --- Time acceleration clock state ---
