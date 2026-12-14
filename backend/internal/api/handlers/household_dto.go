@@ -71,8 +71,8 @@ type HouseholdRequest struct {
 	EnvelopeName string         `json:"envelope_name" validate:"required,max=255"`
 	Address      MailingAddress `json:"address"`
 	ContactIDs   []string       `json:"contact_ids" validate:"max=50,dive,uuid"`
-	// SendingYear, on create only, puts the new household on that year's list
-	// as Sending in the same transaction that creates it.
+	// SendingYear makes the household Sending for that year in the same
+	// transaction that creates or saves it.
 	SendingYear *int `json:"sending_year,omitempty"`
 }
 
@@ -83,9 +83,12 @@ type AdoptLocationRequest struct {
 }
 
 // ContactHouseholdResponse is the household a contact belongs to, null when
-// it belongs to none.
+// it belongs to none. Card is that household's effective card state for the
+// server's current year, the contact page's card year; a contact with no
+// household is not Sending, Sent or Received.
 type ContactHouseholdResponse struct {
-	Household *HouseholdResponse `json:"household"`
+	Household *HouseholdResponse      `json:"household"`
+	Card      HolidayCardStateResponse `json:"card"`
 }
 
 // HolidayCardRowResponse is one household on a year's list.
@@ -169,11 +172,13 @@ type HolidayCardExportResponse struct {
 	Warnings []HolidayCardExportWarningResponse  `json:"warnings"`
 }
 
-// HouseholdMatchResponse is a household the search matched.
+// HouseholdMatchResponse is a household the search matched. LocationLabel is
+// its address's "City, State", empty when the address has no city.
 type HouseholdMatchResponse struct {
-	ID           string                    `json:"id"`
-	EnvelopeName string                    `json:"envelope_name"`
-	Contacts     []HouseholdMemberResponse `json:"contacts"`
+	ID            string                    `json:"id"`
+	EnvelopeName  string                    `json:"envelope_name"`
+	LocationLabel string                    `json:"location_label"`
+	Contacts      []HouseholdMemberResponse `json:"contacts"`
 }
 
 // ContactHouseholdMatchResponse is a contact the search matched, with the

@@ -33,6 +33,9 @@ export function useContactHousehold(contactId: string) {
     queryKey: householdKeys.forContact(contactId),
     queryFn: () => holidayCardsApi.getContactHousehold(contactId),
     enabled: !!contactId,
+    // The Holiday card line acts on this read: a card marked I sent in another
+    // tab must show as Sent before the switch can turn Sending (and I sent) off.
+    refetchOnWindowFocus: 'always',
   })
 }
 

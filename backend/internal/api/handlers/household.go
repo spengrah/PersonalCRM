@@ -101,9 +101,17 @@ func householdToResponse(d *service.HouseholdDetail) *HouseholdResponse {
 		})
 	}
 	for _, y := range d.History {
-		out.History = append(out.History, HolidayCardStateResponse{Year: y.Year, Sending: y.Sending, Sent: y.Sent, Received: y.Received})
+		out.History = append(out.History, cardToResponse(y))
 	}
 	return out
+}
+
+func cardToResponse(c service.CardYear) HolidayCardStateResponse {
+	return HolidayCardStateResponse{Year: c.Year, Sending: c.Sending, Sent: c.Sent, Received: c.Received}
+}
+
+func contactHouseholdToResponse(d *service.ContactHousehold) ContactHouseholdResponse {
+	return ContactHouseholdResponse{Household: householdToResponse(d.Household), Card: cardToResponse(d.Card)}
 }
 
 func householdInput(req HouseholdRequest) (service.HouseholdInput, error) {
@@ -183,7 +191,7 @@ func (h *HouseholdHandler) SetCard(c *gin.Context) {
 		respondHouseholdError(c, err, "Household")
 		return
 	}
-	api.SendSuccess(c, http.StatusOK, HolidayCardStateResponse{Year: state.Year, Sending: state.Sending, Sent: state.Sent, Received: state.Received}, nil)
+	api.SendSuccess(c, http.StatusOK, cardToResponse(state), nil)
 }
 
 // MarkAllSent marks I sent on every Sending household with an address.
@@ -292,7 +300,9 @@ func (h *HouseholdHandler) Search(c *gin.Context) {
 		Contacts:   make([]ContactHouseholdMatchResponse, 0, len(res.Contacts)),
 	}
 	for _, m := range res.Households {
-		resp.Households = append(resp.Households, HouseholdMatchResponse{ID: m.ID.String(), EnvelopeName: m.EnvelopeName, Contacts: membersToResponse(m.Members)})
+		resp.Households = append(resp.Households, HouseholdMatchResponse{
+			ID: m.ID.String(), EnvelopeName: m.EnvelopeName, LocationLabel: m.LocationLabel, Contacts: membersToResponse(m.Members),
+		})
 	}
 	for _, m := range res.Contacts {
 		var householdID *string
@@ -438,7 +448,7 @@ func (h *HouseholdHandler) GetContactHousehold(c *gin.Context) {
 		respondHouseholdError(c, err, "Contact")
 		return
 	}
-	api.SendSuccess(c, http.StatusOK, ContactHouseholdResponse{Household: householdToResponse(d)}, nil)
+	api.SendSuccess(c, http.StatusOK, contactHouseholdToResponse(d), nil)
 }
 
 // SetContactMailingAddress writes a contact's mailing address.
@@ -467,5 +477,5 @@ func (h *HouseholdHandler) SetContactMailingAddress(c *gin.Context) {
 		respondHouseholdError(c, err, "Contact")
 		return
 	}
-	api.SendSuccess(c, http.StatusOK, ContactHouseholdResponse{Household: householdToResponse(d)}, nil)
+	api.SendSuccess(c, http.StatusOK, contactHouseholdToResponse(d), nil)
 }

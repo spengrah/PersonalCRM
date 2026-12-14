@@ -10,6 +10,7 @@ import {
 } from './helpers/test-api'
 import { SLOW_TIMEOUT_MS } from './helpers/timeouts'
 import type {
+  ContactHouseholdResponse,
   HolidayCardPatchRequest,
   HolidayCardYearResponse,
   HouseholdResponse,
@@ -95,10 +96,24 @@ function householdRow(page: Page, envelope: string) {
   })
 }
 
-// The contact page's Mailing address row: its term and the details beside it.
-function mailingAddressRow(page: Page) {
-  return page.locator('dt', { hasText: /^Mailing address$/ }).locator('..')
+// A row of the contact page, or a labeled line within one: its term and the
+// details beside it.
+function termGroup(scope: Page | Locator, term: string) {
+  return scope.locator('dt', { hasText: new RegExp(`^${term}$`) }).locator('..')
 }
+
+const locationRow = (page: Page) => termGroup(page, 'Location')
+const occasionsRow = (page: Page) => termGroup(page, 'Occasions')
+
+async function contactHousehold(request: APIRequestContext, contactId: string) {
+  const response = await request.get(`${API_BASE_URL}/api/v1/contacts/${contactId}/household`, {
+    headers: API_HEADERS,
+  })
+  expect(response.status()).toBe(200)
+  return (await response.json()).data as ContactHouseholdResponse
+}
+
+const firstName = (fullName: string) => fullName.trim().split(/\s+/)[0]
 
 const TAOS = (prefix: string): MailingAddress => ({
   address_1: 'PO Box 88',
@@ -569,18 +584,84 @@ test.describe('Occasions @area:occasions', () => {
       )
 
       await page.goto(`/contacts/${theo.id}`)
-      await atLeast44(
-        mailingAddressRow(page).getByRole('button', { name: addressed.envelope_name, exact: true })
+      const location = locationRow(page)
+      const householdLine = termGroup(location, 'Household')
+      await expect(householdLine).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+      for (const control of [
+        householdLine.getByRole('button', { name: addressed.envelope_name, exact: true }),
+        householdLine.getByRole('link', { name: priya.name, exact: true }),
+        location.getByRole('button', { name: 'Edit address' }),
+        location.getByRole('button', { name: /^Set to / }),
+        location.getByRole('button', { name: /^Keep / }),
+        occasionsRow(page).getByRole('switch'),
+      ])
+        await atLeast44(control)
+
+      // The inline address editor's fields and buttons, which moved into the
+      // Location row.
+      await location.getByRole('button', { name: 'Edit address' }).click()
+      for (const field of ['Address 1', 'Address 2', 'City', 'State', 'Zip', 'Country'])
+        await atLeast44(location.getByLabel(field, { exact: true }))
+      await atLeast44(location.getByRole('button', { name: 'Save address' }))
+      await atLeast44(location.getByRole('button', { name: 'Cancel' }))
+      await location.getByRole('button', { name: 'Cancel' }).click()
+      await expect(location.getByRole('button', { name: 'Edit address' })).toBeVisible()
+
+      // spec: OCC-022.controls-44px, OCC-022.contact-lines-stack
+      const lines: [Locator, string][] = [
+        [location, 'Lives in'],
+        [location, 'Mailing address'],
+        [location, 'Household'],
+        [occasionsRow(page), 'Birthday'],
+        [occasionsRow(page), 'Holiday card'],
+      ]
+      for (const [row, label] of lines) {
+        const group = termGroup(row, label)
+        const box = await group.boundingBox()
+        const term = await group.locator('dt').boundingBox()
+        const value = await group.locator('dd').first().boundingBox()
+        expect(box && term && value, label).toBeTruthy()
+        if (!box || !term || !value) continue
+        expect(value.y, `${label} value sits below its label`).toBeGreaterThanOrEqual(
+          term.y + term.height - 1
+        )
+        expect(Math.abs(value.x - term.x), `${label} value lines up with its label`).toBeLessThan(2)
+        expect(value.width, `${label} value spans the line`).toBeGreaterThanOrEqual(box.width - 2)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        viewport
       )
+
+      const solo = entity(seeded, 'solo')
+      await page.goto(`/contacts/${solo.id}`)
+      const soloLocation = locationRow(page)
+      await expect(soloLocation.getByRole('button', { name: 'Add address' })).toBeVisible({
+        timeout: SLOW_TIMEOUT_MS,
+      })
+      await atLeast44(soloLocation.getByRole('button', { name: 'Add address' }))
+      await atLeast44(soloLocation.getByRole('button', { name: 'Set up household' }))
+      await soloLocation.getByRole('button', { name: 'Set up household' }).click()
+      const adder = page.getByRole('dialog', { name: 'Add household' })
+      const join = adder.getByLabel('Or join an existing household')
+      await atLeast44(join)
+      await join.fill(priya.name)
+      await atLeast44(
+        adder
+          .getByRole('listitem')
+          .filter({ hasText: addressed.envelope_name })
+          .getByRole('button', { name: /^Add .+ here$/ })
+      )
+      await adder.getByRole('button', { name: 'Close' }).click()
+      await expect(adder).toHaveCount(0)
     })
   })
 
-  test('the contact page shows and edits the household mailing address', async ({
+  test('the contact page Location row shows the household and offers the Location update', async ({
     page,
     request,
   }) => {
-    // spec: OCC-023.shows-address-and-sharing, OCC-023.edits-household-address, OCC-023.add-address-household-of-one, OCC-023.no-card-history, OCC-021.drawer-is-modal
-    const seeded = await testApi.seedBehavior('OCC-023')
+    // spec: OCC-024.row-always-shows, OCC-024.lives-in-line, OCC-024.mailing-address-line, OCC-024.household-line, OCC-024.location-offer, OCC-024.edit-address-inline, OCC-024.no-household-actions, OCC-024.no-card-history
+    const seeded = await testApi.seedBehavior('OCC-024')
     const prefix = declaredWorldNamePrefix(seeded)
     const theo = entity(seeded, 'theo')
     const ana = entity(seeded, 'ana')
@@ -591,54 +672,452 @@ test.describe('Occasions @area:occasions', () => {
       [theo.id, ana.id],
       TAOS(prefix)
     )
+    // The declared Location carries the world prefix, so read it back.
+    const theoLocation = household.contacts.find(c => c.contact_id === theo.id)?.location ?? ''
+    expect(theoLocation).not.toBe('')
 
     await page.goto(`/contacts/${theo.id}`)
-    const row = mailingAddressRow(page)
-    await expect(row).toContainText('PO Box 88', { timeout: SLOW_TIMEOUT_MS })
-    await expect(row).toContainText(
-      `Shared with ${ana.name} in household ${household.envelope_name}`
+    const row = locationRow(page)
+    await expect(termGroup(row, 'Mailing address')).toContainText('PO Box 88', {
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await expect(page.locator('dt', { hasText: /^Mailing address$/ })).toHaveCount(1)
+    await expect(termGroup(row, 'Lives in')).toContainText(theoLocation)
+    const householdLine = termGroup(row, 'Household')
+    await expect(
+      householdLine.getByRole('button', { name: household.envelope_name, exact: true })
+    ).toBeVisible()
+    await expect(householdLine).toContainText(`with ${ana.name}`)
+    await expect(householdLine.getByRole('link', { name: ana.name, exact: true })).toHaveAttribute(
+      'href',
+      `/contacts/${ana.id}`
     )
-    await expect(page.getByText('I sent', { exact: true })).toHaveCount(0)
-    // The household editor opened from here leaves the card history out too.
+
+    // The Location offer: Keep hides it without storing anything, so a reload
+    // offers it again; Set changes Lives in through the editor's endpoint.
+    const setTo = row.getByRole('button', { name: `Set to ${prefix}Taos, NM` })
+    await expect(row).toContainText(`but this address is in ${prefix}Taos, NM`)
+    // Keep names the city of the street-form Location, not its street.
+    await row.getByRole('button', { name: 'Keep Denver', exact: true }).click()
+    await expect(setTo).toHaveCount(0)
+    // Editing only the State, there and back, keeps the answered offer hidden.
+    for (const state of ['New Mexico', 'NM']) {
+      await row.getByRole('button', { name: 'Edit address' }).click()
+      await row.getByLabel('State').fill(state)
+      await row.getByRole('button', { name: 'Save address' }).click()
+      await expect(termGroup(row, 'Mailing address')).toContainText(`Taos, ${state}`)
+      await expect(row.getByRole('button', { name: /^Set to / })).toHaveCount(0)
+    }
+    // Editing the address and cancelling keeps the answered offer hidden.
+    await row.getByRole('button', { name: 'Edit address' }).click()
+    await row.getByRole('button', { name: 'Cancel' }).click()
+    await expect(row.getByRole('button', { name: 'Edit address' })).toBeVisible()
+    await expect(setTo).toHaveCount(0)
+    await page.reload()
+    await expect(setTo).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+    await setTo.click()
+    await expect(setTo).toHaveCount(0)
+    await expect(termGroup(row, 'Lives in')).toContainText(`${prefix}Taos, NM`)
+
+    // The page shows no card history, and neither does the editor opened here.
     await setCard(request, await currentYear(request), household.id, { sending: true, sent: true })
-    await row.getByRole('button', { name: household.envelope_name, exact: true }).click()
+    await page.reload()
+    await expect(householdLine).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+    await expect(page.getByText('I sent', { exact: true })).toHaveCount(0)
+    await householdLine.getByRole('button', { name: household.envelope_name, exact: true }).click()
     const editor = page.getByRole('dialog', { name: 'Edit household' })
     await expect(editor.getByLabel('Name on envelope')).toHaveValue(household.envelope_name)
     await expect(editor.getByRole('table')).toHaveCount(0)
 
-    // The drawer is modal: Tab stays inside it, and Escape closes only the
-    // drawer instead of also taking the contact page back to the list.
+    // spec: OCC-021.drawer-is-modal
     for (let i = 0; i < 12; i++) await page.keyboard.press('Tab')
     expect(await editor.evaluate(dialog => dialog.contains(document.activeElement))).toBe(true)
+    // The page's arrow navigation is suspended while the editor is open: an
+    // arrow toward an existing neighbour leaves the page where it is.
+    const arrow = (await page.getByRole('button', { name: 'Next contact' }).isEnabled())
+      ? 'ArrowRight'
+      : 'ArrowLeft'
+    await editor.getByRole('button', { name: 'Close' }).focus()
+    // A listener added after the page's own sees whether that handler claimed
+    // the key (it calls preventDefault when it navigates).
+    await page.evaluate(() =>
+      window.addEventListener(
+        'keydown',
+        e => {
+          ;(window as unknown as { arrowClaimed?: boolean }).arrowClaimed = e.defaultPrevented
+        },
+        { once: true }
+      )
+    )
+    await page.keyboard.press(arrow)
+    expect(
+      await page.evaluate(() => (window as unknown as { arrowClaimed?: boolean }).arrowClaimed)
+    ).toBe(false)
+    await expect(editor.getByLabel('Name on envelope')).toHaveValue(household.envelope_name)
     await page.keyboard.press('Escape')
     await expect(editor).toHaveCount(0)
+    await expect(termGroup(row, 'Mailing address')).toContainText('PO Box 88')
     await expect(page).toHaveURL(new RegExp(`/contacts/${theo.id}$`))
-    await expect(row).toContainText('PO Box 88')
+    await expect(page.getByRole('heading', { name: theo.name, exact: true })).toBeVisible()
+    // With the editor closed the page's keyboard handling is back: the same
+    // arrow moves to that neighbour.
+    await page.keyboard.press(arrow)
+    await expect(page).not.toHaveURL(new RegExp(`/contacts/${theo.id}$`))
 
-    await row.getByRole('button', { name: 'Edit address' }).click()
+    await page.goto(`/contacts/${theo.id}`)
+    await row.getByRole('button', { name: 'Edit address' }).click({ timeout: SLOW_TIMEOUT_MS })
     await row.getByLabel('Address 1').fill('77 Ridge Rd')
     await row.getByRole('button', { name: 'Save address' }).click()
-    await expect(row).toContainText('77 Ridge Rd')
+    await expect(termGroup(row, 'Mailing address')).toContainText('77 Ridge Rd')
 
-    // The address belongs to the household, so Ana's page shows the edit.
-    await page.goto(`/contacts/${ana.id}`)
-    await expect(page.getByText('77 Ridge Rd')).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+    // A household-mate's name opens their page, which shows the same household.
+    await householdLine.getByRole('link', { name: ana.name, exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/contacts/${ana.id}$`))
+    await expect(termGroup(row, 'Mailing address')).toContainText('77 Ridge Rd', {
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await expect(householdLine).toContainText(`with ${theo.name}`)
 
     await page.goto(`/contacts/${priya.id}`)
-    const priyaRow = mailingAddressRow(page)
-    await expect(priyaRow).toContainText('None', { timeout: SLOW_TIMEOUT_MS })
-    await expect(priyaRow).toContainText('in a household of one. You can add others later.')
-    await priyaRow.getByRole('button', { name: 'Add address' }).click()
-    await priyaRow.getByLabel('Address 1').fill('310 Maple Ct')
-    await priyaRow.getByLabel('City').fill(`${prefix}Ann Arbor`)
-    await priyaRow.getByRole('button', { name: 'Save address' }).click()
-    await expect(priyaRow).toContainText('310 Maple Ct')
-
-    const res = await request.get(`${API_BASE_URL}/api/v1/contacts/${priya.id}/household`, {
-      headers: API_HEADERS,
+    await expect(termGroup(row, 'Mailing address')).toContainText('None', {
+      timeout: SLOW_TIMEOUT_MS,
     })
-    const created = (await res.json()).data.household as HouseholdResponse
-    expect(created.envelope_name).toBe(priya.name)
-    expect(created.contacts.map(c => c.contact_id)).toEqual([priya.id])
+    await expect(termGroup(row, 'Lives in')).toHaveCount(0)
+    await expect(householdLine).toHaveCount(0)
+    await expect(row.getByRole('button', { name: 'Set up household' })).toBeVisible()
+    await row.getByRole('button', { name: 'Add address' }).click()
+    await expect(row).toContainText('in a household of one. You can add others later.')
+    await row.getByLabel('Address 1').fill('310 Maple Ct')
+    await row.getByLabel('City').fill(`${prefix}Ann Arbor`)
+    await row.getByRole('button', { name: 'Save address' }).click()
+    await expect(termGroup(row, 'Mailing address')).toContainText('310 Maple Ct')
+    // A household of one still shows its Household line.
+    await expect(householdLine.getByRole('button', { name: priya.name, exact: true })).toBeVisible()
+
+    const created = (await contactHousehold(request, priya.id)).household
+    expect(created?.envelope_name).toBe(priya.name)
+    expect(created?.contacts.map(c => c.contact_id)).toEqual([priya.id])
+  })
+
+  test("the contact page Occasions row holds the birthday and this year's Sending switch", async ({
+    page,
+    request,
+  }) => {
+    // spec: OCC-025.birthday-line, OCC-025.holiday-card-current-year, OCC-025.sending-switch, OCC-025.sent-state, OCC-025.refreshes-on-focus, OCC-025.no-household-opens-editor
+    const seeded = await testApi.seedBehavior('OCC-025')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const theo = entity(seeded, 'theo')
+    const ana = entity(seeded, 'ana')
+    const marcus = entity(seeded, 'marcus')
+    const priya = entity(seeded, 'priya')
+    const year = await currentYear(request)
+    const couple = await createHousehold(
+      request,
+      `${prefix}Couple`,
+      [theo.id, ana.id],
+      TAOS(prefix)
+    )
+    const single = await createHousehold(request, `${prefix}Single`, [marcus.id], TAOS(prefix))
+    await setCard(request, year - 1, single.id, { sending: true, sent: true })
+
+    await page.goto(`/contacts/${theo.id}`)
+    const row = occasionsRow(page)
+    const cardLine = termGroup(row, 'Holiday card')
+    const sendingSwitch = row.getByRole('switch', { name: `Send a holiday card in ${year}` })
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'false', {
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await expect(termGroup(row, 'Birthday')).toBeVisible()
+    await expect(cardLine).toContainText(`Not sending in ${year}`)
+    await sendingSwitch.click()
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'true')
+    await expect(cardLine).toContainText(`Sending in ${year}`)
+    // The switch changes before the write lands, so poll the stored state.
+    await expect
+      .poll(async () => (await contactHousehold(request, theo.id)).card.sending)
+      .toBe(true)
+
+    // The switch is the household's: Ana's page shows it on, and no Birthday.
+    await page.goto(`/contacts/${ana.id}`)
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'true', {
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await expect(termGroup(row, 'Birthday')).toHaveCount(0)
+
+    // Last year's I sent makes this year Sending by default; turning it off
+    // records an explicit choice.
+    await page.goto(`/contacts/${marcus.id}`)
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'true', {
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await sendingSwitch.click()
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'false')
+    await expect(cardLine).toContainText(`Not sending in ${year}`)
+    await expect
+      .poll(async () => (await contactHousehold(request, marcus.id)).card.sending)
+      .toBe(false)
+
+    // Once I sent is marked, the line says so and has no switch. Marked from
+    // another tab, it shows as soon as this tab regains focus.
+    await page.goto(`/contacts/${theo.id}`)
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'true', {
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await setCard(request, year, couple.id, { sent: true })
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await expect(cardLine).toContainText(`Sent in ${year}`)
+    await expect(row.getByRole('switch')).toHaveCount(0)
+
+    // With no household the switch opens the editor, which writes nothing
+    // until Save.
+    await page.goto(`/contacts/${priya.id}`)
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'false', {
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await sendingSwitch.click()
+    const editor = page.getByRole('dialog', { name: 'Add household' })
+    await expect(editor).toContainText(
+      `Opened from Sending: saving creates this household, Sending in ${year}. Cancel creates nothing.`
+    )
+    await editor.getByRole('button', { name: 'Cancel' }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'false')
+    expect((await contactHousehold(request, priya.id)).household).toBeNull()
+
+    await sendingSwitch.click()
+    await editor.getByRole('button', { name: 'Save' }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'true')
+    await expect(
+      termGroup(locationRow(page), 'Household').getByRole('button', {
+        name: priya.name,
+        exact: true,
+      })
+    ).toBeVisible()
+    const saved = await contactHousehold(request, priya.id)
+    expect(saved.household?.contacts.map(c => c.contact_id)).toEqual([priya.id])
+    expect(saved.card).toMatchObject({ year, sending: true })
+  })
+
+  test('the household editor opened from a contact joins an existing household', async ({
+    page,
+    request,
+  }) => {
+    // spec: OCC-026.add-mode-lists-contact, OCC-026.sending-note, OCC-026.join-search-lists-households, OCC-026.joining-edits-that-household, OCC-026.join-from-sending-marks-sending, OCC-026.join-writes-nothing-before-save, OCC-024.editor-discards-inline-draft
+    const seeded = await testApi.seedBehavior('OCC-026')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const arjun = entity(seeded, 'arjun')
+    const meera = entity(seeded, 'meera')
+    const priya = entity(seeded, 'priya')
+    const sol = entity(seeded, 'sol')
+    const year = await currentYear(request)
+    const existing = await createHousehold(
+      request,
+      `${prefix}Shared home`,
+      [arjun.id, meera.id],
+      TAOS(prefix)
+    )
+
+    await page.goto(`/contacts/${priya.id}`)
+    await locationRow(page)
+      .getByRole('button', { name: 'Set up household' })
+      .click({ timeout: SLOW_TIMEOUT_MS })
+    const adder = page.getByRole('dialog', { name: 'Add household' })
+    await expect(adder.getByLabel('Name on envelope')).toHaveValue(priya.name)
+    await expect(adder.getByRole('button', { name: `Remove ${priya.name}` })).toBeVisible()
+    await expect(adder.getByLabel('Address 1')).toHaveValue('')
+    await expect(adder).not.toContainText('Opened from Sending')
+
+    // A member's name finds the household, shown with its members and city.
+    await adder.getByLabel('Or join an existing household').fill(arjun.name)
+    const match = adder.getByRole('listitem').filter({ hasText: existing.envelope_name })
+    await expect(match).toContainText(arjun.name)
+    await expect(match).toContainText(meera.name)
+    await expect(match).toContainText(`${prefix}Taos, NM`)
+    await match.getByRole('button', { name: `Add ${firstName(priya.name)} here` }).click()
+
+    const editor = page.getByRole('dialog', { name: 'Edit household' })
+    await expect(editor.getByLabel('Name on envelope')).toHaveValue(existing.envelope_name)
+    await expect(editor.getByLabel('Address 1')).toHaveValue('PO Box 88')
+    for (const member of [arjun, meera, priya])
+      await expect(editor.getByRole('button', { name: `Remove ${member.name}` })).toBeVisible()
+    // Arjun's Location contradicts the address, but a household not yet
+    // joined offers no write on it.
+    await expect(editor.getByRole('button', { name: /^Set Location to / })).toHaveCount(0)
+    expect((await contactHousehold(request, priya.id)).household, 'unsaved until Save').toBeNull()
+    await editor.getByRole('button', { name: 'Save' }).click()
+    await expect(editor).toHaveCount(0)
+    const householdLine = termGroup(locationRow(page), 'Household')
+    await expect(
+      householdLine.getByRole('button', { name: existing.envelope_name, exact: true })
+    ).toBeVisible()
+    await expect(householdLine.getByRole('link', { name: arjun.name, exact: true })).toBeVisible()
+    await expect(householdLine.getByRole('link', { name: meera.name, exact: true })).toBeVisible()
+    expect((await contactHousehold(request, priya.id)).card.sending).toBe(false)
+    // Once joined, the editor makes the Location offer for Arjun as usual.
+    await householdLine.getByRole('button', { name: existing.envelope_name, exact: true }).click()
+    const adopt = editor.getByRole('button', { name: /^Set Location to / })
+    await expect(adopt).toBeVisible()
+    // spec: OCC-021.offers-location-update
+    await expect(editor.getByRole('button', { name: 'Keep Denver', exact: true })).toBeVisible()
+
+    // spec: OCC-021.edits-survive-failed-refresh
+    // Adopting the city refreshes the household. When that refresh fails on
+    // every retry, the unsaved edit stays and no load error replaces the form.
+    const draftName = `${existing.envelope_name} draft`
+    await editor.getByLabel('Name on envelope').fill(draftName)
+    const detailPath = `**/api/v1/households/${existing.id}`
+    let failedReads = 0
+    await page.route(detailPath, route => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      failedReads++
+      return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' })
+    })
+    await adopt.click()
+    await expect(adopt).toHaveCount(0)
+    // The first try and its three retries.
+    await expect.poll(() => failedReads, { timeout: SLOW_TIMEOUT_MS }).toBe(4)
+    await page.unroute(detailPath)
+    await expect(editor.getByLabel('Name on envelope')).toHaveValue(draftName)
+    await expect(editor.getByRole('alert')).toHaveCount(0)
+    await editor.getByRole('button', { name: 'Close' }).click()
+    await expect(editor).toHaveCount(0)
+
+    // Joined from the Sending switch, Save also marks the household Sending.
+    await page.goto(`/contacts/${sol.id}`)
+    const sendingSwitch = occasionsRow(page).getByRole('switch', {
+      name: `Send a holiday card in ${year}`,
+    })
+    // An inline address draft left open is discarded when the editor opens,
+    // so it cannot later overwrite the joined household's address.
+    await locationRow(page)
+      .getByRole('button', { name: 'Add address' })
+      .click({ timeout: SLOW_TIMEOUT_MS })
+    await sendingSwitch.click()
+    await adder.getByLabel('Or join an existing household').fill(arjun.name)
+    await match.getByRole('button', { name: `Add ${firstName(sol.name)} here` }).click()
+    await expect(editor.getByLabel('Name on envelope')).toHaveValue(existing.envelope_name)
+    // Removing Sol's chip leaves a save that only marks the household Sending,
+    // and the note says so.
+    await expect(editor).toContainText(`saving adds ${firstName(sol.name)} to this household`)
+    await editor.getByRole('button', { name: `Remove ${sol.name}` }).click()
+    await expect(editor).toContainText(
+      `Opened from Sending: saving marks this household Sending in ${year}.`
+    )
+    await expect(editor).not.toContainText(`saving adds ${firstName(sol.name)}`)
+    // Cancelling and choosing the same household again opens it again.
+    await editor.getByRole('button', { name: 'Cancel' }).click()
+    await expect(editor).toHaveCount(0)
+    await sendingSwitch.click()
+    await adder.getByLabel('Or join an existing household').fill(arjun.name)
+    await match.getByRole('button', { name: `Add ${firstName(sol.name)} here` }).click()
+    await expect(editor).toContainText(
+      `Opened from Sending: saving adds ${firstName(sol.name)} to this household and marks it Sending in ${year}.`
+    )
+    await editor.getByRole('button', { name: 'Save' }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'true')
+    await expect(termGroup(locationRow(page), 'Mailing address')).toContainText('PO Box 88')
+    await expect(page.getByRole('button', { name: 'Save address' })).toHaveCount(0)
+    const joined = await contactHousehold(request, sol.id)
+    expect(joined.household?.id).toBe(existing.id)
+    expect(joined.card).toMatchObject({ year, sending: true })
+  })
+
+  test('the household editor is modal on the contact page in every mode it opens in', async ({
+    page,
+    request,
+  }) => {
+    // spec: OCC-026.modal-on-contact-page
+    const seeded = await testApi.seedBehavior('OCC-026')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const arjun = entity(seeded, 'arjun')
+    const meera = entity(seeded, 'meera')
+    const priya = entity(seeded, 'priya')
+    const sol = entity(seeded, 'sol')
+    const household = await createHousehold(
+      request,
+      `${prefix}Kapoor home`,
+      [arjun.id, meera.id],
+      TAOS(prefix)
+    )
+
+    // Opens the contact's page and returns an arrow key toward an existing
+    // neighbour, once the page's navigation list has loaded.
+    const openContact = async (id: string) => {
+      await page.goto(`/contacts/${id}`)
+      await expect(page.getByText(/\d+ of \d+/)).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+      return (await page.getByRole('button', { name: 'Next contact' }).isEnabled())
+        ? 'ArrowRight'
+        : 'ArrowLeft'
+    }
+    // Presses the arrow and reports whether the page's own keyboard handler
+    // claimed it: a listener added after the page's sees defaultPrevented,
+    // which the handler sets when it navigates.
+    const arrowClaimed = async (arrow: string) => {
+      await page.evaluate(() =>
+        window.addEventListener(
+          'keydown',
+          e => {
+            ;(window as unknown as { arrowClaimed?: boolean }).arrowClaimed = e.defaultPrevented
+          },
+          { once: true }
+        )
+      )
+      await page.keyboard.press(arrow)
+      return page.evaluate(() => (window as unknown as { arrowClaimed?: boolean }).arrowClaimed)
+    }
+    // While the editor is open, focus stays inside it and arrows do nothing
+    // to the page; after it closes the same arrow navigates again.
+    const expectModal = async (editor: Locator, arrow: string) => {
+      for (let i = 0; i < 12; i++) await page.keyboard.press('Tab')
+      expect(await editor.evaluate(dialog => dialog.contains(document.activeElement))).toBe(true)
+      expect(await arrowClaimed(arrow), 'arrow ignored while open').toBe(false)
+    }
+    const expectResumed = async (editor: Locator, id: string, arrow: string) => {
+      await expect(editor).toHaveCount(0)
+      await expect(page).toHaveURL(new RegExp(`/contacts/${id}$`))
+      expect(await arrowClaimed(arrow), 'arrow navigates after close').toBe(true)
+      await expect(page).not.toHaveURL(new RegExp(`/contacts/${id}$`))
+    }
+
+    const edit = page.getByRole('dialog', { name: 'Edit household' })
+    const add = page.getByRole('dialog', { name: 'Add household' })
+    const openEdit = async () => {
+      const arrow = await openContact(arjun.id)
+      await termGroup(locationRow(page), 'Household')
+        .getByRole('button', { name: household.envelope_name, exact: true })
+        .click()
+      await expect(edit.getByLabel('Name on envelope')).toHaveValue(household.envelope_name)
+      await expectModal(edit, arrow)
+      return arrow
+    }
+
+    // Edit, by the envelope name: closed by Escape, by Close and by Save.
+    let arrow = await openEdit()
+    await page.keyboard.press('Escape')
+    await expectResumed(edit, arjun.id, arrow)
+    arrow = await openEdit()
+    await edit.getByRole('button', { name: 'Close' }).click()
+    await expectResumed(edit, arjun.id, arrow)
+    arrow = await openEdit()
+    await edit.getByRole('button', { name: 'Save' }).click()
+    await expectResumed(edit, arjun.id, arrow)
+
+    // Add, from Set up household: closed by Cancel.
+    arrow = await openContact(priya.id)
+    await locationRow(page).getByRole('button', { name: 'Set up household' }).click()
+    await expect(add.getByRole('button', { name: `Remove ${priya.name}` })).toBeVisible()
+    await expectModal(add, arrow)
+    await add.getByRole('button', { name: 'Cancel' }).click()
+    await expectResumed(add, priya.id, arrow)
+
+    // Add, from the Sending switch: closed by Escape.
+    arrow = await openContact(sol.id)
+    await occasionsRow(page).getByRole('switch').click()
+    await expect(add.getByRole('button', { name: `Remove ${sol.name}` })).toBeVisible()
+    await expectModal(add, arrow)
+    await page.keyboard.press('Escape')
+    await expectResumed(add, sol.id, arrow)
   })
 })

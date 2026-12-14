@@ -2261,7 +2261,8 @@ type Querier interface {
 	// Live contacts whose name contains the term, with the household each
 	// belongs to, if any.
 	SearchContactsWithHousehold(ctx context.Context, arg SearchContactsWithHouseholdParams) ([]*SearchContactsWithHouseholdRow, error)
-	// Households whose envelope name or a live member's name contains the term.
+	// Households whose envelope name or a live member's name contains the term,
+	// with the city and state the contact page's join search shows.
 	SearchHouseholds(ctx context.Context, arg SearchHouseholdsParams) ([]*SearchHouseholdsRow, error)
 	// Seeds an external_sync_state row at caller-supplied next_sync_at.
 	// Used by scheduler-exclusion tests to plant a push-strategy row whose

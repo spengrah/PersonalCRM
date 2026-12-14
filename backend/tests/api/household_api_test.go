@@ -156,7 +156,44 @@ func TestHouseholdAPI(t *testing.T) {
 	t.Run("search", func(t *testing.T) {
 		code, env := a.do(http.MethodGet, "/api/v1/households/search?q="+gen.Prefix()+"api", nil)
 		require.Equal(t, http.StatusOK, code)
-		require.Len(t, data(env)["households"], 1)
+		matches, _ := data(env)["households"].([]any)
+		require.Len(t, matches, 1)
+		// spec: OCC-027.search-names-city
+		match, _ := matches[0].(map[string]any)
+		assert.Equal(t, "Taos, NM", match["location_label"])
+
+		code, _ = a.do(http.MethodPost, "/api/v1/households", map[string]any{"envelope_name": gen.Prefix() + "stateonly", "address": map[string]any{"state": "NM"}, "contact_ids": []string{}})
+		require.Equal(t, http.StatusCreated, code)
+		code, env = a.do(http.MethodGet, "/api/v1/households/search?q="+gen.Prefix()+"stateonly", nil)
+		require.Equal(t, http.StatusOK, code)
+		matches, _ = data(env)["households"].([]any)
+		require.Len(t, matches, 1)
+		match, _ = matches[0].(map[string]any)
+		assert.Empty(t, match["location_label"], "an address with no city has no label")
+	})
+
+	t.Run("the contact's household carries the current year's card", func(t *testing.T) {
+		// spec: OCC-027.card-is-current-year
+		code, env := a.do(http.MethodGet, "/api/v1/contacts/"+contact.ID.String()+"/household", nil)
+		require.Equal(t, http.StatusOK, code)
+		card, _ := data(env)["card"].(map[string]any)
+		assert.EqualValues(t, cur, card["year"])
+		assert.Equal(t, false, card["sending"])
+
+		// spec: OCC-005.save-with-year-sending
+		joiner, err := h.SeedContact(ctx, gen.Contact())
+		require.NoError(t, err)
+		code, _ = a.do(http.MethodPut, "/api/v1/households/"+householdID, map[string]any{
+			"envelope_name": gen.Prefix() + "api", "address": address,
+			"contact_ids": []string{contact.ID.String(), joiner.ID.String()}, "sending_year": cur,
+		})
+		require.Equal(t, http.StatusOK, code)
+		code, env = a.do(http.MethodGet, "/api/v1/contacts/"+joiner.ID.String()+"/household", nil)
+		require.Equal(t, http.StatusOK, code)
+		card, _ = data(env)["card"].(map[string]any)
+		assert.Equal(t, true, card["sending"], "the save put the household on this year's list as Sending")
+		joined, _ := data(env)["household"].(map[string]any)
+		assert.Equal(t, householdID, joined["id"])
 	})
 
 	t.Run("contact mailing address and the Location offer", func(t *testing.T) {

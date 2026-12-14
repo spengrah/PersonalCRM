@@ -84,8 +84,9 @@ WHERE src.contact_id = sqlc.arg(source_contact_id)
   AND NOT EXISTS (SELECT 1 FROM household_member tgt WHERE tgt.contact_id = sqlc.arg(target_contact_id));
 
 -- name: SearchHouseholds :many
--- Households whose envelope name or a live member's name contains the term.
-SELECT DISTINCT h.id, h.envelope_name, lower(h.envelope_name) AS sort_key
+-- Households whose envelope name or a live member's name contains the term,
+-- with the city and state the contact page's join search shows.
+SELECT DISTINCT h.id, h.envelope_name, h.city, h.state, lower(h.envelope_name) AS sort_key
 FROM household h
 LEFT JOIN household_member m ON m.household_id = h.id
 LEFT JOIN live_contact c ON c.id = m.contact_id

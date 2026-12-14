@@ -8144,6 +8144,9 @@ const docTemplate = `{
         "handlers.ContactHouseholdResponse": {
             "type": "object",
             "properties": {
+                "card": {
+                    "$ref": "#/definitions/handlers.HolidayCardStateResponse"
+                },
                 "household": {
                     "$ref": "#/definitions/handlers.HouseholdResponse"
                 }
@@ -8867,6 +8870,9 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "location_label": {
+                    "type": "string"
                 }
             }
         },
@@ -8905,7 +8911,7 @@ const docTemplate = `{
                     "maxLength": 255
                 },
                 "sending_year": {
-                    "description": "SendingYear, on create only, puts the new household on that year's list\nas Sending in the same transaction that creates it.",
+                    "description": "SendingYear makes the household Sending for that year in the same\ntransaction that creates or saves it.",
                     "type": "integer"
                 }
             }

@@ -313,8 +313,8 @@ export interface HouseholdRequest {
   address: MailingAddress;
   contact_ids: string[];
   /**
-   * SendingYear, on create only, puts the new household on that year's list
-   * as Sending in the same transaction that creates it.
+   * SendingYear makes the household Sending for that year in the same
+   * transaction that creates or saves it.
    */
   sending_year?: number /* int */;
 }
@@ -327,10 +327,13 @@ export interface AdoptLocationRequest {
 }
 /**
  * ContactHouseholdResponse is the household a contact belongs to, null when
- * it belongs to none.
+ * it belongs to none. Card is that household's effective card state for the
+ * server's current year, the contact page's card year; a contact with no
+ * household is not Sending, Sent or Received.
  */
 export interface ContactHouseholdResponse {
   household?: HouseholdResponse;
+  card: HolidayCardStateResponse;
 }
 /**
  * HolidayCardRowResponse is one household on a year's list.
@@ -424,11 +427,13 @@ export interface HolidayCardExportResponse {
   warnings: HolidayCardExportWarningResponse[];
 }
 /**
- * HouseholdMatchResponse is a household the search matched.
+ * HouseholdMatchResponse is a household the search matched. LocationLabel is
+ * its address's "City, State", empty when the address has no city.
  */
 export interface HouseholdMatchResponse {
   id: string;
   envelope_name: string;
+  location_label: string;
   contacts: HouseholdMemberResponse[];
 }
 /**

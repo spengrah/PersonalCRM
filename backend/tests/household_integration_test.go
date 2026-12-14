@@ -210,6 +210,64 @@ func TestHouseholds_Integration(t *testing.T) {
 		require.ErrorIs(t, err, service.ErrHolidayCardYearOutOfRange)
 	})
 
+	t.Run("saving a household for a year makes it Sending", func(t *testing.T) {
+		year := cur - 55
+		d := create(t, "saved-for-year", taos)
+		joiner := seed(t)
+		// spec: OCC-005.save-with-year-sending
+		_, err := svc.UpdateHousehold(ctx, d.ID, service.HouseholdInput{
+			EnvelopeName: d.EnvelopeName, Address: taos, ContactIDs: []uuid.UUID{joiner.ID}, SendingYear: &year,
+		})
+		require.NoError(t, err)
+		row, ok := rowFor(t, year, d.ID)
+		require.True(t, ok, "a household saved for a year is on that year's list")
+		assert.True(t, row.Sending)
+
+		future := cur + 1
+		other := seed(t)
+		_, err = svc.UpdateHousehold(ctx, d.ID, service.HouseholdInput{
+			EnvelopeName: d.EnvelopeName, Address: taos, ContactIDs: []uuid.UUID{joiner.ID, other.ID}, SendingYear: &future,
+		})
+		require.ErrorIs(t, err, service.ErrHolidayCardYearOutOfRange)
+		after, err := svc.GetHousehold(ctx, d.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []uuid.UUID{joiner.ID}, memberIDs(after), "a refused save writes nothing")
+	})
+
+	t.Run("the contact page reads its household's card for the current year", func(t *testing.T) {
+		// spec: OCC-027.card-is-current-year, OCC-027.no-household-not-sending
+		loner := seed(t)
+		got, err := svc.GetContactHousehold(ctx, loner.ID)
+		require.NoError(t, err)
+		assert.Nil(t, got.Household)
+		assert.Equal(t, service.CardYear{Year: cur}, got.Card)
+
+		// spec: OCC-027.card-is-effective-state
+		member := seed(t)
+		d := create(t, "contact-card", taos, member.ID)
+		got, err = svc.GetContactHousehold(ctx, member.ID)
+		require.NoError(t, err)
+		assert.Equal(t, service.CardYear{Year: cur}, got.Card, "a household off this year's list is not Sending")
+
+		_, err = svc.SetCard(ctx, d.ID, cur-1, service.CardPatch{Sending: &yes, Sent: &yes})
+		require.NoError(t, err)
+		got, err = svc.GetContactHousehold(ctx, member.ID)
+		require.NoError(t, err)
+		assert.Equal(t, service.CardYear{Year: cur, Sending: true}, got.Card, "last year's I sent makes it Sending by default")
+
+		_, err = svc.SetCard(ctx, d.ID, cur, service.CardPatch{Sending: &no})
+		require.NoError(t, err)
+		got, err = svc.GetContactHousehold(ctx, member.ID)
+		require.NoError(t, err)
+		assert.False(t, got.Card.Sending, "an explicit choice overrides the default")
+
+		_, err = svc.SetCard(ctx, d.ID, cur, service.CardPatch{Sending: &yes, Sent: &yes})
+		require.NoError(t, err)
+		got, err = svc.GetContactHousehold(ctx, member.ID)
+		require.NoError(t, err)
+		assert.Equal(t, service.CardYear{Year: cur, Sending: true, Sent: true}, got.Card)
+	})
+
 	t.Run("years after the current one do not open", func(t *testing.T) {
 		// spec: OCC-006.future-year-refused, OCC-006.past-year-writable
 		_, err := svc.GetYear(ctx, cur+1)
@@ -253,7 +311,8 @@ func TestHouseholds_Integration(t *testing.T) {
 		require.NoError(t, h.MergeSeededContacts(ctx, tgt2.ID, src2.ID))
 		got, err := svc.GetContactHousehold(ctx, tgt2.ID)
 		require.NoError(t, err)
-		assert.Equal(t, tgtHome.ID, got.ID)
+		require.NotNil(t, got.Household)
+		assert.Equal(t, tgtHome.ID, got.Household.ID)
 		left, err := svc.GetHousehold(ctx, srcHome.ID)
 		require.NoError(t, err)
 		assert.Empty(t, left.Members, "the source leaves its household and the household stays")
@@ -386,14 +445,15 @@ func TestHouseholds_Integration(t *testing.T) {
 		// spec: OCC-013.empty-address-writes-nothing
 		none, err := svc.SetContactMailingAddress(ctx, c.ID, service.Address{City: "  "})
 		require.NoError(t, err)
-		assert.Nil(t, none)
+		assert.Nil(t, none.Household)
 		home, err := svc.GetContactHousehold(ctx, c.ID)
 		require.NoError(t, err)
-		assert.Nil(t, home)
+		assert.Nil(t, home.Household)
 
 		// spec: OCC-013.adding-address-creates-household-of-one
-		d, err := svc.SetContactMailingAddress(ctx, c.ID, taos)
+		set, err := svc.SetContactMailingAddress(ctx, c.ID, taos)
 		require.NoError(t, err)
+		d := set.Household
 		require.NotNil(t, d)
 		assert.Equal(t, c.FullName, d.EnvelopeName)
 		assert.Equal(t, []uuid.UUID{c.ID}, memberIDs(d))
@@ -407,8 +467,9 @@ func TestHouseholds_Integration(t *testing.T) {
 		require.NoError(t, err)
 		seen, err := svc.GetContactHousehold(ctx, c.ID)
 		require.NoError(t, err)
-		assert.Equal(t, d.ID, seen.ID)
-		assert.Equal(t, "Burlington", seen.Address.City, "one address, shared by every member")
+		require.NotNil(t, seen.Household)
+		assert.Equal(t, d.ID, seen.Household.ID)
+		assert.Equal(t, "Burlington", seen.Household.Address.City, "one address, shared by every member")
 	})
 
 	t.Run("saving members moves and removes; related contacts are suggested", func(t *testing.T) {

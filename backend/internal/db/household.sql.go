@@ -539,7 +539,7 @@ func (q *Queries) SearchContactsWithHousehold(ctx context.Context, arg SearchCon
 }
 
 const SearchHouseholds = `-- name: SearchHouseholds :many
-SELECT DISTINCT h.id, h.envelope_name, lower(h.envelope_name) AS sort_key
+SELECT DISTINCT h.id, h.envelope_name, h.city, h.state, lower(h.envelope_name) AS sort_key
 FROM household h
 LEFT JOIN household_member m ON m.household_id = h.id
 LEFT JOIN live_contact c ON c.id = m.contact_id
@@ -557,10 +557,13 @@ type SearchHouseholdsParams struct {
 type SearchHouseholdsRow struct {
 	ID           uuid.UUID `json:"id"`
 	EnvelopeName string    `json:"envelope_name"`
+	City         string    `json:"city"`
+	State        string    `json:"state"`
 	SortKey      string    `json:"sort_key"`
 }
 
-// Households whose envelope name or a live member's name contains the term.
+// Households whose envelope name or a live member's name contains the term,
+// with the city and state the contact page's join search shows.
 func (q *Queries) SearchHouseholds(ctx context.Context, arg SearchHouseholdsParams) ([]*SearchHouseholdsRow, error) {
 	rows, err := q.db.Query(ctx, SearchHouseholds, arg.Term, arg.RowLimit)
 	if err != nil {
@@ -570,7 +573,13 @@ func (q *Queries) SearchHouseholds(ctx context.Context, arg SearchHouseholdsPara
 	items := []*SearchHouseholdsRow{}
 	for rows.Next() {
 		var i SearchHouseholdsRow
-		if err := rows.Scan(&i.ID, &i.EnvelopeName, &i.SortKey); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.EnvelopeName,
+			&i.City,
+			&i.State,
+			&i.SortKey,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, &i)

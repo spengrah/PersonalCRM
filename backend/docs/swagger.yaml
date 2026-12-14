@@ -363,6 +363,8 @@ definitions:
     type: object
   handlers.ContactHouseholdResponse:
     properties:
+      card:
+        $ref: '#/definitions/handlers.HolidayCardStateResponse'
       household:
         $ref: '#/definitions/handlers.HouseholdResponse'
     type: object
@@ -880,6 +882,8 @@ definitions:
         type: string
       id:
         type: string
+      location_label:
+        type: string
     type: object
   handlers.HouseholdMemberResponse:
     properties:
@@ -904,8 +908,8 @@ definitions:
         type: string
       sending_year:
         description: |-
-          SendingYear, on create only, puts the new household on that year's list
-          as Sending in the same transaction that creates it.
+          SendingYear makes the household Sending for that year in the same
+          transaction that creates or saves it.
         type: integer
     required:
     - envelope_name
