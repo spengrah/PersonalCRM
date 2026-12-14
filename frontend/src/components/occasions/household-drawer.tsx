@@ -515,7 +515,7 @@ function JoinExistingHousehold({
           {households.map(h => (
             <li
               key={h.id}
-              className="flex items-center justify-between gap-3 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm"
+              className="flex flex-col gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3"
             >
               <div className="min-w-0">
                 <p className="font-semibold text-gray-900">{h.envelope_name}</p>
@@ -525,7 +525,7 @@ function JoinExistingHousehold({
               </div>
               <Button
                 size="sm"
-                className="min-h-11 shrink-0 sm:min-h-0"
+                className="min-h-11 shrink-0 self-start sm:min-h-0 sm:self-auto"
                 onClick={() => onJoin(h.id)}
               >
                 Add {firstName(contact.full_name)} here
