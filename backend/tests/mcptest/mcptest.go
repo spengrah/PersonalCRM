@@ -129,12 +129,10 @@ func KnowledgeToolDeps(t *testing.T, h *synthetic.Harness) mcpknowledge.Knowledg
 	t.Helper()
 	database := h.Database()
 	assert := AssertService(t, h)
-	reads := repository.NewKnowledgeToolRepository(database.Queries)
+	contacts := repository.NewIdentityRepository(database.Queries)
 	return mcpknowledge.KnowledgeToolDeps{
-		Database: database,
-		Facts:    mcpknowledge.NewFacts(assert, repository.NewPredicateRepository(database.Queries), reads),
-		Assert:   assert,
-		Reads:    reads,
+		Facts:     mcpknowledge.NewFacts(assert, repository.NewPredicateRepository(database.Queries), contacts),
+		Knowledge: mcpknowledge.NewKnowledge(database, assert, repository.NewKnowledgeToolRepository(database.Queries), contacts),
 	}
 }
 

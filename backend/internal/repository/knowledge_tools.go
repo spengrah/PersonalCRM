@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"personal-crm/backend/internal/db"
@@ -20,20 +21,6 @@ type KnowledgeToolRepository struct {
 // NewKnowledgeToolRepository creates a new KnowledgeToolRepository.
 func NewKnowledgeToolRepository(queries db.Querier) *KnowledgeToolRepository {
 	return &KnowledgeToolRepository{queries: queries}
-}
-
-// Keyset is the position after which a keyset page starts: the last row of
-// the previous page, in (created_at, id) order.
-type Keyset struct {
-	CreatedAt time.Time
-	ID        uuid.UUID
-}
-
-func keysetArgs(after *Keyset) (*time.Time, *uuid.UUID) {
-	if after == nil {
-		return nil, nil
-	}
-	return &after.CreatedAt, &after.ID
 }
 
 // PairedAssertion is an assertion with its predicate's pairing: a symmetric
@@ -117,13 +104,15 @@ func listProposals(ctx context.Context, q db.Querier, params db.ListContactPropo
 }
 
 // NodeLabel is how a tool names a node: a live contact by its id and full
-// name, any other node by its canonical label.
+// name, any other live node by its canonical label.
 type NodeLabel struct {
 	Label     string
 	ContactID *uuid.UUID
 }
 
-// ListNodeLabels returns the label of each of the nodes, by node id.
+// ListNodeLabels returns the label of each live node among ids, by node id.
+// A deleted node, or a person node whose contact is not live, has no label
+// (KNW-019).
 func (r *KnowledgeToolRepository) ListNodeLabels(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]NodeLabel, error) {
 	rows, err := r.queries.ListNodeLabels(ctx, ids)
 	if err != nil {
@@ -140,12 +129,6 @@ func (r *KnowledgeToolRepository) ListNodeLabels(ctx context.Context, ids []uuid
 	return out, nil
 }
 
-// ListAssertionProducerKinds returns the producer kinds of the assertion's
-// provenance, each once, in order.
-func (r *KnowledgeToolRepository) ListAssertionProducerKinds(ctx context.Context, assertionID uuid.UUID) ([]string, error) {
-	return r.queries.ListAssertionProducerKinds(ctx, assertionID)
-}
-
 // CallNote is a note an MCP call wrote.
 type CallNote struct {
 	ID        uuid.UUID
@@ -153,32 +136,34 @@ type CallNote struct {
 	CreatedAt time.Time
 }
 
-// ListAssertionCallNotes returns the newest notes, at most limit, of live
-// contacts whose source_ref names a call whose agent_session locator backs
-// the assertion, newest first.
-func (r *KnowledgeToolRepository) ListAssertionCallNotes(ctx context.Context, assertionID uuid.UUID, limit int32) ([]CallNote, error) {
-	rows, err := r.queries.ListAssertionCallNotes(ctx, db.ListAssertionCallNotesParams{AssertionID: assertionID, RowLimit: limit})
+// ProposalEvidence is what an assertion's provenance says of it: its
+// producer kinds, each once, in order, and the newest notes of live contacts
+// whose source_ref names a call whose agent_session locator backs it, newest
+// first.
+type ProposalEvidence struct {
+	Producers []string
+	Notes     []CallNote
+}
+
+// GetProposalEvidence returns the assertion's evidence, with at most
+// noteLimit notes.
+func (r *KnowledgeToolRepository) GetProposalEvidence(ctx context.Context, assertionID uuid.UUID, noteLimit int32) (ProposalEvidence, error) {
+	producers, err := r.queries.ListAssertionProducerKinds(ctx, assertionID)
 	if err != nil {
-		return nil, err
+		return ProposalEvidence{}, fmt.Errorf("read producers of %s: %w", assertionID, err)
 	}
-	out := make([]CallNote, len(rows))
+	rows, err := r.queries.ListAssertionCallNotes(ctx, db.ListAssertionCallNotesParams{AssertionID: assertionID, RowLimit: noteLimit})
+	if err != nil {
+		return ProposalEvidence{}, fmt.Errorf("read notes of %s: %w", assertionID, err)
+	}
+	out := ProposalEvidence{Producers: producers, Notes: make([]CallNote, len(rows))}
 	for i, row := range rows {
-		out[i] = CallNote{ID: row.ID, Body: row.Body}
+		out.Notes[i] = CallNote{ID: row.ID, Body: row.Body}
 		if row.CreatedAt != nil {
-			out[i].CreatedAt = row.CreatedAt.UTC()
+			out.Notes[i].CreatedAt = row.CreatedAt.UTC()
 		}
 	}
 	return out, nil
-}
-
-// ContactIsLive reports whether the contact exists and is not soft-deleted.
-func (r *KnowledgeToolRepository) ContactIsLive(ctx context.Context, id uuid.UUID) (bool, error) {
-	return r.queries.ContactIsLive(ctx, id)
-}
-
-// ContactIsLiveTx is the tx-bound variant of ContactIsLive.
-func (r *KnowledgeToolRepository) ContactIsLiveTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (bool, error) {
-	return db.New(tx).ContactIsLive(ctx, id)
 }
 
 // TestInsertCallNote inserts a note as an MCP call writes one, its

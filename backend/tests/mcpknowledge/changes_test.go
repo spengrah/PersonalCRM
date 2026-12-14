@@ -3,10 +3,15 @@
 package mcpknowledge
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
+	"time"
 
+	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
+	"personal-crm/backend/internal/service"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -15,43 +20,59 @@ import (
 
 // TestAssertionChanges observes each existing assertion assert_fact or
 // review_proposal changed recorded as an assertion change row of the call,
-// with its state before and after, read back through get_call.
+// with its whole state before and after, read back through get_call and
+// compared with the stored assertion before and after the call.
 func TestAssertionChanges(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 
-	// transition is a change row's entity and its status before and after.
-	type transition struct {
-		id            uuid.UUID
-		before, after string
-	}
-	transitions := func(t *testing.T, call gotCall) []transition {
+	// stored reads an assertion's state as a change row records it.
+	stored := func(t *testing.T, id uuid.UUID) service.AssertionState {
 		t.Helper()
-		var out []transition
+		a, err := repository.NewAssertionRepository(f.h.Database().Queries).GetAssertion(f.ctx, id)
+		require.NoError(t, err)
+		utc := func(v *time.Time) *time.Time {
+			if v == nil {
+				return nil
+			}
+			u := v.UTC()
+			return &u
+		}
+		return service.AssertionState{Status: a.Status, Confidence: a.Confidence, TrustTier: a.TrustTier, ValidFrom: utc(a.ValidFrom), ValidTo: utc(a.ValidTo)}
+	}
+	// requireStates requires the call's change rows to be exactly one per
+	// assertion in want, each holding that assertion's state before and after.
+	requireStates := func(t *testing.T, call gotCall, want map[uuid.UUID][2]service.AssertionState) {
+		t.Helper()
+		require.Len(t, call.Changes, len(want))
 		for _, c := range call.Changes {
 			assert.Equal(t, string(mcp.EntityAssertion), c.Entity)
 			assert.Equal(t, mcp.FieldAssertionState, c.Field)
-			out = append(out, transition{c.EntityID, c.Previous.Status, c.Current.Status})
+			states, ok := want[c.EntityID]
+			require.True(t, ok, "a change row of assertion %s", c.EntityID)
+			assert.JSONEq(t, stateJSON(t, states[0]), stateJSON(t, c.Previous), "previous state of %s", c.EntityID)
+			assert.JSONEq(t, stateJSON(t, states[1]), stateJSON(t, c.Current), "current state of %s", c.EntityID)
 		}
-		return out
 	}
+	// A current job title holds from 2024 to a day five years ahead, so the
+	// state before the call has both dates and the agent's trust tier.
+	dated := `"predicate":"job_title","value":"Engineer","valid_from":"2024-01-01","valid_to":"` + fmt.Sprintf("%d-01-01", accelerated.GetCurrentTime().UTC().Year()+5) + `"`
 
 	t.Run("an assertion superseding another", func(t *testing.T) {
 		// TODO: cite MCP-027.kinds, MCP-027.same-transaction in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
 		t.Parallel()
 		f := f.own(t)
 		c := f.seed(t)
-		old := f.assertFact(t, c, `"predicate":"job_title","value":"Engineer"`)
+		old := f.assertFact(t, c, dated)
+		before := stored(t, old.ID)
+		require.NotNil(t, before.TrustTier)
 		f.assertFact(t, c, `"predicate":"job_title","value":"Manager"`)
 
 		call := f.lastCall(t)
 		require.Equal(t, "assert_fact", call.Tool)
-		assert.Equal(t, []transition{{old.ID, repository.AssertionStatusAccepted, repository.AssertionStatusSuperseded}}, transitions(t, call))
-		require.Len(t, call.Changes, 1)
-		change := call.Changes[0]
-		assert.EqualValues(t, 80, change.Previous.Confidence)
-		assert.Nil(t, change.Previous.ValidTo)
-		assert.NotNil(t, change.Current.ValidTo, "the superseded assertion's validity is closed")
+		after := stored(t, old.ID)
+		assert.Equal(t, repository.AssertionStatusSuperseded, after.Status)
+		requireStates(t, call, map[uuid.UUID][2]service.AssertionState{old.ID: {before, after}})
 	})
 
 	t.Run("an acceptance that supersedes", func(t *testing.T) {
@@ -59,28 +80,38 @@ func TestAssertionChanges(t *testing.T) {
 		t.Parallel()
 		f := f.own(t)
 		c := f.seed(t)
-		current := f.assertFact(t, c, `"predicate":"job_title","value":"Engineer"`)
+		current := f.assertFact(t, c, dated)
 		proposal := f.propose(t, text(c, "job_title", "Manager", userLocator()))
+		currentBefore, proposalBefore := stored(t, current.ID), stored(t, proposal.ID)
 		f.ok(t, "review_proposal", reviewArgs(proposal.ID, `"accept":true,`+replaces(current.ID)), &asserted{})
 
 		call := f.lastCall(t)
 		require.Equal(t, "review_proposal", call.Tool)
-		assert.ElementsMatch(t, []transition{
-			{current.ID, repository.AssertionStatusAccepted, repository.AssertionStatusSuperseded},
-			{proposal.ID, repository.AssertionStatusProposed, repository.AssertionStatusAccepted},
-		}, transitions(t, call))
+		currentAfter, proposalAfter := stored(t, current.ID), stored(t, proposal.ID)
+		assert.Equal(t, repository.AssertionStatusSuperseded, currentAfter.Status)
+		assert.Equal(t, repository.AssertionStatusAccepted, proposalAfter.Status)
+		requireStates(t, call, map[uuid.UUID][2]service.AssertionState{
+			current.ID:  {currentBefore, currentAfter},
+			proposal.ID: {proposalBefore, proposalAfter},
+		})
 	})
 
 	t.Run("a rejection", func(t *testing.T) {
 		// TODO: cite MCP-027.kinds in the spec marker once spec/mcp.yaml marks it current; spec-coverage refuses a citation of a proposed behavior.
 		t.Parallel()
 		f := f.own(t)
-		proposal := f.propose(t, text(f.seed(t), "job_title", "Manager", userLocator()))
+		req := text(f.seed(t), "job_title", "Manager", userLocator())
+		from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+		req.ValidFrom = &from
+		proposal := f.propose(t, req)
+		before := stored(t, proposal.ID)
 		f.ok(t, "review_proposal", reviewArgs(proposal.ID, `"accept":false`), &asserted{})
 
 		call := f.lastCall(t)
 		require.Equal(t, "review_proposal", call.Tool)
-		assert.Equal(t, []transition{{proposal.ID, repository.AssertionStatusProposed, repository.AssertionStatusRejected}}, transitions(t, call))
+		after := stored(t, proposal.ID)
+		assert.Equal(t, repository.AssertionStatusRejected, after.Status)
+		requireStates(t, call, map[uuid.UUID][2]service.AssertionState{proposal.ID: {before, after}})
 	})
 
 	t.Run("a corroboration that changes nothing records no row", func(t *testing.T) {
@@ -97,4 +128,13 @@ func TestAssertionChanges(t *testing.T) {
 		assert.Equal(t, "ok", call.Outcome)
 		assert.Empty(t, call.Changes)
 	})
+}
+
+// stateJSON is an assertion state as JSON, so states compare by value
+// whatever their times' locations.
+func stateJSON(t *testing.T, s service.AssertionState) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	require.NoError(t, err)
+	return string(b)
 }

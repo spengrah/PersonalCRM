@@ -157,14 +157,14 @@ func getContact(contacts *service.ContactService, households *service.HouseholdS
 	return func(ctx context.Context, _ mcp.ReadEnv, in getContactInput) (profile, error) {
 		c, err := contacts.GetContact(ctx, in.ContactID)
 		if errors.Is(err, db.ErrNotFound) {
-			return profile{}, errContactNotFound
+			return profile{}, ErrContactNotFound
 		}
 		if err != nil {
 			return profile{}, err
 		}
 		h, err := households.GetContactHousehold(ctx, in.ContactID)
 		if errors.Is(err, db.ErrNotFound) {
-			return profile{}, errContactNotFound
+			return profile{}, ErrContactNotFound
 		}
 		if err != nil {
 			return profile{}, err

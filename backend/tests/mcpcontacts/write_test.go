@@ -4,6 +4,7 @@ package mcpcontacts
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,9 +114,12 @@ func TestCreateContact(t *testing.T) {
 		m := marker()
 		text := f.refused(t, "create_contact", `{"intent":"met at a dinner","request_id":"`+requestID()+`","full_name":"Di `+m+`",`+
 			`"methods":[{"type":"phone","value":"+5055550199"},{"type":"phone","value":"5055550199"}]}`)
-		// The guidance names the duplicate value and asks for each method once.
+		// The guidance names the duplicate value, and one of its sentences
+		// tells the agent to give each method once.
 		assert.Contains(t, strings.ToLower(text), "same value")
-		assert.Contains(t, strings.ToLower(text), "once")
+		assert.True(t, slices.ContainsFunc(strings.Split(strings.ToLower(text), "."), func(sentence string) bool {
+			return strings.Contains(sentence, "each method") && strings.Contains(sentence, "once")
+		}), "a sentence tells the agent to give each method once: %q", text)
 		call := f.lastCall(t)
 		assert.Equal(t, "tool_error", call.Outcome)
 		assert.Equal(t, "invalid_method", call.ErrorCode, "a refusal the agent can correct, not a failure to retry")

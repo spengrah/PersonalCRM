@@ -9,9 +9,10 @@ import (
 	"personal-crm/backend/internal/service"
 )
 
-// errContactNotFound answers a call naming a contact that does not exist,
-// was deleted, or was merged into another.
-var errContactNotFound = &mcp.ToolError{
+// ErrContactNotFound answers a call naming a contact that does not exist,
+// was deleted, or was merged into another (spec "Contact references"). Every
+// tool that takes a contact_id answers it with this one refusal.
+var ErrContactNotFound = &mcp.ToolError{
 	Code:    "contact_not_found",
 	Message: "No contact has that contact_id: it may have been deleted or merged into another contact. Find the contact with search_contacts and use the id it returns.",
 }

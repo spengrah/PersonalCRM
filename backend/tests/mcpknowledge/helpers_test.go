@@ -5,6 +5,7 @@ package mcpknowledge
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 
 	"personal-crm/backend/internal/mcpagent"
@@ -23,26 +24,32 @@ import (
 
 // fixture serves KnowledgeTools and AgentTools on a synthetic harness opened
 // on the test's own database clone, with an agent that may read, write and
-// read the call log. assert is the assert service the tools write through,
-// for facts another producer states.
+// read the call log. assert is an assert service on the same database, for
+// facts another producer states.
 type fixture struct {
-	ctx     context.Context
-	h       *synthetic.Harness
-	srv     *mcptest.Server
-	assert  *service.AssertService
-	reads   *repository.KnowledgeToolRepository
-	agent   *mcptest.Agent
-	session *sdkmcp.ClientSession
+	ctx context.Context
+	h   *synthetic.Harness
+	// generating serializes the harness's generator, which is not safe for
+	// concurrent use, across the parallel subtests sharing the fixture and its
+	// copies.
+	generating *sync.Mutex
+	srv        *mcptest.Server
+	assert     *service.AssertService
+	reads      *repository.KnowledgeToolRepository
+	agent      *mcptest.Agent
+	session    *sdkmcp.ClientSession
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	h := synthetic.NewHarnessForNamespace(t, ctx, "k"+uuid.NewString()[:8], factory.DefaultSeed)
-	deps := mcptest.KnowledgeToolDeps(t, h)
-	tools := mcpknowledge.KnowledgeTools(deps)
+	tools := mcpknowledge.KnowledgeTools(mcptest.KnowledgeToolDeps(t, h))
 	tools = append(tools, mcpagent.AgentTools(repository.NewMCPRepository(h.Database()))...)
-	f := &fixture{ctx: ctx, h: h, srv: mcptest.New(t, h, tools), assert: deps.Assert, reads: deps.Reads}
+	f := &fixture{
+		ctx: ctx, h: h, generating: &sync.Mutex{}, srv: mcptest.New(t, h, tools),
+		assert: mcptest.AssertService(t, h), reads: repository.NewKnowledgeToolRepository(h.Database().Queries),
+	}
 	f.agent = f.srv.Agent(t, "crm:read", "crm:write", "calls:read")
 	f.session = f.agent.Session(t)
 	return f
@@ -62,7 +69,10 @@ func (f *fixture) own(t *testing.T) *fixture {
 // is the subject of its facts.
 func (f *fixture) seed(t *testing.T) uuid.UUID {
 	t.Helper()
-	c, err := f.h.SeedContact(f.ctx, f.h.Generator().Contact())
+	f.generating.Lock()
+	spec := f.h.Generator().Contact()
+	f.generating.Unlock()
+	c, err := f.h.SeedContact(f.ctx, spec)
 	require.NoError(t, err)
 	return c.ID
 }

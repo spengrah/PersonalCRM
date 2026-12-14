@@ -1778,8 +1778,10 @@ type Querier interface {
 	// matched, by the call's id, and to the half-open range of its start; each
 	// narrowing is absent when its argument is NULL. Latest first.
 	ListMissedCalls(ctx context.Context, arg ListMissedCallsParams) ([]*PhoneCall, error)
-	// The label of each node: its canonical label, and for a person node that is
-	// a live contact, the contact's id and full name.
+	// The label of each live node among ids: a person node's live contact's id
+	// and full name, and any other node's canonical label. A deleted node, or a
+	// person node whose contact is not live, returns no row, so no tool names it
+	// (KNW-019).
 	ListNodeLabels(ctx context.Context, ids []uuid.UUID) ([]*ListNodeLabelsRow, error)
 	// List non-sensitive credential info for all credentials of a provider
 	ListOAuthCredentialStatuses(ctx context.Context, provider string) ([]*ListOAuthCredentialStatusesRow, error)

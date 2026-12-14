@@ -307,10 +307,10 @@ func (r *IdentityRepository) UnlinkFromContactTx(ctx context.Context, tx pgx.Tx,
 }
 
 // ContactIsLive reports whether the contact exists and is not soft-deleted.
-// Backs the identity-match liveness guard: a cached external_identity row
-// pointing at a merged-away (tombstoned) contact must not short-circuit the
-// discovery path. Lives on IdentityRepository because the guard's caller is
-// the identity service (which already joins contact in discovery).
+// It is the one contact liveness check: it backs the identity-match liveness
+// guard, where a cached external_identity row pointing at a merged-away
+// (tombstoned) contact must not short-circuit the discovery path, and the MCP
+// knowledge tools' check of a contact_id (spec "Contact references").
 func (r *IdentityRepository) ContactIsLive(ctx context.Context, id uuid.UUID) (bool, error) {
 	return r.queries.ContactIsLive(ctx, id)
 }

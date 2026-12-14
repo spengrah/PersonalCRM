@@ -108,7 +108,7 @@ func methodError(err error) error {
 	var format *service.ContactMethodValueFormatError
 	switch {
 	case errors.Is(err, service.ErrContactNotFound):
-		return errContactNotFound
+		return ErrContactNotFound
 	case errors.Is(err, service.ErrMethodNotOwned), errors.Is(err, service.ErrContactMethodNotFound):
 		return errMethodNotFound
 	case errors.As(err, &format), errors.Is(err, service.ErrInvalidOperations):
@@ -214,7 +214,7 @@ func updateContact(contacts *service.ContactService) func(context.Context, mcp.W
 		}
 		c, overwrites, err := contacts.PatchContactTx(ctx, env.Tx, in.ContactID, patch)
 		if errors.Is(err, db.ErrNotFound) {
-			return contactResult{}, errContactNotFound
+			return contactResult{}, ErrContactNotFound
 		}
 		if err != nil {
 			return contactResult{}, err

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
-	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
@@ -53,15 +52,58 @@ func TestListProposals(t *testing.T) {
 		// spec: MCP-020.list-evidence
 		t.Parallel()
 		c := f.seed(t)
-		current := f.assertFact(t, c, `"predicate":"job_title","value":"Engineer"`)
+		// The current title holds from 2024 to a day five years ahead, so an
+		// agent sees the interval it would replace.
+		until := fmt.Sprintf("%d-01-01", accelerated.GetCurrentTime().UTC().Year()+5)
+		current := f.assertFact(t, c, `"predicate":"job_title","value":"Engineer","valid_from":"2024-01-01","valid_to":"`+until+`"`)
 		proposal := f.propose(t, text(c, "job_title", "Manager", userLocator()))
 
 		got := f.proposalAbout(t, c, proposal.ID)
 		assert.Equal(t, "Manager", got.textValue(t))
 		require.Len(t, got.Replaces, 1)
-		assert.Equal(t, current.ID, got.Replaces[0].ID)
-		assert.Equal(t, "job_title", got.Replaces[0].Predicate)
-		assert.Equal(t, "Engineer", got.Replaces[0].textValue(t))
+		replaced := got.Replaces[0]
+		assert.Equal(t, current.ID, replaced.ID)
+		assert.Equal(t, "job_title", replaced.Predicate)
+		assert.Equal(t, "Engineer", replaced.textValue(t))
+		require.NotNil(t, replaced.ValidFrom)
+		require.NotNil(t, replaced.ValidTo)
+		assert.Equal(t, "2024-01-01", *replaced.ValidFrom)
+		assert.Equal(t, until, *replaced.ValidTo)
+	})
+
+	t.Run("a partner_of proposal over a current partner since deleted: the replaced edge listed without the deleted contact, and accepted", func(t *testing.T) {
+		// spec: MCP-020.list-evidence, MCP-020.accept-checks-seen-current
+		t.Parallel()
+		a, deleted, c := f.seed(t), f.seed(t), f.seed(t)
+		edge := f.assertFact(t, a, `"predicate":"partner_of","object_contact_id":"`+deleted.String()+`"`)
+		f.ok(t, "review_proposal", reviewArgs(edge.ID, `"accept":true,`+replaces()), &asserted{})
+		gone, err := f.h.ContactService().GetContact(f.ctx, deleted)
+		require.NoError(t, err)
+		require.NoError(t, f.h.ContactService().DeleteContact(f.ctx, deleted))
+		proposal := f.assertFact(t, a, `"predicate":"partner_of","object_contact_id":"`+c.String()+`"`)
+		require.Equal(t, repository.AssertionStatusProposed, proposal.Status)
+
+		result, isError := f.call(t, "list_proposals", `{"intent":"review what is pending","limit":25,"contact_id":"`+a.String()+`"}`)
+		require.False(t, isError, result)
+		assert.NotContains(t, result, gone.FullName, "the deleted contact is not named")
+		assert.NotContains(t, result, deleted.String(), "the deleted contact is not named")
+		got := f.proposalAbout(t, a, proposal.ID)
+		require.Len(t, got.Replaces, 1, "the edge an acceptance supersedes is listed")
+		assert.Equal(t, edge.ID, got.Replaces[0].ID)
+		assert.Nil(t, got.Replaces[0].Object)
+
+		var accepted asserted
+		f.ok(t, "review_proposal", reviewArgs(proposal.ID, `"accept":true,`+replaces(edge.ID)), &accepted)
+		assert.Equal(t, repository.AssertionStatusAccepted, accepted.Status)
+		assert.Equal(t, repository.AssertionStatusSuperseded, f.status(t, edge.ID))
+	})
+
+	t.Run("a deleted contact is not found; a live contact with no proposals lists none", func(t *testing.T) {
+		// spec: MCP-007.is-error-result, MCP-020.list-evidence
+		t.Parallel()
+		message := f.refused(t, "list_proposals", `{"intent":"review what is pending","contact_id":"`+f.deleted(t).String()+`"}`)
+		assert.Contains(t, message, "search_contacts")
+		assert.Empty(t, f.proposals(t, `"contact_id":"`+f.seed(t).String()+`"`).Items)
 	})
 
 	t.Run("a partner_of proposal over the proposed partner's current partner", func(t *testing.T) {
@@ -110,7 +152,8 @@ func TestListProposals(t *testing.T) {
 		start := accelerated.GetCurrentTime().UTC().Add(-time.Hour)
 		notes := make([]uuid.UUID, 4)
 		for i := range notes {
-			id, err := f.reads.TestInsertCallNote(f.ctx, c, fmt.Sprintf("evidence %d", i), mcp.SourceRef(call.ID), start.Add(time.Duration(i)*time.Minute))
+			// A note an MCP call writes names it as mcp:<call id> (MCP-016).
+			id, err := f.reads.TestInsertCallNote(f.ctx, c, fmt.Sprintf("evidence %d", i), "mcp:"+call.ID.String(), start.Add(time.Duration(i)*time.Minute))
 			require.NoError(t, err)
 			notes[i] = id
 		}

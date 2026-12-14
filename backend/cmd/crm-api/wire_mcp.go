@@ -14,7 +14,7 @@ import (
 // GUI's write path; the knowledge tools write through the graph's
 // AssertService.
 func buildMCP(database *db.Database, contactService *service.ContactService, handlersCore coreHandlers, graph graphCore) mcpserver.Deps {
-	knowledgeReads := repository.NewKnowledgeToolRepository(database.Queries)
+	contacts := repository.NewIdentityRepository(database.Queries)
 	return mcpserver.Deps{
 		Database: database,
 		ToolDeps: mcpserver.ToolDeps{
@@ -25,10 +25,9 @@ func buildMCP(database *db.Database, contactService *service.ContactService, han
 				Households: handlersCore.Households,
 			},
 			Knowledge: mcpknowledge.KnowledgeToolDeps{
-				Database: database,
-				Facts:    mcpknowledge.NewFacts(graph.AssertService, repository.NewPredicateRepository(database.Queries), knowledgeReads),
-				Assert:   graph.AssertService,
-				Reads:    knowledgeReads,
+				Facts: mcpknowledge.NewFacts(graph.AssertService, repository.NewPredicateRepository(database.Queries), contacts),
+				Knowledge: mcpknowledge.NewKnowledge(database, graph.AssertService,
+					repository.NewKnowledgeToolRepository(database.Queries), contacts),
 			},
 		},
 	}

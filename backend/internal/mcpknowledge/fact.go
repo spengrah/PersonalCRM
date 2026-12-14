@@ -9,6 +9,7 @@ import (
 
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/mcpcontacts"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 
@@ -49,16 +50,16 @@ type AssertFactOptions struct {
 type Facts struct {
 	assert     *service.AssertService
 	predicates *repository.PredicateRepository
-	reads      *repository.KnowledgeToolRepository
+	contacts   *repository.IdentityRepository
 }
 
 // NewFacts returns the entry point over the assertion store. It panics when
 // a dependency is nil.
-func NewFacts(assert *service.AssertService, predicates *repository.PredicateRepository, reads *repository.KnowledgeToolRepository) *Facts {
-	if assert == nil || predicates == nil || reads == nil {
-		panic("mcpknowledge: NewFacts needs the assert service and the predicate and knowledge tool repositories")
+func NewFacts(assert *service.AssertService, predicates *repository.PredicateRepository, contacts *repository.IdentityRepository) *Facts {
+	if assert == nil || predicates == nil || contacts == nil {
+		panic("mcpknowledge: NewFacts needs the assert service and the predicate and identity repositories")
 	}
-	return &Facts{assert: assert, predicates: predicates, reads: reads}
+	return &Facts{assert: assert, predicates: predicates, contacts: contacts}
 }
 
 // offered reports whether an agent may assert the predicate: a curated
@@ -78,12 +79,12 @@ func offered(p *repository.Predicate) bool {
 // existing assertion the write changed as an assertion change row. A refusal
 // is an *mcp.ToolError.
 func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContactID uuid.UUID, in FactInput, opts AssertFactOptions) (service.AssertOutcome, error) {
-	live, err := f.reads.ContactIsLiveTx(ctx, env.Tx, subjectContactID)
+	live, err := f.contacts.ContactIsLiveTx(ctx, env.Tx, subjectContactID)
 	if err != nil {
 		return service.AssertOutcome{}, fmt.Errorf("check subject contact: %w", err)
 	}
 	if !live {
-		return service.AssertOutcome{}, errContactNotFound
+		return service.AssertOutcome{}, mcpcontacts.ErrContactNotFound
 	}
 	predicate, err := f.predicates.GetPredicateTx(ctx, env.Tx, in.Predicate)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
@@ -158,7 +159,7 @@ func (f *Facts) payload(ctx context.Context, env mcp.WriteEnv, predicate *reposi
 		if in.ObjectContactID == nil || in.Label != nil {
 			return refuse("%s takes object_contact_id, the other contact's id from search_contacts, and no label.", predicate.Key)
 		}
-		live, err := f.reads.ContactIsLiveTx(ctx, env.Tx, *in.ObjectContactID)
+		live, err := f.contacts.ContactIsLiveTx(ctx, env.Tx, *in.ObjectContactID)
 		if err != nil {
 			return fmt.Errorf("check object contact: %w", err)
 		}

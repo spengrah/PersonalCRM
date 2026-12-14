@@ -63,12 +63,16 @@ ORDER BY a.created_at, a.id
 LIMIT sqlc.arg(row_limit);
 
 -- name: ListNodeLabels :many
--- The label of each node: its canonical label, and for a person node that is
--- a live contact, the contact's id and full name.
+-- The label of each live node among ids: a person node's live contact's id
+-- and full name, and any other node's canonical label. A deleted node, or a
+-- person node whose contact is not live, returns no row, so no tool names it
+-- (KNW-019).
 SELECT n.id, n.canonical_label, c.id AS contact_id, c.full_name AS contact_name
 FROM node n
 LEFT JOIN live_contact c ON c.id = n.id
-WHERE n.id = ANY(sqlc.arg(ids)::uuid[]);
+WHERE n.id = ANY(sqlc.arg(ids)::uuid[])
+  AND n.deleted_at IS NULL
+  AND (n.type <> 'person' OR c.id IS NOT NULL);
 
 -- name: ListAssertionProducerKinds :many
 -- The producer kinds of an assertion's provenance, each once.

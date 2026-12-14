@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
@@ -179,7 +178,8 @@ func TestAssertFactProvenance(t *testing.T) {
 	f := newFixture(t)
 	assertions := repository.NewAssertionRepository(f.h.Database().Queries)
 
-	// requireAgentLocator requires the assertion's one locator to name call.
+	// requireAgentLocator requires the assertion's one locator to name call
+	// as mcp:<call id>, the call id read back through list_calls.
 	requireAgentLocator := func(t *testing.T, assertionID, callID uuid.UUID) {
 		t.Helper()
 		provenance, err := assertions.ListProvenance(f.ctx, assertionID)
@@ -187,7 +187,7 @@ func TestAssertFactProvenance(t *testing.T) {
 		require.Len(t, provenance, 1)
 		assert.Equal(t, repository.ProducerKindAgent, provenance[0].ProducerKind)
 		assert.Equal(t, repository.SourceKindAgentSession, provenance[0].SourceKind)
-		assert.Equal(t, mcp.SourceRef(callID), provenance[0].SourceID)
+		assert.Equal(t, "mcp:"+callID.String(), provenance[0].SourceID)
 		a, err := assertions.GetAssertion(f.ctx, assertionID)
 		require.NoError(t, err)
 		assert.EqualValues(t, 80, a.Confidence)

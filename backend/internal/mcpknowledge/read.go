@@ -2,24 +2,14 @@ package mcpknowledge
 
 import (
 	"context"
-	"encoding/base64"
-	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
-	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
-	"personal-crm/backend/internal/service"
 
 	"github.com/google/uuid"
 )
-
-// maxCallNotes is how many of the notes its calls wrote list_proposals shows
-// per proposal, newest first (MCP-020.list-evidence).
-const maxCallNotes = 3
 
 // fact is an assertion as the knowledge tools return it, from the side of
 // the contact it is about: its predicate, its value or other end, and the
@@ -33,7 +23,9 @@ type fact struct {
 	Subject *node `json:"subject,omitempty"`
 	// Value is a text value as mcp.Text, a number, true or false, or a date
 	// as YYYY-MM-DD.
-	Value     any     `json:"value,omitempty"`
+	Value any `json:"value,omitempty"`
+	// Object is an edge's other end; Subject and Object are nil for an end
+	// that was deleted, which no tool names (KNW-019).
 	Object    *node   `json:"object,omitempty"`
 	ValidFrom *string `json:"valid_from,omitempty"`
 	ValidTo   *string `json:"valid_to,omitempty"`
@@ -63,11 +55,15 @@ func pairingOf(a *repository.PairedAssertion) pairing {
 
 // toFact presents a from the side of contact side. An edge stored with side
 // as its object is presented with the other end as its object, under the
-// inverse predicate when it has one.
+// inverse predicate when it has one. An end with no label in labels, a
+// deleted node, is left out.
 func toFact(side uuid.UUID, a *repository.Assertion, p pairing, labels map[uuid.UUID]repository.NodeLabel) fact {
 	out := fact{ID: a.ID, Predicate: a.PredicateKey, ValidFrom: day(a.ValidFrom), ValidTo: day(a.ValidTo)}
 	label := func(id uuid.UUID) *node {
-		l := labels[id]
+		l, ok := labels[id]
+		if !ok {
+			return nil
+		}
 		return &node{Label: mcp.ListText(l.Label), ContactID: l.ContactID}
 	}
 	switch {
@@ -92,14 +88,6 @@ func toFact(side uuid.UUID, a *repository.Assertion, p pairing, labels map[uuid.
 	return out
 }
 
-// ends returns the nodes an edge names, to label; a fact names none.
-func ends(a *repository.Assertion) []uuid.UUID {
-	if a.ObjectNodeID == nil {
-		return nil
-	}
-	return []uuid.UUID{a.SubjectNodeID, *a.ObjectNodeID}
-}
-
 // day formats an instant as its UTC calendar day, the day AssertFact stored
 // it as.
 func day(t *time.Time) *string {
@@ -108,65 +96,6 @@ func day(t *time.Time) *string {
 	}
 	s := t.UTC().Format(time.DateOnly)
 	return &s
-}
-
-func encodeCursor(k repository.Keyset) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(k.CreatedAt.Format(time.RFC3339Nano) + " " + k.ID.String()))
-}
-
-// decodeCursor reads a cursor; an empty cursor is the first page.
-func decodeCursor(tool, cursor string) (*repository.Keyset, error) {
-	if cursor == "" {
-		return nil, nil
-	}
-	k, err := parseCursor(cursor)
-	// best-effort: the parse error says nothing the agent can act on; the tool error tells it what to pass.
-	if err != nil {
-		return nil, &mcp.ToolError{Code: "invalid_cursor", Message: fmt.Sprintf("cursor is not a next_cursor from %s. Pass one unchanged with the same arguments, or omit cursor for the first page.", tool)}
-	}
-	return k, nil
-}
-
-func parseCursor(cursor string) (*repository.Keyset, error) {
-	b, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return nil, err
-	}
-	at, id, ok := strings.Cut(string(b), " ")
-	if !ok {
-		return nil, errors.New("no position in cursor")
-	}
-	createdAt, err := time.Parse(time.RFC3339Nano, at)
-	if err != nil {
-		return nil, err
-	}
-	parsedID, err := uuid.Parse(id)
-	if err != nil {
-		return nil, err
-	}
-	return &repository.Keyset{CreatedAt: createdAt, ID: parsedID}, nil
-}
-
-// page cuts rows to size and sets the next cursor when a row beyond it was
-// read.
-func page[T any](rows []T, size int, last func(T) repository.Keyset) ([]T, string) {
-	if len(rows) <= size {
-		return rows, ""
-	}
-	rows = rows[:size]
-	return rows, encodeCursor(last(rows[size-1]))
-}
-
-// labelsOf reads the labels of the nodes edges name.
-func labelsOf(ctx context.Context, reads *repository.KnowledgeToolRepository, nodes []uuid.UUID) (map[uuid.UUID]repository.NodeLabel, error) {
-	if len(nodes) == 0 {
-		return nil, nil
-	}
-	labels, err := reads.ListNodeLabels(ctx, nodes)
-	if err != nil {
-		return nil, fmt.Errorf("read object labels: %w", err)
-	}
-	return labels, nil
 }
 
 type listFactsInput struct {
@@ -181,43 +110,32 @@ type listFactsInput struct {
 // inverse-paired predicate, is returned from the contact's side: under the
 // inverse predicate, with the other contact as its object. A fact's writer
 // filters nothing (MCP-031).
-func listFacts(reads *repository.KnowledgeToolRepository) func(context.Context, mcp.ReadEnv, listFactsInput) (mcp.Page[fact], error) {
+func listFacts(knowledge *Knowledge) func(context.Context, mcp.ReadEnv, listFactsInput) (mcp.Page[fact], error) {
 	return func(ctx context.Context, _ mcp.ReadEnv, in listFactsInput) (mcp.Page[fact], error) {
-		after, err := decodeCursor("list_facts", in.Cursor)
+		after, err := in.After("list_facts")
 		if err != nil {
 			return mcp.Page[fact]{}, err
 		}
-		live, err := reads.ContactIsLive(ctx, in.ContactID)
-		if err != nil {
-			return mcp.Page[fact]{}, fmt.Errorf("check contact: %w", err)
-		}
-		if !live {
-			return mcp.Page[fact]{}, errContactNotFound
-		}
-		size, now := in.Size(), accelerated.GetCurrentTime().UTC()
-		rows, err := reads.ListContactFacts(ctx, in.ContactID, now, in.IncludeHistory, after, int32(size+1))
+		now := accelerated.GetCurrentTime().UTC()
+		page, err := knowledge.ListFacts(ctx, in.ContactID, now, in.IncludeHistory, after, in.Size())
 		if err != nil {
 			return mcp.Page[fact]{}, err
 		}
-		rows, next := page(rows, size, func(r repository.PairedAssertion) repository.Keyset {
-			return repository.Keyset{CreatedAt: r.CreatedAt, ID: r.ID}
-		})
-
-		var nodes []uuid.UUID
-		for i := range rows {
-			nodes = append(nodes, ends(&rows[i].Assertion)...)
-		}
-		labels, err := labelsOf(ctx, reads, nodes)
-		if err != nil {
-			return mcp.Page[fact]{}, err
-		}
-		out := mcp.Page[fact]{Items: make([]fact, len(rows)), NextCursor: next}
-		for i := range rows {
-			out.Items[i] = toFact(in.ContactID, &rows[i].Assertion, pairingOf(&rows[i]), labels)
-			out.Items[i].Status = historyStatus(&rows[i].Assertion, now)
+		out := mcp.Page[fact]{Items: make([]fact, len(page.Facts)), NextCursor: cursorOf(page.Next)}
+		for i := range page.Facts {
+			out.Items[i] = toFact(in.ContactID, &page.Facts[i].Assertion, pairingOf(&page.Facts[i]), page.Labels)
+			out.Items[i].Status = historyStatus(&page.Facts[i].Assertion, now)
 		}
 		return out, nil
 	}
+}
+
+// cursorOf is a page's next_cursor: empty on the last page.
+func cursorOf(next *repository.Keyset) string {
+	if next == nil {
+		return ""
+	}
+	return mcp.KeysetCursor(*next)
 }
 
 // historyStatus marks a fact list_facts returns at now only with
@@ -260,113 +178,42 @@ type callNote struct {
 }
 
 // listProposals pages the proposed assertions about live contacts, oldest
-// first. Each proposal's replaced assertions are read with
-// AssertService.ReplacesTx, in a transaction of its own that it rolls back,
-// so they are what an acceptance would replace when they were read. A
-// proposal accepted or rejected between the page's read and its own is left
-// out.
-func listProposals(database *db.Database, assert *service.AssertService, reads *repository.KnowledgeToolRepository) func(context.Context, mcp.ReadEnv, listProposalsInput) (mcp.Page[proposal], error) {
+// first, each from the side of the contact it is about, with the current
+// assertions accepting it would replace (Knowledge.ListProposals).
+func listProposals(knowledge *Knowledge) func(context.Context, mcp.ReadEnv, listProposalsInput) (mcp.Page[proposal], error) {
 	return func(ctx context.Context, _ mcp.ReadEnv, in listProposalsInput) (mcp.Page[proposal], error) {
-		after, err := decodeCursor("list_proposals", in.Cursor)
+		after, err := in.After("list_proposals")
 		if err != nil {
 			return mcp.Page[proposal]{}, err
 		}
-		size := in.Size()
-		rows, err := reads.ListContactProposals(ctx, in.ContactID, after, int32(size+1))
+		page, err := knowledge.ListProposals(ctx, in.ContactID, after, in.Size())
 		if err != nil {
 			return mcp.Page[proposal]{}, err
 		}
-		rows, next := page(rows, size, func(r repository.PairedAssertion) repository.Keyset {
-			return repository.Keyset{CreatedAt: r.CreatedAt, ID: r.ID}
-		})
-
-		// A proposal accepted or rejected since the page was read is left out.
-		type listed struct {
-			row      *repository.PairedAssertion
-			replaces []repository.Assertion
-			item     proposal
-		}
-		kept := make([]listed, 0, len(rows))
-		var nodes []uuid.UUID
-		for i := range rows {
-			r := &rows[i]
-			replaces, err := replacesOf(ctx, database, assert, r.ID)
-			if errors.Is(err, errNoLongerProposed) {
-				continue
-			}
-			if err != nil {
-				return mcp.Page[proposal]{}, err
-			}
-			item, err := evidence(ctx, reads, &r.Assertion)
-			if err != nil {
-				return mcp.Page[proposal]{}, err
-			}
-			item.ContactID = r.SubjectNodeID
+		out := mcp.Page[proposal]{Items: make([]proposal, len(page.Proposals)), NextCursor: cursorOf(page.Next)}
+		for i := range page.Proposals {
+			p := &page.Proposals[i]
+			side := p.SubjectNodeID
 			if in.ContactID != nil {
-				item.ContactID = *in.ContactID
+				side = *in.ContactID
 			}
-			kept = append(kept, listed{row: r, replaces: replaces, item: item})
-			nodes = append(nodes, ends(&r.Assertion)...)
-			for j := range replaces {
-				nodes = append(nodes, ends(&replaces[j])...)
-			}
-		}
-
-		labels, err := labelsOf(ctx, reads, nodes)
-		if err != nil {
-			return mcp.Page[proposal]{}, err
-		}
-		out := mcp.Page[proposal]{Items: make([]proposal, len(kept)), NextCursor: next}
-		for i, k := range kept {
 			// A replaced assertion shares the proposal's predicate.
-			p := pairingOf(k.row)
-			out.Items[i] = k.item
-			out.Items[i].fact = toFact(k.item.ContactID, &k.row.Assertion, p, labels)
-			out.Items[i].Replaces = make([]fact, len(k.replaces))
-			for j := range k.replaces {
-				out.Items[i].Replaces[j] = toFact(k.item.ContactID, &k.replaces[j], p, labels)
+			pairing := pairingOf(&p.PairedAssertion)
+			item := proposal{
+				fact:      toFact(side, &p.Assertion, pairing, page.Labels),
+				ContactID: side,
+				Replaces:  make([]fact, len(p.Replaces)),
+				Producers: p.Evidence.Producers,
+				Notes:     make([]callNote, len(p.Evidence.Notes)),
 			}
+			for j := range p.Replaces {
+				item.Replaces[j] = toFact(side, &p.Replaces[j], pairing, page.Labels)
+			}
+			for j, n := range p.Evidence.Notes {
+				item.Notes[j] = callNote{ID: n.ID, Body: mcp.ListText(n.Body), CreatedAt: n.CreatedAt}
+			}
+			out.Items[i] = item
 		}
 		return out, nil
 	}
-}
-
-// evidence is what a proposal's provenance says of it: its producer kinds
-// and the newest notes the calls behind it wrote.
-func evidence(ctx context.Context, reads *repository.KnowledgeToolRepository, r *repository.Assertion) (proposal, error) {
-	producers, err := reads.ListAssertionProducerKinds(ctx, r.ID)
-	if err != nil {
-		return proposal{}, fmt.Errorf("read producers of %s: %w", r.ID, err)
-	}
-	notes, err := reads.ListAssertionCallNotes(ctx, r.ID, maxCallNotes)
-	if err != nil {
-		return proposal{}, fmt.Errorf("read notes of %s: %w", r.ID, err)
-	}
-	out := proposal{Producers: producers, Notes: make([]callNote, len(notes))}
-	for i, n := range notes {
-		out.Notes[i] = callNote{ID: n.ID, Body: mcp.ListText(n.Body), CreatedAt: n.CreatedAt}
-	}
-	return out, nil
-}
-
-// errNoLongerProposed reports a proposal another call accepted or rejected
-// after list_proposals read it.
-var errNoLongerProposed = errors.New("mcpknowledge: no longer proposed")
-
-// replacesOf returns the accepted assertions accepting the proposal would
-// replace now, read in a transaction of their own, rolled back.
-func replacesOf(ctx context.Context, database *db.Database, assert *service.AssertService, proposalID uuid.UUID) ([]repository.Assertion, error) {
-	tx, err := database.Pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	replaces, err := assert.ReplacesTx(ctx, tx, proposalID)
-	if errors.Is(err, service.ErrAssertValidation) || errors.Is(err, db.ErrNotFound) {
-		return nil, errNoLongerProposed
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read what %s replaces: %w", proposalID, err)
-	}
-	return replaces, nil
 }

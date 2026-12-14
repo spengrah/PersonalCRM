@@ -4,7 +4,6 @@ package mcpagent
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"time"
@@ -87,14 +86,11 @@ func listCalls(calls *repository.MCPRepository) func(context.Context, mcp.ReadEn
 		if in.Outcome != "" {
 			f.Outcome = &in.Outcome
 		}
-		if in.Cursor != "" {
-			after, err := decodeCursor(in.Cursor)
-			// best-effort: the decode error is replaced by a tool error that tells the agent what to pass.
-			if err != nil {
-				return mcp.Page[listedCall]{}, &mcp.ToolError{Code: "invalid_cursor", Message: "cursor is not a next_cursor from list_calls. Pass one unchanged, or omit cursor for the first page."}
-			}
-			f.After = &after
+		after, err := in.After("list_calls")
+		if err != nil {
+			return mcp.Page[listedCall]{}, err
 		}
+		f.After = after
 		rows, err := calls.ListCalls(ctx, f)
 		if err != nil {
 			return mcp.Page[listedCall]{}, err
@@ -104,7 +100,7 @@ func listCalls(calls *repository.MCPRepository) func(context.Context, mcp.ReadEn
 		if len(rows) > in.Size() {
 			rows = rows[:in.Size()]
 			last := rows[len(rows)-1]
-			page.NextCursor = encodeCursor(repository.MCPCallCursor{CreatedAt: last.CreatedAt, ID: last.ID})
+			page.NextCursor = mcp.KeysetCursor(repository.Keyset{CreatedAt: last.CreatedAt, ID: last.ID})
 		}
 		for _, r := range rows {
 			page.Items = append(page.Items, listedCall{
@@ -137,33 +133,6 @@ func listJSON(raw json.RawMessage) *mcp.Text {
 	}
 	t := mcp.ListText(string(raw))
 	return &t
-}
-
-// cursor is what a next_cursor encodes: the page's last call, which the next
-// page continues after by (created_at, id).
-type cursor struct {
-	CreatedAt time.Time `json:"t"`
-	ID        uuid.UUID `json:"id"`
-}
-
-func encodeCursor(c repository.MCPCallCursor) string {
-	b, err := json.Marshal(cursor(c))
-	if err != nil {
-		panic(err) // a time and a UUID always encode
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func decodeCursor(s string) (repository.MCPCallCursor, error) {
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return repository.MCPCallCursor{}, err
-	}
-	var c cursor
-	if err := json.Unmarshal(b, &c); err != nil {
-		return repository.MCPCallCursor{}, err
-	}
-	return repository.MCPCallCursor(c), nil
 }
 
 type getCallInput struct {

@@ -97,13 +97,23 @@ type MCPCallFilter struct {
 	Outcome  *string
 	Feedback *bool
 	Limit    int32
-	After    *MCPCallCursor
+	After    *Keyset
 }
 
-// MCPCallCursor names the last call of a page.
-type MCPCallCursor struct {
+// Keyset is a keyset page's position: the (created_at, id) of the previous
+// page's last row, after which the next page starts. Every MCP list tool that
+// pages by keyset encodes it as its cursor with mcp.KeysetCursor.
+type Keyset struct {
 	CreatedAt time.Time
 	ID        uuid.UUID
+}
+
+// keysetArgs is a keyset position as a query's nullable after parameters.
+func keysetArgs(after *Keyset) (*time.Time, *uuid.UUID) {
+	if after == nil {
+		return nil, nil
+	}
+	return &after.CreatedAt, &after.ID
 }
 
 // MCPCallDetail is a call with its change rows and, for a batch, its child
@@ -289,10 +299,7 @@ func (r *MCPRepository) ListCalls(ctx context.Context, f MCPCallFilter) ([]MCPCa
 		AgentID: f.AgentID, Tool: f.Tool, Outcome: f.Outcome, Feedback: f.Feedback,
 		RowLimit: f.Limit,
 	}
-	if f.After != nil {
-		p.AfterCreatedAt = &f.After.CreatedAt
-		p.AfterID = &f.After.ID
-	}
+	p.AfterCreatedAt, p.AfterID = keysetArgs(f.After)
 	rows, err := r.database.Queries.ListMCPCalls(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("list mcp calls: %w", err)

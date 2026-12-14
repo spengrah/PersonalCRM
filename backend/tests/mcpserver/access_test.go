@@ -69,13 +69,23 @@ var toolPolicy = map[string][]mcp.Permission{
 // tool of the registry mcpserver.Tools assembles, batch included, that an
 // agent holding the set lists the tool and can call it exactly when the
 // tool's declared policy admits the set, a forbidden call answering as a
-// nonexistent tool does; and that the tools are listed as toolPolicy states.
+// nonexistent tool does; and that toolPolicy states every registered tool and
+// the tools are listed as it states.
 //
 // spec: MCP-005
 func TestAccessOverTheRegistry(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	declarations := mcp.Declarations(mcpserver.Tools(f.deps))
+	registered := make([]string, 0, len(declarations))
+	for _, d := range declarations {
+		registered = append(registered, d.Name)
+	}
+	policyNames := make([]string, 0, len(toolPolicy))
+	for name := range toolPolicy {
+		policyNames = append(policyNames, name)
+	}
+	require.ElementsMatch(t, policyNames, registered, "toolPolicy states every tool the registry assembles, and no other")
 
 	var mu sync.Mutex
 	observed := map[string]map[bool]bool{}
@@ -114,13 +124,7 @@ func TestAccessOverTheRegistry(t *testing.T) {
 						stated = append(stated, name)
 					}
 				}
-				var listedStated []string
-				for _, name := range listed {
-					if _, ok := toolPolicy[name]; ok {
-						listedStated = append(listedStated, name)
-					}
-				}
-				assert.ElementsMatch(t, stated, listedStated, "the tools toolPolicy states against arc section 4's table")
+				assert.ElementsMatch(t, stated, listed, "every listed tool as toolPolicy states it, against arc section 4's table")
 
 				_, err := callTool(t, session, "no_such_tool", `{"intent":"probe"}`)
 				unknown := rpcError(t, err)

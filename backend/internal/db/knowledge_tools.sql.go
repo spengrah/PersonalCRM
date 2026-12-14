@@ -288,6 +288,8 @@ SELECT n.id, n.canonical_label, c.id AS contact_id, c.full_name AS contact_name
 FROM node n
 LEFT JOIN live_contact c ON c.id = n.id
 WHERE n.id = ANY($1::uuid[])
+  AND n.deleted_at IS NULL
+  AND (n.type <> 'person' OR c.id IS NOT NULL)
 `
 
 type ListNodeLabelsRow struct {
@@ -297,8 +299,10 @@ type ListNodeLabelsRow struct {
 	ContactName    *string    `json:"contact_name"`
 }
 
-// The label of each node: its canonical label, and for a person node that is
-// a live contact, the contact's id and full name.
+// The label of each live node among ids: a person node's live contact's id
+// and full name, and any other node's canonical label. A deleted node, or a
+// person node whose contact is not live, returns no row, so no tool names it
+// (KNW-019).
 func (q *Queries) ListNodeLabels(ctx context.Context, ids []uuid.UUID) ([]*ListNodeLabelsRow, error) {
 	rows, err := q.db.Query(ctx, ListNodeLabels, ids)
 	if err != nil {
