@@ -17,6 +17,7 @@ import {
   EMPTY_ADDRESS,
   cityLine,
   firstName,
+  locationCity,
   streetLine,
 } from '@/components/occasions/household-format'
 import { MailingAddressFields } from '@/components/occasions/mailing-address-fields'
@@ -304,7 +305,9 @@ function LocationOffer({
   const adopt = useAdoptAddressCity()
   const stale = household.stale.find(s => s.contact_id === contactId)
   if (!stale) return null
-  const disagreement = `${stale.location}\n${household.location_label}`
+  // Keyed on the City field, as the household editor's offer is: editing only
+  // the State keeps an answered offer hidden.
+  const disagreement = `${stale.location}\n${household.address.city.trim()}`
   if (hidden === disagreement) return null
 
   return (
@@ -333,7 +336,7 @@ function LocationOffer({
           className="min-h-11 sm:min-h-0"
           onClick={() => setHidden(disagreement)}
         >
-          Keep {stale.location.split(',')[0]}
+          Keep {locationCity(stale.location)}
         </Button>
       </div>
       {adopt.error && (

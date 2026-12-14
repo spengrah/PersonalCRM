@@ -13,6 +13,14 @@ export const EMPTY_ADDRESS: MailingAddress = {
   country: '',
 }
 
+// The part of a Location the stale-address rule reads as its city: the part
+// before the region when there are two or more ("123 Example St, Albany, NY"
+// names Albany), else the only part.
+export function locationCity(location: string): string {
+  const parts = location.split(',').map(part => part.trim())
+  return parts.length > 1 ? parts[parts.length - 2] : parts[0]
+}
+
 export function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] ?? fullName
 }

@@ -597,17 +597,36 @@ test.describe('Occasions @area:occasions', () => {
       ])
         await atLeast44(control)
 
-      // spec: OCC-022.contact-lines-stack
-      for (const label of ['Lives in', 'Mailing address', 'Household']) {
-        const group = termGroup(location, label)
+      // The inline address editor's fields and buttons, which moved into the
+      // Location row.
+      await location.getByRole('button', { name: 'Edit address' }).click()
+      for (const field of ['Address 1', 'Address 2', 'City', 'State', 'Zip', 'Country'])
+        await atLeast44(location.getByLabel(field, { exact: true }))
+      await atLeast44(location.getByRole('button', { name: 'Save address' }))
+      await atLeast44(location.getByRole('button', { name: 'Cancel' }))
+      await location.getByRole('button', { name: 'Cancel' }).click()
+      await expect(location.getByRole('button', { name: 'Edit address' })).toBeVisible()
+
+      // spec: OCC-022.controls-44px, OCC-022.contact-lines-stack
+      const lines: [Locator, string][] = [
+        [location, 'Lives in'],
+        [location, 'Mailing address'],
+        [location, 'Household'],
+        [occasionsRow(page), 'Birthday'],
+        [occasionsRow(page), 'Holiday card'],
+      ]
+      for (const [row, label] of lines) {
+        const group = termGroup(row, label)
+        const box = await group.boundingBox()
         const term = await group.locator('dt').boundingBox()
         const value = await group.locator('dd').first().boundingBox()
-        expect(term && value, label).toBeTruthy()
-        if (!term || !value) continue
+        expect(box && term && value, label).toBeTruthy()
+        if (!box || !term || !value) continue
         expect(value.y, `${label} value sits below its label`).toBeGreaterThanOrEqual(
           term.y + term.height - 1
         )
         expect(Math.abs(value.x - term.x), `${label} value lines up with its label`).toBeLessThan(2)
+        expect(value.width, `${label} value spans the line`).toBeGreaterThanOrEqual(box.width - 2)
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         viewport
@@ -678,8 +697,17 @@ test.describe('Occasions @area:occasions', () => {
     // offers it again; Set changes Lives in through the editor's endpoint.
     const setTo = row.getByRole('button', { name: `Set to ${prefix}Taos, NM` })
     await expect(row).toContainText(`but this address is in ${prefix}Taos, NM`)
-    await row.getByRole('button', { name: `Keep ${theoLocation.split(',')[0]}` }).click()
+    // Keep names the city of the street-form Location, not its street.
+    await row.getByRole('button', { name: 'Keep Denver', exact: true }).click()
     await expect(setTo).toHaveCount(0)
+    // Editing only the State, there and back, keeps the answered offer hidden.
+    for (const state of ['New Mexico', 'NM']) {
+      await row.getByRole('button', { name: 'Edit address' }).click()
+      await row.getByLabel('State').fill(state)
+      await row.getByRole('button', { name: 'Save address' }).click()
+      await expect(termGroup(row, 'Mailing address')).toContainText(`Taos, ${state}`)
+      await expect(row.getByRole('button', { name: /^Set to / })).toHaveCount(0)
+    }
     // Editing the address and cancelling keeps the answered offer hidden.
     await row.getByRole('button', { name: 'Edit address' }).click()
     await row.getByRole('button', { name: 'Cancel' }).click()
@@ -701,7 +729,7 @@ test.describe('Occasions @area:occasions', () => {
     await expect(editor.getByLabel('Name on envelope')).toHaveValue(household.envelope_name)
     await expect(editor.getByRole('table')).toHaveCount(0)
 
-    // spec: OCC-021.drawer-is-modal, OCC-026.modal-on-contact-page
+    // spec: OCC-021.drawer-is-modal
     for (let i = 0; i < 12; i++) await page.keyboard.press('Tab')
     expect(await editor.evaluate(dialog => dialog.contains(document.activeElement))).toBe(true)
     // The page's arrow navigation is suspended while the editor is open: an
@@ -775,7 +803,7 @@ test.describe('Occasions @area:occasions', () => {
     page,
     request,
   }) => {
-    // spec: OCC-025.birthday-line, OCC-025.holiday-card-current-year, OCC-025.sending-switch, OCC-025.sent-state, OCC-025.no-household-opens-editor
+    // spec: OCC-025.birthday-line, OCC-025.holiday-card-current-year, OCC-025.sending-switch, OCC-025.sent-state, OCC-025.refreshes-on-focus, OCC-025.no-household-opens-editor
     const seeded = await testApi.seedBehavior('OCC-025')
     const prefix = declaredWorldNamePrefix(seeded)
     const theo = entity(seeded, 'theo')
@@ -829,10 +857,15 @@ test.describe('Occasions @area:occasions', () => {
       .poll(async () => (await contactHousehold(request, marcus.id)).card.sending)
       .toBe(false)
 
-    // Once I sent is marked, the line says so and has no switch.
-    await setCard(request, year, couple.id, { sent: true })
+    // Once I sent is marked, the line says so and has no switch. Marked from
+    // another tab, it shows as soon as this tab regains focus.
     await page.goto(`/contacts/${theo.id}`)
-    await expect(cardLine).toContainText(`Sent in ${year}`, { timeout: SLOW_TIMEOUT_MS })
+    await expect(sendingSwitch).toHaveAttribute('aria-checked', 'true', {
+      timeout: SLOW_TIMEOUT_MS,
+    })
+    await setCard(request, year, couple.id, { sent: true })
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await expect(cardLine).toContainText(`Sent in ${year}`)
     await expect(row.getByRole('switch')).toHaveCount(0)
 
     // With no household the switch opens the editor, which writes nothing
@@ -925,6 +958,8 @@ test.describe('Occasions @area:occasions', () => {
     await householdLine.getByRole('button', { name: existing.envelope_name, exact: true }).click()
     const adopt = editor.getByRole('button', { name: /^Set Location to / })
     await expect(adopt).toBeVisible()
+    // spec: OCC-021.offers-location-update
+    await expect(editor.getByRole('button', { name: 'Keep Denver', exact: true })).toBeVisible()
 
     // spec: OCC-021.edits-survive-failed-refresh
     // Adopting the city refreshes the household. When that refresh fails on
@@ -962,6 +997,14 @@ test.describe('Occasions @area:occasions', () => {
     await adder.getByLabel('Or join an existing household').fill(arjun.name)
     await match.getByRole('button', { name: `Add ${firstName(sol.name)} here` }).click()
     await expect(editor.getByLabel('Name on envelope')).toHaveValue(existing.envelope_name)
+    // Removing Sol's chip leaves a save that only marks the household Sending,
+    // and the note says so.
+    await expect(editor).toContainText(`saving adds ${firstName(sol.name)} to this household`)
+    await editor.getByRole('button', { name: `Remove ${sol.name}` }).click()
+    await expect(editor).toContainText(
+      `Opened from Sending: saving marks this household Sending in ${year}.`
+    )
+    await expect(editor).not.toContainText(`saving adds ${firstName(sol.name)}`)
     // Cancelling and choosing the same household again opens it again.
     await editor.getByRole('button', { name: 'Cancel' }).click()
     await expect(editor).toHaveCount(0)
@@ -979,5 +1022,102 @@ test.describe('Occasions @area:occasions', () => {
     const joined = await contactHousehold(request, sol.id)
     expect(joined.household?.id).toBe(existing.id)
     expect(joined.card).toMatchObject({ year, sending: true })
+  })
+
+  test('the household editor is modal on the contact page in every mode it opens in', async ({
+    page,
+    request,
+  }) => {
+    // spec: OCC-026.modal-on-contact-page
+    const seeded = await testApi.seedBehavior('OCC-026')
+    const prefix = declaredWorldNamePrefix(seeded)
+    const arjun = entity(seeded, 'arjun')
+    const meera = entity(seeded, 'meera')
+    const priya = entity(seeded, 'priya')
+    const sol = entity(seeded, 'sol')
+    const household = await createHousehold(
+      request,
+      `${prefix}Kapoor home`,
+      [arjun.id, meera.id],
+      TAOS(prefix)
+    )
+
+    // Opens the contact's page and returns an arrow key toward an existing
+    // neighbour, once the page's navigation list has loaded.
+    const openContact = async (id: string) => {
+      await page.goto(`/contacts/${id}`)
+      await expect(page.getByText(/\d+ of \d+/)).toBeVisible({ timeout: SLOW_TIMEOUT_MS })
+      return (await page.getByRole('button', { name: 'Next contact' }).isEnabled())
+        ? 'ArrowRight'
+        : 'ArrowLeft'
+    }
+    // Presses the arrow and reports whether the page's own keyboard handler
+    // claimed it: a listener added after the page's sees defaultPrevented,
+    // which the handler sets when it navigates.
+    const arrowClaimed = async (arrow: string) => {
+      await page.evaluate(() =>
+        window.addEventListener(
+          'keydown',
+          e => {
+            ;(window as unknown as { arrowClaimed?: boolean }).arrowClaimed = e.defaultPrevented
+          },
+          { once: true }
+        )
+      )
+      await page.keyboard.press(arrow)
+      return page.evaluate(() => (window as unknown as { arrowClaimed?: boolean }).arrowClaimed)
+    }
+    // While the editor is open, focus stays inside it and arrows do nothing
+    // to the page; after it closes the same arrow navigates again.
+    const expectModal = async (editor: Locator, arrow: string) => {
+      for (let i = 0; i < 12; i++) await page.keyboard.press('Tab')
+      expect(await editor.evaluate(dialog => dialog.contains(document.activeElement))).toBe(true)
+      expect(await arrowClaimed(arrow), 'arrow ignored while open').toBe(false)
+    }
+    const expectResumed = async (editor: Locator, id: string, arrow: string) => {
+      await expect(editor).toHaveCount(0)
+      await expect(page).toHaveURL(new RegExp(`/contacts/${id}$`))
+      expect(await arrowClaimed(arrow), 'arrow navigates after close').toBe(true)
+      await expect(page).not.toHaveURL(new RegExp(`/contacts/${id}$`))
+    }
+
+    const edit = page.getByRole('dialog', { name: 'Edit household' })
+    const add = page.getByRole('dialog', { name: 'Add household' })
+    const openEdit = async () => {
+      const arrow = await openContact(arjun.id)
+      await termGroup(locationRow(page), 'Household')
+        .getByRole('button', { name: household.envelope_name, exact: true })
+        .click()
+      await expect(edit.getByLabel('Name on envelope')).toHaveValue(household.envelope_name)
+      await expectModal(edit, arrow)
+      return arrow
+    }
+
+    // Edit, by the envelope name: closed by Escape, by Close and by Save.
+    let arrow = await openEdit()
+    await page.keyboard.press('Escape')
+    await expectResumed(edit, arjun.id, arrow)
+    arrow = await openEdit()
+    await edit.getByRole('button', { name: 'Close' }).click()
+    await expectResumed(edit, arjun.id, arrow)
+    arrow = await openEdit()
+    await edit.getByRole('button', { name: 'Save' }).click()
+    await expectResumed(edit, arjun.id, arrow)
+
+    // Add, from Set up household: closed by Cancel.
+    arrow = await openContact(priya.id)
+    await locationRow(page).getByRole('button', { name: 'Set up household' }).click()
+    await expect(add.getByRole('button', { name: `Remove ${priya.name}` })).toBeVisible()
+    await expectModal(add, arrow)
+    await add.getByRole('button', { name: 'Cancel' }).click()
+    await expectResumed(add, priya.id, arrow)
+
+    // Add, from the Sending switch: closed by Escape.
+    arrow = await openContact(sol.id)
+    await occasionsRow(page).getByRole('switch').click()
+    await expect(add.getByRole('button', { name: `Remove ${sol.name}` })).toBeVisible()
+    await expectModal(add, arrow)
+    await page.keyboard.press('Escape')
+    await expectResumed(add, sol.id, arrow)
   })
 })

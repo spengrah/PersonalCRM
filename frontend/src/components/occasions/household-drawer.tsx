@@ -17,7 +17,13 @@ import type {
   MailingAddress,
   RelatedContactResponse,
 } from '@/types/generated/contact'
-import { EMPTY_ADDRESS, firstName, memberNames, proposedEnvelopeName } from './household-format'
+import {
+  EMPTY_ADDRESS,
+  firstName,
+  locationCity,
+  memberNames,
+  proposedEnvelopeName,
+} from './household-format'
 import { MailingAddressFields } from './mailing-address-fields'
 
 export interface Member {
@@ -153,6 +159,21 @@ function HouseholdBody({
     )
   }
   return <HouseholdForm initial={initial} {...formProps} />
+}
+
+// What Save does when the editor was opened from the Sending switch. Joining
+// names the contact only while the contact is still among the members.
+function sendingNote(
+  contact: Member,
+  members: Member[],
+  joinPending: boolean,
+  sendingYear: number | undefined
+): string {
+  if (!joinPending)
+    return `Opened from Sending: saving creates this household, Sending in ${sendingYear}. Cancel creates nothing.`
+  if (members.some(m => m.contact_id === contact.contact_id))
+    return `Opened from Sending: saving adds ${firstName(contact.full_name)} to this household and marks it Sending in ${sendingYear}.`
+  return `Opened from Sending: saving marks this household Sending in ${sendingYear}.`
 }
 
 interface HouseholdFormProps {
@@ -431,7 +452,7 @@ function HouseholdForm({
                     className="min-h-11 sm:min-h-0"
                     onClick={() => setKeptLocations([...keptLocations, s.contact_id])}
                   >
-                    Keep {s.location.split(',')[0]}
+                    Keep {locationCity(s.location)}
                   </Button>
                 </div>
               </div>
@@ -477,9 +498,7 @@ function HouseholdForm({
       </div>
       {contact && savesSending && (
         <p className="border-t border-gray-200 bg-blue-50 px-5 py-3 text-sm text-blue-900">
-          {joinPending
-            ? `Opened from Sending: saving adds ${firstName(contact.full_name)} to this household and marks it Sending in ${sendingYear}.`
-            : `Opened from Sending: saving creates this household, Sending in ${sendingYear}. Cancel creates nothing.`}
+          {sendingNote(contact, members, joinPending, sendingYear)}
         </p>
       )}
       {save.error && (

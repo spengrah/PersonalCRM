@@ -63,12 +63,12 @@ func init() {
 		},
 	})
 
-	// A couple whose address will contradict theo's Location, and a contact
-	// with no Location and no household.
+	// A couple whose address will contradict theo's street-form Location, and
+	// a contact with no Location and no household.
 	Register(Declaration{
 		Behavior: "OCC-024",
 		Entities: []Entity{
-			Contact("theo", Location("Denver, CO")),
+			Contact("theo", Location("123 Example St, Denver, CO")),
 			Contact("ana"),
 			Contact("priya"),
 		},
@@ -91,7 +91,7 @@ func init() {
 	Register(Declaration{
 		Behavior: "OCC-026",
 		Entities: []Entity{
-			Contact("arjun", Location("Denver, CO")),
+			Contact("arjun", Location("12 Example Rd, Denver, CO")),
 			Contact("meera"),
 			Contact("priya"),
 			Contact("sol"),
