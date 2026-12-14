@@ -21,6 +21,22 @@ const tablist = (page: Page) => page.getByRole('tablist', { name: 'Settings' })
 const tab = (page: Page, label: string) => tablist(page).getByRole('tab', { name: label })
 const panel = (page: Page) => page.getByRole('tabpanel')
 
+// One element only each tab's own section renders, whatever the provider's state.
+const SECTION_MARKERS: Record<TabKey, (page: Page) => ReturnType<Page['getByRole']>> = {
+  google: page => page.getByRole('region', { name: 'Google Accounts' }),
+  todoist: page => page.getByRole('region', { name: 'Todoist' }),
+  telegram: page => page.getByRole('region', { name: 'Telegram' }),
+  whatsapp: page => page.getByRole('region', { name: 'WhatsApp' }),
+  mac: page => page.getByRole('button', { name: 'Pair new Mac' }),
+  system: page => page.getByRole('region', { name: 'System Information' }),
+}
+
+async function expectOnlySection(page: Page, key: TabKey) {
+  for (const other of TABS) {
+    if (other.key !== key) await expect(SECTION_MARKERS[other.key](page)).toHaveCount(0)
+  }
+}
+
 // What each tab's own content shows once it has rendered, whatever the provider's state.
 async function expectTabContent(page: Page, key: TabKey) {
   const content = panel(page)
@@ -40,6 +56,10 @@ async function expectTabContent(page: Page, key: TabKey) {
     case 'mac':
       await expect(content.getByRole('button', { name: 'Pair new Mac' })).toBeVisible()
       await expect(content.getByRole('button', { name: 'Refresh' })).toBeVisible()
+      // The host list: its empty state, or a row per paired host.
+      await expect(
+        content.getByText('No Mac hosts paired').or(content.getByTestId('mac-host-row').first())
+      ).toBeVisible()
       return
     case 'system':
       await expect(content.getByRole('heading', { level: 2 })).toHaveText([
@@ -52,8 +72,8 @@ async function expectTabContent(page: Page, key: TabKey) {
 }
 
 test.describe('Settings tabs @area:settings', () => {
-  // spec: SET-038.six-tabs-in-order, SET-038.tab-query-addresses-tab, SET-038.each-tab-holds-its-section
-  test('each tab has its own address and holds its section', async ({ page }) => {
+  // spec: SET-038.six-tabs-in-order, SET-038.tab-query-addresses-tab, SET-038.each-tab-holds-its-section, SET-038.only-selected-tab-renders
+  test('each tab has its own address and holds only its section', async ({ page }) => {
     await page.goto('/settings')
 
     await expect(tablist(page).getByRole('tab')).toHaveText(TABS.map(t => t.label))
@@ -67,6 +87,7 @@ test.describe('Settings tabs @area:settings', () => {
       await expect(tablist(page).getByRole('tab', { selected: true })).toHaveCount(1)
       await expect(panel(page)).toHaveAccessibleName(label)
       await expectTabContent(page, key)
+      await expectOnlySection(page, key)
     }
   })
 
@@ -109,10 +130,7 @@ test.describe('Settings tabs @area:settings', () => {
     await page.goto('/settings?tab=system')
     await expectTabContent(page, 'system')
 
-    for (const name of ['Google Accounts', 'Todoist', 'Telegram', 'WhatsApp']) {
-      await expect(page.getByRole('region', { name })).toHaveCount(0)
-    }
-    await expect(page.getByRole('button', { name: 'Pair new Mac' })).toHaveCount(0)
+    await expectOnlySection(page, 'system')
     expect(fetched).toEqual([])
   })
 
@@ -178,9 +196,17 @@ test.describe('Settings tabs @area:settings', () => {
       }
 
       // Scroll offsets are whole pixels while tab edges are not, so allow a pixel of slack.
-      const selected = (await tab(page, 'Data & System').boundingBox())!
-      expect(selected.x).toBeGreaterThanOrEqual(barBox.x - 1)
-      expect(selected.x + selected.width).toBeLessThanOrEqual(barBox.x + barBox.width + 1)
+      const inView = async (label: string) => {
+        const box = (await tab(page, label).boundingBox())!
+        return box.x >= barBox.x - 1 && box.x + box.width <= barBox.x + barBox.width + 1
+      }
+      expect(await inView('Data & System')).toBe(true)
+      expect(await inView('Google')).toBe(false)
+
+      // The user can scroll the bar back to the first tab.
+      await bar.hover()
+      await page.mouse.wheel(-barBox.width * 2, 0)
+      await expect.poll(() => inView('Google')).toBe(true)
     })
   })
 })

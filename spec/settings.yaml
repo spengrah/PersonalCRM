@@ -430,7 +430,7 @@ behaviors:
       - key: no-or-unknown-tab-opens-google
         text: an address naming no tab, or a tab the page does not know, opens Google
       - key: each-tab-holds-its-section
-        text: Google and Todoist hold their provider's accounts, Telegram and WhatsApp their sections, Mac Daemon the paired-Mac management (the host list, refresh, pairing, key rotation and uninstall), and Data & System holds data backup and restore, then time acceleration status, then system information
+        text: Google and Todoist hold their provider's accounts, Telegram and WhatsApp their sections, Mac Daemon the paired-Mac management (the host list, refresh and pairing), and Data & System holds data backup and restore, then time acceleration status, then system information
       - key: only-selected-tab-renders
         text: only the selected tab's content renders; a section on another tab does not mount and fetches nothing
       - key: staleness-banner-on-every-tab

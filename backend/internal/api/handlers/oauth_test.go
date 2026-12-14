@@ -302,6 +302,8 @@ func TestGoogleCallback(t *testing.T) {
 		location := w.Header().Get("Location")
 		assert.Contains(t, location, "/settings?auth=success")
 		assert.Contains(t, location, "provider=google")
+		// spec: SET-004.redirect-lands-on-provider-tab
+		assertLandsOnProviderTab(t, w, "google")
 	})
 
 	t.Run("invokes email and gchat reconcilers on valid exchange", func(t *testing.T) {
@@ -490,7 +492,7 @@ func TestGoogleCallback_AlreadyUsedStateAbortsBeforeExchange(t *testing.T) {
 
 func TestGoogleCallback_FailureRedirectsIncludeProvider(t *testing.T) {
 	t.Run("provider error carries provider name", func(t *testing.T) {
-		// spec: SET-004.failure-carries-outcome-error
+		// spec: SET-004.failure-carries-outcome-error, SET-004.redirect-lands-on-provider-tab
 		mock := &MockOAuthService{}
 		handler := NewOAuthHandler(mock, "http://localhost:3000")
 
@@ -505,10 +507,11 @@ func TestGoogleCallback_FailureRedirectsIncludeProvider(t *testing.T) {
 		assert.Contains(t, location, "auth=error")
 		assert.Contains(t, location, "provider=google")
 		assert.Contains(t, location, "message=access_denied")
+		assertLandsOnProviderTab(t, w, "google")
 	})
 
 	t.Run("invalid state carries provider name", func(t *testing.T) {
-		// spec: SET-004.failure-carries-outcome-error
+		// spec: SET-004.failure-carries-outcome-error, SET-004.redirect-lands-on-provider-tab
 		mock := &MockOAuthService{}
 		handler := NewOAuthHandler(mock, "http://localhost:3000")
 
@@ -523,10 +526,11 @@ func TestGoogleCallback_FailureRedirectsIncludeProvider(t *testing.T) {
 		assert.Contains(t, location, "auth=error")
 		assert.Contains(t, location, "provider=google")
 		assert.Contains(t, location, "message=invalid_state")
+		assertLandsOnProviderTab(t, w, "google")
 	})
 
 	t.Run("exchange failure carries provider name", func(t *testing.T) {
-		// spec: SET-004.failure-carries-outcome-error
+		// spec: SET-004.failure-carries-outcome-error, SET-004.redirect-lands-on-provider-tab
 		mock := &MockOAuthService{
 			ExchangeCodeFunc: func(ctx context.Context, code string) (*repository.OAuthCredentialStatus, error) {
 				return nil, errors.New("exchange failed")
@@ -548,60 +552,18 @@ func TestGoogleCallback_FailureRedirectsIncludeProvider(t *testing.T) {
 		assert.Contains(t, location, "auth=error")
 		assert.Contains(t, location, "provider=google")
 		assert.Contains(t, location, "message=exchange_failed")
+		assertLandsOnProviderTab(t, w, "google")
 	})
 }
 
-// spec: SET-004.redirect-lands-on-provider-tab
-// Every outcome of both callbacks, success and each failure, redirects to the settings
-// page addressed to the provider's own tab.
-func TestOAuthCallbacks_EveryOutcomeLandsOnProviderTab(t *testing.T) {
-	exchangeFails := func(ctx context.Context, code string) (*repository.OAuthCredentialStatus, error) {
-		return nil, errors.New("exchange failed")
-	}
-	exchangeSucceeds := func(ctx context.Context, code string) (*repository.OAuthCredentialStatus, error) {
-		return &repository.OAuthCredentialStatus{ID: uuid.New(), AccountID: "test-user"}, nil
-	}
-	outcomes := []struct {
-		name      string
-		query     func(state string) string
-		exchange  func(ctx context.Context, code string) (*repository.OAuthCredentialStatus, error)
-		wantAuth  string
-		wantError string
-	}{
-		{"provider error", func(string) string { return "error=access_denied" }, nil, "error", "access_denied"},
-		{"invalid state", func(string) string { return "code=authcode&state=never-stored" }, nil, "error", "invalid_state"},
-		{"exchange failure", func(state string) string { return "code=authcode&state=" + state }, exchangeFails, "error", "exchange_failed"},
-		{"success", func(state string) string { return "code=authcode&state=" + state }, exchangeSucceeds, "success", ""},
-	}
-
-	for _, provider := range []string{"google", "todoist"} {
-		for _, outcome := range outcomes {
-			t.Run(provider+" "+outcome.name, func(t *testing.T) {
-				handler := NewOAuthHandler(&MockOAuthService{ExchangeCodeFunc: outcome.exchange}, "http://localhost:3000")
-				handler.SetTodoistOAuth(&MockTodoistOAuthService{ExchangeCodeFunc: outcome.exchange})
-				state := "tab-state-" + uuid.New().String()[:8]
-				handler.storeState(state)
-
-				w := httptest.NewRecorder()
-				c, _ := gin.CreateTestContext(w)
-				c.Request = httptest.NewRequest("GET", "/auth/"+provider+"/callback?"+outcome.query(state), nil)
-				if provider == "google" {
-					handler.GoogleCallback(c)
-				} else {
-					handler.TodoistCallback(c)
-				}
-
-				require.Equal(t, http.StatusFound, w.Code)
-				location, err := url.Parse(w.Header().Get("Location"))
-				require.NoError(t, err)
-				assert.Equal(t, "/settings", location.Path)
-				assert.Equal(t, provider, location.Query().Get("tab"), "the redirect must open the provider's tab")
-				assert.Equal(t, provider, location.Query().Get("provider"))
-				assert.Equal(t, outcome.wantAuth, location.Query().Get("auth"))
-				assert.Equal(t, outcome.wantError, location.Query().Get("message"))
-			})
-		}
-	}
+// assertLandsOnProviderTab asserts a callback redirect addresses the settings page's tab
+// for the provider.
+func assertLandsOnProviderTab(t *testing.T, w *httptest.ResponseRecorder, provider string) {
+	t.Helper()
+	location, err := url.Parse(w.Header().Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, "/settings", location.Path)
+	assert.Equal(t, provider, location.Query().Get("tab"), "the redirect must open the provider's tab")
 }
 
 // spec: SET-004.redirect-params-url-encoded
@@ -1150,7 +1112,7 @@ func TestOAuthCallbackRedirect_BodyIsEmpty(t *testing.T) {
 	})
 }
 
-// spec: SET-004.response-redirect-back-settings
+// spec: SET-004.response-redirect-back-settings, SET-004.redirect-lands-on-provider-tab
 // Twin of the Google redirect-shape assertions: every TodoistCallback
 // outcome must redirect to the settings surface carrying the matching
 // outcome and provider name.
@@ -1170,6 +1132,7 @@ func TestTodoistCallback_RedirectShape(t *testing.T) {
 		assert.Contains(t, location, "/settings?auth=error")
 		assert.Contains(t, location, "provider=todoist")
 		assert.Contains(t, location, "message=access_denied")
+		assertLandsOnProviderTab(t, w, "todoist")
 	})
 
 	t.Run("invalid state", func(t *testing.T) {
@@ -1187,6 +1150,7 @@ func TestTodoistCallback_RedirectShape(t *testing.T) {
 		assert.Contains(t, location, "/settings?auth=error")
 		assert.Contains(t, location, "provider=todoist")
 		assert.Contains(t, location, "message=invalid_state")
+		assertLandsOnProviderTab(t, w, "todoist")
 	})
 
 	t.Run("exchange failure", func(t *testing.T) {
@@ -1212,10 +1176,11 @@ func TestTodoistCallback_RedirectShape(t *testing.T) {
 		assert.Contains(t, location, "/settings?auth=error")
 		assert.Contains(t, location, "provider=todoist")
 		assert.Contains(t, location, "message=exchange_failed")
+		assertLandsOnProviderTab(t, w, "todoist")
 	})
 }
 
-// spec: SET-004.success-carries-outcome-success
+// spec: SET-004.success-carries-outcome-success, SET-004.redirect-lands-on-provider-tab
 // Twin of TestGoogleCallback's "redirects to success on valid exchange":
 // a successful Todoist exchange redirects with auth=success and
 // provider=todoist.
@@ -1246,6 +1211,7 @@ func TestTodoistCallback_SuccessRedirectIncludesProvider(t *testing.T) {
 	location := w.Header().Get("Location")
 	assert.Contains(t, location, "/settings?auth=success")
 	assert.Contains(t, location, "provider=todoist")
+	assertLandsOnProviderTab(t, w, "todoist")
 }
 
 // spec: SET-008.listing-returns-array-connected
