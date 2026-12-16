@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/health"
+	"personal-crm/backend/tests/zonetest"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -252,4 +253,32 @@ func TestHealthEndpoint_StampedBuildInfo(t *testing.T) {
 	assert.Equal(t, wantVersion, response.Version.Version)
 	assert.Equal(t, wantBuildTime, response.Version.BuildTime)
 	assert.Equal(t, wantGitCommit, response.Version.GitCommit)
+}
+
+// TestHealthEndpoint_Timezone runs TestHealthEndpoint_TimezoneInZone with TZ
+// set to a zone name, as the backend image sets it.
+func TestHealthEndpoint_Timezone(t *testing.T) {
+	t.Parallel()
+	zonetest.InZone(t, "TestHealthEndpoint_TimezoneInZone", "America/Chicago")
+}
+
+// TestHealthEndpoint_TimezoneInZone is TestHealthEndpoint_Timezone's check in
+// a child process: /health names the zone TZ gave the process.
+func TestHealthEndpoint_TimezoneInZone(t *testing.T) {
+	zone := zonetest.Zone(t)
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/health", health.NewHealthChecker(&mockDatabaseChecker{}, 5*time.Second, health.Deps{}).Handler)
+
+	req, err := http.NewRequest("GET", "/health", nil)
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	var response health.HealthResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	require.NotNil(t, response.System)
+	// spec: CAD-062.health-names-zone
+	assert.Equal(t, zone.String(), response.System.Timezone)
 }

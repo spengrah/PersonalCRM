@@ -58,7 +58,9 @@ behaviors:
         text: a stored date, such as contact_by or awaiting_reply_until, reads as the same calendar date whatever the timezone's offset from UTC
       - key: days-overdue-counts-calendar-days
         text: days overdue is the number of calendar days from contact_by to today, also across a daylight-saving change
-    notes: Staging and production read calendar days in America/Chicago, which TZ in infra/images/backend.Dockerfile sets; a development machine or CI reads them in its own timezone. Migration 114 moved manual interactions stored at 00:00 UTC for a date-only entry to 00:00 America/Chicago that date (MCP-018.date-only-local-day).
+      - key: health-names-zone
+        text: the system block of /health names the timezone the CRM reads calendar days in
+    notes: Staging and production read calendar days in the zone TZ names in infra/images/backend.Dockerfile, the one place it is named; a development machine or CI reads them in its own timezone. Before the image set TZ the CRM read them in UTC; migration 114 moved manual interactions stored at 00:00 UTC for a date-only entry to 00:00 that date in the new zone (MCP-018.date-only-local-day).
     provenance: [cadence.Today, cadence.CalendarDate, cadence.IsContactByOverdue, cadence.GetContactByOverdueDays, infra/images/backend.Dockerfile]
 
   - id: CAD-004

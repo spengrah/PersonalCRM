@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
+	"personal-crm/backend/internal/cadence"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/gin-gonic/gin"
@@ -148,8 +149,11 @@ type VersionInfo struct {
 
 // SystemInfo contains system runtime information
 type SystemInfo struct {
-	Uptime       string `json:"uptime"`
-	GoVersion    string `json:"go_version"`
+	Uptime    string `json:"uptime"`
+	GoVersion string `json:"go_version"`
+	// Timezone names the timezone the CRM reads calendar days in, so an
+	// operator can confirm after a deploy that the image's TZ took effect.
+	Timezone     string `json:"timezone"`
 	NumGoroutine int    `json:"num_goroutine"`
 	MemoryAlloc  string `json:"memory_alloc_mb"`
 }
@@ -447,6 +451,7 @@ func (h *HealthChecker) getSystemInfo() *SystemInfo {
 	return &SystemInfo{
 		Uptime:       uptime.Round(time.Second).String(),
 		GoVersion:    runtime.Version(),
+		Timezone:     cadence.ZoneName(accelerated.GetCurrentTime()),
 		NumGoroutine: runtime.NumGoroutine(),
 		MemoryAlloc:  formatMemoryMB(m.Alloc),
 	}

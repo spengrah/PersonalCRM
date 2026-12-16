@@ -11,6 +11,17 @@ func IsTestingMode() bool {
 	return env == "test" || env == "testing"
 }
 
+// ZoneName names the timezone the CRM reads calendar days in, time.Local:
+// its IANA name when TZ set it, else its abbreviation at now, since a zone
+// read from the system's /etc/localtime has no name.
+func ZoneName(now time.Time) string {
+	if name := time.Local.String(); name != "Local" {
+		return name
+	}
+	abbreviation, _ := now.In(time.Local).Zone()
+	return abbreviation
+}
+
 // DateOnly truncates a timestamp to a date in server timezone (time.Local).
 // It takes an instant, such as an interaction's time or now. A DATE column's
 // value (contact_by, awaiting_reply_until) decodes as UTC midnight, which a
