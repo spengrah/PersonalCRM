@@ -514,32 +514,32 @@ func (q *Queries) HardDeleteInteractionsBySourceRefPrefix(ctx context.Context, a
 	return err
 }
 
-const HasResponseAfter = `-- name: HasResponseAfter :one
+const HasParticipationAfter = `-- name: HasParticipationAfter :one
 SELECT EXISTS (
     SELECT 1 FROM effective_participation
     WHERE contact_id = $1
-      AND direction IN ('inbound', 'mutual')
       AND occurred_at > $2::timestamptz
     LIMIT 1
-) AS has_response
+) AS has_later
 `
 
-type HasResponseAfterParams struct {
+type HasParticipationAfterParams struct {
 	ContactID  uuid.UUID `json:"contact_id"`
 	OutreachAt time.Time `json:"outreach_at"`
 }
 
-// Returns TRUE if any later inbound/mutual effective participation exists for
-// the contact after the given outreach time. Used by the FollowUpManager's
-// out-of-order guard: an outbound event arriving after a response has
-// already landed must not produce a stale follow-up.
-// Reads effective participation (migration 089), so a response a correction
-// removed is no response, and a merged participation answers as one.
-func (q *Queries) HasResponseAfter(ctx context.Context, arg HasResponseAfterParams) (bool, error) {
-	row := q.db.QueryRow(ctx, HasResponseAfter, arg.ContactID, arg.OutreachAt)
-	var has_response bool
-	err := row.Scan(&has_response)
-	return has_response, err
+// Returns TRUE if any effective participation of the contact, in any
+// direction, is later than the given outreach time. Used by the
+// FollowUpManager's out-of-order guard (CAD-012): an outbound opens or
+// refreshes a follow-up only when it is the contact's latest outbound and no
+// response is later, so a later outbound, inbound or mutual each refuse it.
+// Reads effective participation (migration 089), so a participation a
+// correction removed does not count, and a merged participation counts once.
+func (q *Queries) HasParticipationAfter(ctx context.Context, arg HasParticipationAfterParams) (bool, error) {
+	row := q.db.QueryRow(ctx, HasParticipationAfter, arg.ContactID, arg.OutreachAt)
+	var has_later bool
+	err := row.Scan(&has_later)
+	return has_later, err
 }
 
 const InteractionRecordingSuppressedFollowUp = `-- name: InteractionRecordingSuppressedFollowUp :one

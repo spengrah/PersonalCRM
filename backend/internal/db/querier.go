@@ -1243,13 +1243,14 @@ type Querier interface {
 	// Whether a judgment of the thread with the cut-off made a clearing decision
 	// of the commitment's message.
 	HasJudgmentClearing(ctx context.Context, arg HasJudgmentClearingParams) (bool, error)
-	// Returns TRUE if any later inbound/mutual effective participation exists for
-	// the contact after the given outreach time. Used by the FollowUpManager's
-	// out-of-order guard: an outbound event arriving after a response has
-	// already landed must not produce a stale follow-up.
-	// Reads effective participation (migration 089), so a response a correction
-	// removed is no response, and a merged participation answers as one.
-	HasResponseAfter(ctx context.Context, arg HasResponseAfterParams) (bool, error)
+	// Returns TRUE if any effective participation of the contact, in any
+	// direction, is later than the given outreach time. Used by the
+	// FollowUpManager's out-of-order guard (CAD-012): an outbound opens or
+	// refreshes a follow-up only when it is the contact's latest outbound and no
+	// response is later, so a later outbound, inbound or mutual each refuse it.
+	// Reads effective participation (migration 089), so a participation a
+	// correction removed does not count, and a merged participation counts once.
+	HasParticipationAfter(ctx context.Context, arg HasParticipationAfterParams) (bool, error)
 	IgnoreExternalContact(ctx context.Context, id uuid.UUID) error
 	// Assertion store queries (graph foundation).
 	//
@@ -3611,7 +3612,7 @@ type Querier interface {
 	// Knowledge-cache sole-writer: refreshes the derived birthday cache column
 	// from the current-accepted birthday fact (NULL when no current value).
 	UpdateContactBirthdayCache(ctx context.Context, arg UpdateContactBirthdayCacheParams) error
-	// Forward-only cadence write (spec §3.4.2). The cadence timestamps, dates,
+	// Forward-only cadence write (CAD-063). The cadence timestamps, dates,
 	// contact_by and awaiting_reply_until update only when their apply-flag is
 	// true AND the new value strictly exceeds the existing value (or it is NULL).
 	//
@@ -3626,11 +3627,11 @@ type Querier interface {
 	// apply_clear_skip_state clears the three skip-state columns (CAD-045: skip
 	// state has one setter and every other writer of the clock clears it).
 	UpdateContactCadenceForward(ctx context.Context, arg UpdateContactCadenceForwardParams) error
-	// Manual-source branch (spec §3.4.2 "manual-source exception"): user
-	// correction — any passed-in value replaces the existing one
-	// unconditionally. Apply-flags still gate which columns are touched
-	// (e.g., a manual outbound still shouldn't bump last_contacted per
-	// direction rules, and awaiting_reply_until is assigned only when its flag is set).
+	// Unconditional branch: any passed-in value replaces the existing one, so a
+	// writer that decides a value (a cadence edit, the end of an awaiting-reply
+	// wait, the correction recompute) can clear or move a column back. No
+	// interaction's recording takes it (CAD-063). Apply-flags still gate which
+	// columns are touched.
 	//
 	// last_interaction_at is gated by its OWN apply flag
 	// (apply_last_interaction_at); see UpdateContactCadenceForward above

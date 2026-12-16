@@ -63,7 +63,7 @@ func TestLogInteraction(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		// A backdated manual entry, which moves the timestamps back.
+		// A backdated manual entry, which moves no timestamp back.
 		_, err := f.h.ManualInteractionHandler().Run(f.ctx, gui.ID, repository.InteractionDirectionInbound, earlier, "a call")
 		require.NoError(t, err)
 		f.OK(t, "log_interaction", logArgs(agent.ID, uuid.NewString(), `"direction":"inbound","occurred_at":"`+earlier.Format(time.RFC3339)+`","description":"a call"`), &struct{}{})
@@ -143,6 +143,57 @@ func TestLogInteraction(t *testing.T) {
 		assert.Equal(t, "replayed", f.LastCall(t).Outcome)
 		assert.Len(t, f.interactions(t, c.ID), 1)
 	})
+}
+
+// TestLogInteractionBackdatedMovesNothingBack observes a contact with a later
+// inbound and outbound email getting a backdated manual entry, mutual and then
+// outbound, through the Log Interaction modal's path and through
+// log_interaction. None of its timestamps, its contact_by or its awaiting-reply
+// expiry moves back.
+func TestLogInteractionBackdatedMovesNothingBack(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	paths := []struct {
+		name string
+		log  func(t *testing.T, contactID uuid.UUID, direction string, at time.Time)
+	}{
+		{"the Log Interaction modal's path", func(t *testing.T, contactID uuid.UUID, direction string, at time.Time) {
+			_, err := f.h.ManualInteractionHandler().Run(f.ctx, contactID, direction, at, "lunch")
+			require.NoError(t, err)
+		}},
+		{"log_interaction", func(t *testing.T, contactID uuid.UUID, direction string, at time.Time) {
+			f.OK(t, "log_interaction", logArgs(contactID, uuid.NewString(), `"direction":"`+direction+`","occurred_at":"`+at.Format(time.RFC3339)+`","description":"lunch"`), &struct{}{})
+		}},
+	}
+	for _, path := range paths {
+		t.Run(path.name, func(t *testing.T) {
+			// spec: CAD-063.column-advances-only-when-later, CAD-063.contact-by-not-moved-back, CAD-063.awaiting-reply-not-moved-back
+			// spec: MCP-018.cadence-and-follow-up
+			c, spec := f.seed(t, factory.WithEmail(), factory.WithCadence("monthly"))
+			gen := f.h.Generator()
+			_, err := f.h.ReplayGmail(f.ctx, c.ID, gen.GmailMessage(spec, factory.MatchSeeded))
+			require.NoError(t, err)
+			_, err = f.h.ReplayGmail(f.ctx, c.ID, gen.GmailMessage(spec, factory.MatchSeeded, factory.WithOutbound()))
+			require.NoError(t, err)
+			before, err := f.h.ContactService().GetContact(f.ctx, c.ID)
+			require.NoError(t, err)
+			require.NotNil(t, before.LastContacted)
+			require.NotNil(t, before.LastInteractionAt)
+			require.NotNil(t, before.LastResponseAt)
+			require.NotNil(t, before.LastOutreachAt)
+			require.NotNil(t, before.ContactBy)
+			require.NotNil(t, before.AwaitingReplyUntil)
+
+			backdated := before.LastContacted.Add(-48 * time.Hour).Truncate(time.Second)
+			path.log(t, c.ID, repository.InteractionDirectionMutual, backdated)
+			path.log(t, c.ID, repository.InteractionDirectionOutbound, backdated.Add(time.Hour))
+
+			after, err := f.h.ContactService().GetContact(f.ctx, c.ID)
+			require.NoError(t, err)
+			assert.Equal(t, repository.ContactCadenceFieldsFromContact(before), repository.ContactCadenceFieldsFromContact(after))
+			assert.Equal(t, before.LastInteractionAt, after.LastInteractionAt)
+		})
+	}
 }
 
 // TestLogInteractionDateOnly observes a date-only occurred_at falling on that

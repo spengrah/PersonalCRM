@@ -79,18 +79,18 @@ func TestInteractionCorrection_RecomputesCadence(t *testing.T) {
 		require.Equal(t, e.fields(t, twin), got, "contact_by derives from the contact's creation")
 	})
 
-	t.Run("a manual entry backdated before a later automatic participation keeps its last_contacted", func(t *testing.T) {
+	t.Run("a manual entry backdated before a later automatic participation sets no column back, before or after the correction", func(t *testing.T) {
 		// spec: CAD-047.recording-order-kept
 		a := e.contact(t, "monthly")
 		removed := e.call(t, a, e.ref("call"), repository.InteractionDirectionInbound, e.at(-10))
 		e.call(t, a, e.ref("call"), repository.InteractionDirectionInbound, e.at(5))
 		e.record(t, a, repository.InteractionSourceManual, "", repository.InteractionDirectionInbound, e.at(2))
 		before := e.fields(t, a)
-		require.Equal(t, rfc3339(e.at(2)), *before.LastContacted, "the manual entry set last_contacted back")
+		require.Equal(t, rfc3339(e.at(5)), *before.LastContacted, "the manual entry leaves last_contacted at the later participation")
 
 		e.remove(t, removed, removalBody(service.RemovalReasonDidNotHappen, a))
 
-		require.Equal(t, before.LastContacted, e.fields(t, a).LastContacted)
+		require.Equal(t, before, e.fields(t, a))
 	})
 
 	t.Run("an automatic extension recorded after a backdated manual entry keeps last_contacted at the extension's time", func(t *testing.T) {

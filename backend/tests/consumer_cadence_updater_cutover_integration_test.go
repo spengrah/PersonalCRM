@@ -4,7 +4,7 @@
 //
 // Coverage matrix:
 //   - ApplyInteraction direction branches against a live DB (forward-only
-//     for outbound/inbound/mutual, unconditional for manual)
+//     for every source, a manual entry included)
 //   - BulkApply preserves forward-max semantics on merge
 //   - ApplyContactByOverride can clear or back-date contact_by for user
 //     cadence-preference edits (unconditional branch)
@@ -102,72 +102,44 @@ func TestIntegration_CadenceUpdater_ApplyInteraction_Outbound_LiveDB(t *testing.
 }
 
 // TestIntegration_CadenceUpdater_ApplyInteraction_Mutual_ForwardOnly verifies
-// an older mutual ApplyInteraction cannot regress a newer last_contacted.
+// an older mutual ApplyInteraction cannot regress a newer last_contacted,
+// from a synced source or a manual entry.
 func TestIntegration_CadenceUpdater_ApplyInteraction_Mutual_ForwardOnly(t *testing.T) {
 	testsupport.RequireDatabase(t)
 	t.Parallel()
 	database, cleanup := newCadenceUpdaterTestDB(t)
-	defer cleanup()
-	ctx := context.WithoutCancel(t.Context())
-	cad := "weekly"
-	newer := time.Date(2026, 3, 15, 12, 0, 0, 0, time.UTC)
-	gen, _ := migrationGenerator(t)
-	contactRepo := repository.NewContactRepository(database.Queries)
-	contact, err := contactRepo.CreateContact(ctx, repository.CreateContactRequest{
-		FullName: gen.Prefix() + "Cadence Forward Only", Cadence: &cad, LastContacted: &newer,
-	})
-	require.NoError(t, err)
-	defer func() { _ = contactRepo.HardDeleteContact(ctx, contact.ID) }()
+	t.Cleanup(cleanup)
+	for _, source := range []string{repository.InteractionSourceGCal, repository.InteractionSourceManual} {
+		t.Run(source, func(t *testing.T) {
+			// spec: CAD-063.column-advances-only-when-later
+			t.Parallel()
+			ctx := context.WithoutCancel(t.Context())
+			cad := "weekly"
+			newer := time.Date(2026, 3, 15, 12, 0, 0, 0, time.UTC)
+			gen, _ := migrationGenerator(t)
+			contactRepo := repository.NewContactRepository(database.Queries)
+			contact, err := contactRepo.CreateContact(ctx, repository.CreateContactRequest{
+				FullName: gen.Prefix() + "Cadence Forward Only", Cadence: &cad, LastContacted: &newer,
+			})
+			require.NoError(t, err)
+			defer func() { _ = contactRepo.HardDeleteContact(ctx, contact.ID) }()
 
-	cu, _ := newCadenceUpdaterForTest(t, database, consumer.CadenceModeCutover)
-	older := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
-	applyInTx(t, database, func(tx pgx.Tx) error {
-		return cu.ApplyInteraction(ctx, tx, repository.ApplyInteractionRequest{
-			ContactID:  contact.ID,
-			Direction:  repository.InteractionDirectionMutual,
-			Source:     repository.InteractionSourceGCal,
-			OccurredAt: older,
+			cu, _ := newCadenceUpdaterForTest(t, database, consumer.CadenceModeCutover)
+			older := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+			applyInTx(t, database, func(tx pgx.Tx) error {
+				return cu.ApplyInteraction(ctx, tx, repository.ApplyInteractionRequest{
+					ContactID:  contact.ID,
+					Direction:  repository.InteractionDirectionMutual,
+					Source:     source,
+					OccurredAt: older,
+				})
+			})
+
+			got, err := contactRepo.GetContact(ctx, contact.ID)
+			require.NoError(t, err)
+			assert.Equal(t, newer.UTC(), got.LastContacted.UTC(), "forward-only branch must NOT regress last_contacted")
 		})
-	})
-
-	got, err := contactRepo.GetContact(ctx, contact.ID)
-	require.NoError(t, err)
-	assert.Equal(t, newer.UTC(), got.LastContacted.UTC(), "forward-only branch must NOT regress last_contacted")
-}
-
-// TestIntegration_CadenceUpdater_ApplyInteraction_Manual_UnconditionalBackdate
-// verifies the manual-source unconditional branch CAN backdate
-// last_contacted when the user submits a correction.
-func TestIntegration_CadenceUpdater_ApplyInteraction_Manual_UnconditionalBackdate(t *testing.T) {
-	testsupport.RequireDatabase(t)
-	t.Parallel()
-	database, cleanup := newCadenceUpdaterTestDB(t)
-	defer cleanup()
-	ctx := context.WithoutCancel(t.Context())
-	cad := "weekly"
-	newer := time.Date(2026, 3, 15, 12, 0, 0, 0, time.UTC)
-	gen, _ := migrationGenerator(t)
-	contactRepo := repository.NewContactRepository(database.Queries)
-	contact, err := contactRepo.CreateContact(ctx, repository.CreateContactRequest{
-		FullName: gen.Prefix() + "Cadence Manual Backdate", Cadence: &cad, LastContacted: &newer,
-	})
-	require.NoError(t, err)
-	defer func() { _ = contactRepo.HardDeleteContact(ctx, contact.ID) }()
-
-	cu, _ := newCadenceUpdaterForTest(t, database, consumer.CadenceModeCutover)
-	older := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
-	applyInTx(t, database, func(tx pgx.Tx) error {
-		return cu.ApplyInteraction(ctx, tx, repository.ApplyInteractionRequest{
-			ContactID:  contact.ID,
-			Direction:  repository.InteractionDirectionMutual,
-			Source:     repository.InteractionSourceManual,
-			OccurredAt: older,
-		})
-	})
-
-	got, err := contactRepo.GetContact(ctx, contact.ID)
-	require.NoError(t, err)
-	assert.Equal(t, older.UTC(), got.LastContacted.UTC(), "manual source must overwrite last_contacted unconditionally")
+	}
 }
 
 // TestIntegration_CadenceUpdater_BulkApply_DoesNotBumpLastInteractionAt
@@ -368,8 +340,8 @@ func TestIntegration_CadenceUpdater_HandleEvent_DuplicateClaim_NoOp(t *testing.T
 	applyInTx(t, database, func(tx pgx.Tx) error {
 		return cu.ApplyContactByOverride(ctx, tx, contact.ID, nil) // no-op side effect: overwrite rev
 	})
-	// Force last_contacted forward via a manual-source apply through the
-	// sole writer (the only legitimate way to post-date last_contacted).
+	// Force last_contacted forward via a newer apply through the sole
+	// writer.
 	applyInTx(t, database, func(tx pgx.Tx) error {
 		return cu.ApplyInteraction(ctx, tx, repository.ApplyInteractionRequest{
 			ContactID:  contact.ID,

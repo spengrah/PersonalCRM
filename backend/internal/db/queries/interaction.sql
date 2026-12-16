@@ -193,20 +193,20 @@ WHERE id = sqlc.arg(id)
   AND deleted_at IS NULL
 RETURNING *;
 
--- name: HasResponseAfter :one
--- Returns TRUE if any later inbound/mutual effective participation exists for
--- the contact after the given outreach time. Used by the FollowUpManager's
--- out-of-order guard: an outbound event arriving after a response has
--- already landed must not produce a stale follow-up.
--- Reads effective participation (migration 089), so a response a correction
--- removed is no response, and a merged participation answers as one.
+-- name: HasParticipationAfter :one
+-- Returns TRUE if any effective participation of the contact, in any
+-- direction, is later than the given outreach time. Used by the
+-- FollowUpManager's out-of-order guard (CAD-012): an outbound opens or
+-- refreshes a follow-up only when it is the contact's latest outbound and no
+-- response is later, so a later outbound, inbound or mutual each refuse it.
+-- Reads effective participation (migration 089), so a participation a
+-- correction removed does not count, and a merged participation counts once.
 SELECT EXISTS (
     SELECT 1 FROM effective_participation
     WHERE contact_id = sqlc.arg('contact_id')
-      AND direction IN ('inbound', 'mutual')
       AND occurred_at > sqlc.arg('outreach_at')::timestamptz
     LIMIT 1
-) AS has_response;
+) AS has_later;
 
 -- name: ListSessionAttributedInteractions :many
 -- Returns all live interactions attributed to a specific anarlog session

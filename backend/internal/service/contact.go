@@ -57,8 +57,8 @@ type FollowUpConsumer interface {
 // stays unambiguous.
 type cadenceWriter interface {
 	// ApplyInteraction applies the cadence side-effects of
-	// ExtendInteraction + PromoteInteractionToMutual (direction-conditional,
-	// forward-only for non-manual, unconditional for manual).
+	// ExtendInteraction + PromoteInteractionToMutual (direction-conditional
+	// and forward-only, whatever the source).
 	ApplyInteraction(ctx context.Context, tx pgx.Tx, req repository.ApplyInteractionRequest) error
 	// BulkApply applies per-field forward-max cadence writes for merge.
 	BulkApply(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, fields repository.ContactCadenceFields) error
@@ -1273,9 +1273,8 @@ func (s *ContactService) applyWrittenEffectTx(ctx context.Context, tx pgx.Tx, wr
 // observation by its verdict (ING-040): none when a correction excludes it —
 // the raw observation stays recorded — and otherwise the effect of the
 // contact's effective participation the observation belongs to, at that
-// entry's direction and time, under the observation's own source (a manual
-// observation keeps its unconditional branch). For an uncorrected
-// observation the entry is the observation itself.
+// entry's direction and time, under the observation's own source. For an
+// uncorrected observation the entry is the observation itself.
 //
 // Both writes run inside the caller's tx through the sole writers
 // (CadenceUpdater.ApplyInteraction, FollowUpManager.ApplyInteraction), so

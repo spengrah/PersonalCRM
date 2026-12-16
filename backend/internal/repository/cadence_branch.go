@@ -8,11 +8,14 @@ package repository
 //
 //   - CadenceBranchForward:       forward-only; each cadence column is
 //     updated only if the incoming value is strictly newer than the
-//     existing value. Used by interaction-driven paths (spec §3.4.2).
+//     existing value. Used by every interaction-driven path, whatever the
+//     interaction's source (CAD-063), and by merge (BulkApply).
 //   - CadenceBranchUnconditional: the incoming value is written as-is,
-//     allowing clears and backdates. Used by user-driven cadence edits
-//     (manual source + ApplyContactByOverride) and by manual-source
-//     interaction-driven paths.
+//     allowing clears and backdates. Used by writers that decide a value
+//     rather than record an interaction: user cadence edits
+//     (ApplyContactByOverride), the end of an awaiting-reply wait
+//     (EndAwaitingReplyTx), and the correction recompute
+//     (RecomputeAfterCorrection, and the creation state replayTx starts from).
 const (
 	CadenceBranchForward       = "forward"
 	CadenceBranchUnconditional = "unconditional"

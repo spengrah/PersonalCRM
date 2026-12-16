@@ -241,10 +241,11 @@ func TestRevertOfALoggedConversationAndTheClock(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	now := accelerated.GetCurrentTime().UTC().Truncate(time.Second)
-	// seeded is a monthly contact Spencer last talked with two weeks ago.
+	// seeded is a monthly contact, added two months ago, Spencer last talked
+	// with two weeks ago.
 	seeded := func(t *testing.T) uuid.UUID {
 		t.Helper()
-		c := f.seed(t, factory.WithCadence("monthly"))
+		c := f.seed(t, factory.WithCadence("monthly"), factory.WithCreatedAge(60*24*time.Hour))
 		_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionMutual, now.Add(-14*24*time.Hour), "Lunch")
 		require.NoError(t, err)
 		return c.ID

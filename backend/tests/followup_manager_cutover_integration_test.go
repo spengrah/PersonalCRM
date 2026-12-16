@@ -700,6 +700,129 @@ func TestIntegration_FollowUpManager_InboundClosesFinalizedRow(t *testing.T) {
 	assert.Equal(t, 1, closeN, "inbound on a finalized row must enqueue a close op (post-update state check)")
 }
 
+// recordOutboundRow stores an outbound interaction for the contact without
+// running the follow-up manager on it, so it counts as a participation the
+// guards read and opens no follow-up of its own.
+func (e *followUpIntegrationEnv) recordOutboundRow(t *testing.T, contactID uuid.UUID, at time.Time) {
+	t.Helper()
+	_, err := e.interRepo.CreateInteraction(t.Context(), repository.CreateInteractionRequest{
+		ContactID:  contactID,
+		Source:     repository.InteractionSourceTelegram,
+		OccurredAt: at,
+		Direction:  repository.InteractionDirectionOutbound,
+	})
+	require.NoError(t, err)
+}
+
+// lastDecision is the manager's most recent classification.
+func (e *followUpIntegrationEnv) lastDecision(t *testing.T) consumer.Decision {
+	t.Helper()
+	require.NotEmpty(t, *e.decisions)
+	return (*e.decisions)[len(*e.decisions)-1]
+}
+
+// TestIntegration_FollowUpManager_OlderOutboundLeavesFollowUps records an
+// outbound older than the contact's latest outbound, from a synced source and
+// from a manual entry. It opens no follow-up and leaves a live one's deadline
+// as it was.
+func TestIntegration_FollowUpManager_OlderOutboundLeavesFollowUps(t *testing.T) {
+	t.Parallel()
+	testsupport.RequireDatabase(t)
+	for _, source := range []string{repository.InteractionSourceTelegram, repository.InteractionSourceManual} {
+		t.Run(source, func(t *testing.T) {
+			// spec: CAD-012.not-latest-outbound-out-of-order
+			t.Parallel()
+			env, cleanup := newFollowUpIntegrationEnv(t)
+			t.Cleanup(cleanup)
+			ctx := t.Context()
+			contact := env.seedContact(t, "weekly")
+			latest := accelerated.GetCurrentTime().Add(-time.Hour)
+			env.recordOutboundRow(t, contact.ID, latest)
+
+			env.applyInEventTx(t, env.recordedEnv(t, contact.ID, repository.InteractionDirectionOutbound, source, latest.Add(-48*time.Hour), "weekly"))
+			assert.Equal(t, 0, env.countContactTaskRows(t, contact.ID), "an older outbound opens no follow-up")
+			assert.Equal(t, repository.FollowUpSkipReasonOutOfOrder, env.lastDecision(t).SkipReason)
+
+			env.applyInEventTx(t, env.recordedEnv(t, contact.ID, repository.InteractionDirectionOutbound, repository.InteractionSourceTelegram, latest, "weekly"))
+			opened, err := env.taskRepo.FindPendingFollowUp(ctx, contact.ID)
+			require.NoError(t, err)
+			require.NotNil(t, opened)
+
+			env.applyInEventTx(t, env.recordedEnv(t, contact.ID, repository.InteractionDirectionOutbound, source, latest.Add(-24*time.Hour), "weekly"))
+			got, err := env.taskRepo.FindPendingFollowUp(ctx, contact.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Equal(t, opened.ID, got.ID)
+			assert.Equal(t, opened.Metadata["due_date"], got.Metadata["due_date"], "an older outbound leaves the live follow-up's deadline")
+			assert.Equal(t, 0, env.countOpJobs(t, got.ID, consumerjobs.TaskOpUpdateDeadline))
+			assert.Equal(t, repository.FollowUpSkipReasonOutOfOrder, env.lastDecision(t).SkipReason)
+		})
+	}
+}
+
+// TestIntegration_FollowUpManager_ReplyComparedWithAwaitedOutbound records
+// inbound interactions, from a synced source and from a manual entry, around
+// the outbound a live follow-up awaits. One earlier than that outbound leaves
+// the follow-up open; one later completes it, although a still later outbound
+// is on record.
+func TestIntegration_FollowUpManager_ReplyComparedWithAwaitedOutbound(t *testing.T) {
+	t.Parallel()
+	testsupport.RequireDatabase(t)
+	for _, source := range []string{repository.InteractionSourceTelegram, repository.InteractionSourceManual} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			env, cleanup := newFollowUpIntegrationEnv(t)
+			t.Cleanup(cleanup)
+			ctx := t.Context()
+			contact := env.seedContact(t, "weekly")
+			awaited := accelerated.GetCurrentTime().Add(-4 * time.Hour)
+			env.applyInEventTx(t, env.recordedEnv(t, contact.ID, repository.InteractionDirectionOutbound, repository.InteractionSourceTelegram, awaited, "weekly"))
+			pending, err := env.taskRepo.FindPendingFollowUp(ctx, contact.ID)
+			require.NoError(t, err)
+			require.NotNil(t, pending)
+
+			// spec: CAD-015.earlier-reply-leaves-open
+			env.applyInEventTx(t, env.recordedEnv(t, contact.ID, repository.InteractionDirectionInbound, source, awaited.Add(-time.Hour), "weekly"))
+			got, err := env.taskRepo.GetContactTask(ctx, pending.ID)
+			require.NoError(t, err)
+			assert.Equal(t, repository.ContactTaskStatePendingRemoteCreate, got.State, "a reply earlier than the awaited outbound leaves the follow-up open")
+			assert.Equal(t, repository.FollowUpSkipReasonOutOfOrder, env.lastDecision(t).SkipReason)
+
+			// spec: CAD-015.later-reply-completes
+			env.recordOutboundRow(t, contact.ID, awaited.Add(2*time.Hour))
+			env.applyInEventTx(t, env.recordedEnv(t, contact.ID, repository.InteractionDirectionInbound, source, awaited.Add(time.Hour), "weekly"))
+			got, err = env.taskRepo.GetContactTask(ctx, pending.ID)
+			require.NoError(t, err)
+			assert.Equal(t, repository.ContactTaskStateCompleted, got.State, "a reply later than the awaited outbound completes the follow-up")
+		})
+	}
+}
+
+// TestIntegration_FollowUpManager_ReplyCompletesFollowUpWithoutAwaitedOutbound
+// observes a live follow-up opened before the CRM recorded which outbound it
+// awaits: any inbound completes it.
+func TestIntegration_FollowUpManager_ReplyCompletesFollowUpWithoutAwaitedOutbound(t *testing.T) {
+	// spec: CAD-015.earlier-reply-leaves-open
+	t.Parallel()
+	testsupport.RequireDatabase(t)
+	env, cleanup := newFollowUpIntegrationEnv(t)
+	defer cleanup()
+	ctx := t.Context()
+	contact := env.seedContact(t, "weekly")
+	task, err := env.taskRepo.CreateContactTask(ctx, repository.CreateContactTaskRequest{
+		ContactID: contact.ID, Provider: todoist.SourceName, Kind: contacttask.KindReachOut, Lifecycle: contacttask.LifecycleFollowUpLoop,
+		State: string(repository.ContactTaskStateManaged), ExternalTaskID: "ext-legacy-" + uuid.NewString()[:8],
+		Metadata: map[string]any{"due_date": "2026-01-01"},
+	})
+	require.NoError(t, err)
+
+	env.applyInEventTx(t, env.recordedEnv(t, contact.ID, repository.InteractionDirectionInbound, repository.InteractionSourceManual, accelerated.GetCurrentTime().Add(-30*24*time.Hour), "weekly"))
+
+	got, err := env.taskRepo.GetContactTask(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, repository.ContactTaskStateCompleted, got.State)
+}
+
 // silence "imported and not used" when rivertype isn't directly
 // referenced on some tagged builds.
 var _ rivertype.JobInsertResult

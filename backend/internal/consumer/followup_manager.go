@@ -76,7 +76,7 @@ type contactTaskReader interface {
 // interactionResponseReader is the subset of InteractionRepository the
 // consumer depends on for guard 2 (out-of-order delivery check).
 type interactionResponseReader interface {
-	HasResponseAfterTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, outreachAt time.Time) (bool, error)
+	HasParticipationAfterTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, outreachAt time.Time) (bool, error)
 }
 
 // followUpContactReader reads contact rows inside the caller's tx. Used
@@ -414,14 +414,16 @@ func (h *FollowUpManager) handleOutbound(
 		}
 	}
 
-	// Guard 2: out-of-order delivery. If a later inbound/mutual
-	// interaction is already on record, creating a follow-up now would
-	// be stale.
-	hasResp, err := h.interactionRepo.HasResponseAfterTx(ctx, tx, p.ContactID, p.OccurredAt)
+	// Guard 2: out of order (CAD-012). An outbound opens or refreshes a
+	// follow-up only when it is the contact's latest outbound and no
+	// response is later: a later participation in any direction means a
+	// follow-up for this outbound would be stale, or would move the live
+	// one's deadline back.
+	hasLater, err := h.interactionRepo.HasParticipationAfterTx(ctx, tx, p.ContactID, p.OccurredAt)
 	if err != nil {
-		return fmt.Errorf("has-response check: %w", err)
+		return fmt.Errorf("later-participation check: %w", err)
 	}
-	if hasResp {
+	if hasLater {
 		h.emit(Decision{Action: repository.FollowUpActionSkip, SkipReason: repository.FollowUpSkipReasonOutOfOrder})
 		return nil
 	}
@@ -521,12 +523,13 @@ func (h *FollowUpManager) applyCreate(
 	}
 
 	metadata := map[string]any{
-		"due_date":                deadlineStr,
-		"content":                 content,
-		"marker_json":             string(markerJSON),
-		"project_id":              settings.ProjectID,
-		"label_name":              settings.LabelName,
-		"integration_instance_id": settings.IntegrationInstanceID,
+		metadataKeyAwaitedOutboundAt: p.OccurredAt.UTC().Format(time.RFC3339Nano),
+		"due_date":                   deadlineStr,
+		"content":                    content,
+		"marker_json":                string(markerJSON),
+		"project_id":                 settings.ProjectID,
+		"label_name":                 settings.LabelName,
+		"integration_instance_id":    settings.IntegrationInstanceID,
 	}
 
 	// Wrap the insert in a savepoint so a concurrent-writer collision on
@@ -624,6 +627,7 @@ func (h *FollowUpManager) applyRefresh(
 		metadata = copied
 	}
 	metadata["due_date"] = deadlineStr
+	metadata[metadataKeyAwaitedOutboundAt] = p.OccurredAt.UTC().Format(time.RFC3339Nano)
 	if _, err := h.taskWriter.UpdateContactTaskMetadataTx(ctx, tx, pending.ID, metadata); err != nil {
 		return fmt.Errorf("refresh local metadata: %w", err)
 	}
@@ -647,33 +651,82 @@ func (h *FollowUpManager) applyRefresh(
 	return nil
 }
 
-// handleInboundMutual handles inbound/mutual direction. Finds any
-// pending follow-up; if present, transitions state to 'completed' (in
-// tx) and — under single-owner semantics — enqueues
-// TodoistFollowUpCloseJob only when the row was fully finalized
-// (state='managed' AND external_task_id != ”). When the row is still
-// pending_remote_create the create worker handles the
-// close-while-pending race itself (create-then-close).
+// metadataKeyAwaitedOutboundAt names the follow-up metadata key that holds
+// the time of the outbound the follow-up awaits a reply to (RFC 3339, UTC).
+// applyCreate and applyRefresh write it; handleInboundMutual reads it.
+const metadataKeyAwaitedOutboundAt = "awaited_outbound_at"
+
+// awaitedOutboundAt returns the time of the outbound the follow-up awaits a
+// reply to, and false for a follow-up created before the key was written or
+// one whose value does not parse, which is read as absent.
+func awaitedOutboundAt(task *repository.ContactTask) (time.Time, bool) {
+	raw, ok := task.Metadata[metadataKeyAwaitedOutboundAt].(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		logger.Warn().Err(err).
+			Str("contact_task_id", task.ID.String()).
+			Str("value", raw).
+			Msg("followup_manager: unparseable awaited_outbound_at; reading it as absent")
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+// handleInboundMutual is the event-driven entry to the inbound/mutual
+// branch. An inbound or mutual completes the live follow-up only when it is
+// later than the outbound the follow-up awaits (CAD-015): an earlier one
+// answers nothing that follow-up waits for, so it stays open. A follow-up
+// created before awaited_outbound_at was written is completed by any
+// inbound or mutual.
 func (h *FollowUpManager) handleInboundMutual(
 	ctx context.Context, tx pgx.Tx, p events.InteractionRecordedPayload,
 ) error {
-	return h.applyInboundMutual(ctx, tx, p)
+	pending, err := h.findPendingForComplete(ctx, tx, p.ContactID)
+	if err != nil {
+		return err
+	}
+	if pending == nil {
+		h.emit(Decision{Action: repository.FollowUpActionSkip})
+		return nil
+	}
+	if at, ok := awaitedOutboundAt(pending); ok && !p.OccurredAt.After(at) {
+		h.emit(Decision{Action: repository.FollowUpActionSkip, SkipReason: repository.FollowUpSkipReasonOutOfOrder})
+		return nil
+	}
+	return h.completePending(ctx, tx, pending)
 }
 
-// applyInboundMutual shares the inbound/mutual logic between
-// HandleEvent and ApplyInteraction.
+// applyInboundMutual is ApplyInteraction's inbound/mutual branch, for a
+// promotion to mutual or an extension: it completes any live follow-up.
+// Completion transitions the row to 'completed' (in tx) and — under
+// single-owner semantics — enqueues TodoistFollowUpCloseJob only when the
+// row was fully finalized (state='managed' AND external_task_id != ”).
+// When the row is still pending_remote_create the create worker handles
+// the close-while-pending race itself (create-then-close).
 func (h *FollowUpManager) applyInboundMutual(
 	ctx context.Context, tx pgx.Tx, p events.InteractionRecordedPayload,
 ) error {
-	pending, err := h.taskRepo.FindPendingFollowUpTx(ctx, tx, p.ContactID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return fmt.Errorf("find pending follow-up for complete: %w", err)
+	pending, err := h.findPendingForComplete(ctx, tx, p.ContactID)
+	if err != nil {
+		return err
 	}
 	if pending == nil {
 		h.emit(Decision{Action: repository.FollowUpActionSkip})
 		return nil
 	}
 	return h.completePending(ctx, tx, pending)
+}
+
+// findPendingForComplete reads the contact's live follow-up, nil when none.
+func (h *FollowUpManager) findPendingForComplete(ctx context.Context, tx pgx.Tx, contactID uuid.UUID) (*repository.ContactTask, error) {
+	pending, err := h.taskRepo.FindPendingFollowUpTx(ctx, tx, contactID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return nil, fmt.Errorf("find pending follow-up for complete: %w", err)
+	}
+	return pending, nil
 }
 
 // completePending completes the live follow-up pending in tx and enqueues its

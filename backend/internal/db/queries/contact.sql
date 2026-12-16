@@ -74,7 +74,7 @@ UPDATE contact SET birthday = $2 WHERE id = $1 AND deleted_at IS NULL;
 UPDATE contact SET how_met = $2 WHERE id = $1 AND deleted_at IS NULL;
 
 -- name: UpdateContactCadenceForward :exec
--- Forward-only cadence write (spec §3.4.2). The cadence timestamps, dates,
+-- Forward-only cadence write (CAD-063). The cadence timestamps, dates,
 -- contact_by and awaiting_reply_until update only when their apply-flag is
 -- true AND the new value strictly exceeds the existing value (or it is NULL).
 --
@@ -133,11 +133,11 @@ UPDATE contact SET
 WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: UpdateContactCadenceUnconditional :exec
--- Manual-source branch (spec §3.4.2 "manual-source exception"): user
--- correction — any passed-in value replaces the existing one
--- unconditionally. Apply-flags still gate which columns are touched
--- (e.g., a manual outbound still shouldn't bump last_contacted per
--- direction rules, and awaiting_reply_until is assigned only when its flag is set).
+-- Unconditional branch: any passed-in value replaces the existing one, so a
+-- writer that decides a value (a cadence edit, the end of an awaiting-reply
+-- wait, the correction recompute) can clear or move a column back. No
+-- interaction's recording takes it (CAD-063). Apply-flags still gate which
+-- columns are touched.
 --
 -- last_interaction_at is gated by its OWN apply flag
 -- (apply_last_interaction_at); see UpdateContactCadenceForward above

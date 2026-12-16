@@ -13,6 +13,7 @@ import (
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -135,6 +136,48 @@ func TestUndoSkipClock_ClearedByInboundWithoutClockMove(t *testing.T) {
 	require.False(t, cadence.UndoSkipAvailable(got.LastSkippedAt, got.ContactBy, accelerated.GetCurrentTime()))
 	_, err = h.contactSvc.UndoSkip(ctx, c.ID)
 	require.ErrorIs(t, err, service.ErrUndoSkipUnavailable)
+}
+
+// TestUndoSkipClock_EarlierInteractionKeepsSkip records, after a skip, an
+// inbound earlier than the contact's last_contacted, from a synced source and
+// from a manual entry. Neither advances last_contacted, so the skip stays in
+// effect and undo is still offered.
+func TestUndoSkipClock_EarlierInteractionKeepsSkip(t *testing.T) {
+	testsupport.RequireDatabase(t)
+	t.Parallel()
+	for _, source := range []string{repository.InteractionSourceTelegram, repository.InteractionSourceManual} {
+		t.Run(source, func(t *testing.T) {
+			// spec: CAD-045.earlier-interaction-keeps-skip
+			t.Parallel()
+			ctx := t.Context()
+			h := newSkipHarness(t, ctx)
+			c := createMonthlySkipContact(t, h, ctx)
+			now := accelerated.GetCurrentTime()
+			latestRef, earlierRef := uuid.NewString(), uuid.NewString()
+			_, err := h.contactSvc.RecordInteraction(ctx, repository.RecordInteractionRequest{ContactID: c.ID, Source: repository.InteractionSourceTelegram, SourceRef: &latestRef, Direction: repository.InteractionDirectionInbound, OccurredAt: now.Add(-time.Hour)})
+			require.NoError(t, err)
+			seedSkipContactBy(t, h, ctx, c.ID, skipUTCDate(cadence.Today(now), -10))
+			_, err = h.contactSvc.SkipCycle(ctx, c.ID)
+			require.NoError(t, err)
+			skipped, err := h.contactRepo.GetContact(ctx, c.ID)
+			require.NoError(t, err)
+
+			req := repository.RecordInteractionRequest{ContactID: c.ID, Source: source, Direction: repository.InteractionDirectionInbound, OccurredAt: now.Add(-3 * time.Hour)}
+			if source != repository.InteractionSourceManual {
+				req.SourceRef = &earlierRef
+			}
+			_, err = h.contactSvc.RecordInteraction(ctx, req)
+			require.NoError(t, err)
+
+			got, err := h.contactRepo.GetContact(ctx, c.ID)
+			require.NoError(t, err)
+			require.Equal(t, skipped.LastContacted, got.LastContacted)
+			require.Equal(t, cadence.CalendarDate(*skipped.ContactBy), cadence.CalendarDate(*got.ContactBy))
+			require.NotNil(t, got.LastSkippedAt)
+			require.Equal(t, skipped.LastSkippedContactBy, got.LastSkippedContactBy)
+			require.True(t, cadence.UndoSkipAvailable(got.LastSkippedAt, got.ContactBy, accelerated.GetCurrentTime()))
+		})
+	}
 }
 
 func TestUndoSkipClock_ClearedByMutualWithClockMove(t *testing.T) {

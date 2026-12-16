@@ -329,7 +329,7 @@ behaviors:
       - key: manual-source
         text: the interaction is recorded with source manual, the given direction, time and description, through the same publish-and-record transaction as the Log Interaction modal (CON-053)
       - key: cadence-and-follow-up
-        text: cadence and follow-up react as they do for a GUI-logged interaction (CAD-006, CAD-007)
+        text: cadence and follow-up react as they do for a GUI-logged interaction (CAD-006, CAD-063), so an interaction older than the contact's latest moves no timestamp and no due date back
       - key: source-ref-call-id
         text: the interaction's source_ref is mcp:<call id>, unique across agents
       - key: date-only-local-day

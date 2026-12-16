@@ -69,10 +69,10 @@ func newUnitUpdater(mode string) (*CadenceUpdater, *stubClaimer, *stubContactRea
 }
 
 // -----------------------------------------------------------------------------
-// buildInteractionWrite — direction + manual branch matrix.
+// buildInteractionWrite — direction matrix and the forward gate.
 // Asserts apply flags, values, and branch selection without touching
-// the DB. Exercises the full outbound/inbound/mutual × automated/manual
-// matrix so a regression to direction rules surfaces at unit-test time.
+// the DB. buildInteractionWrite takes no source, so every source,
+// a manual entry included, gets the request these tests pin (CAD-063).
 // -----------------------------------------------------------------------------
 
 func TestBuildInteractionWrite_Outbound_WritesOnlyLastOutreachAt(t *testing.T) {
@@ -82,7 +82,6 @@ func TestBuildInteractionWrite_Outbound_WritesOnlyLastOutreachAt(t *testing.T) {
 	req := h.buildInteractionWrite(
 		uuid.New(),
 		repository.InteractionDirectionOutbound,
-		repository.InteractionSourceTelegram,
 		occ,
 		repository.ContactCadenceFields{},
 		"weekly",
@@ -105,7 +104,6 @@ func TestBuildInteractionWrite_Inbound_WritesThreeFields(t *testing.T) {
 	req := h.buildInteractionWrite(
 		uuid.New(),
 		repository.InteractionDirectionInbound,
-		repository.InteractionSourceTelegram,
 		occ,
 		repository.ContactCadenceFields{},
 		"weekly",
@@ -129,7 +127,6 @@ func TestBuildInteractionWrite_Mutual_WritesAllFour(t *testing.T) {
 	req := h.buildInteractionWrite(
 		uuid.New(),
 		repository.InteractionDirectionMutual,
-		repository.InteractionSourceTelegram,
 		occ,
 		repository.ContactCadenceFields{},
 		"weekly",
@@ -143,24 +140,6 @@ func TestBuildInteractionWrite_Mutual_WritesAllFour(t *testing.T) {
 	require.True(t, req.ApplyContactBy)
 }
 
-func TestBuildInteractionWrite_Manual_UsesUnconditionalBranch(t *testing.T) {
-	h, _, _ := newUnitUpdater(CadenceModeCutover)
-	occ := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
-
-	req := h.buildInteractionWrite(
-		uuid.New(),
-		repository.InteractionDirectionMutual,
-		repository.InteractionSourceManual,
-		occ,
-		repository.ContactCadenceFields{},
-		"weekly",
-	)
-
-	require.Equal(t, repository.CadenceBranchUnconditional, req.Branch,
-		"manual-source interactions take the unconditional branch (spec §3.4.2)")
-	require.True(t, req.ApplyContactBy)
-}
-
 func TestBuildInteractionWrite_NoCadence_SkipsContactBy(t *testing.T) {
 	h, _, _ := newUnitUpdater(CadenceModeCutover)
 	occ := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
@@ -168,7 +147,6 @@ func TestBuildInteractionWrite_NoCadence_SkipsContactBy(t *testing.T) {
 	req := h.buildInteractionWrite(
 		uuid.New(),
 		repository.InteractionDirectionMutual,
-		repository.InteractionSourceTelegram,
 		occ,
 		repository.ContactCadenceFields{},
 		"",
@@ -187,7 +165,6 @@ func TestBuildInteractionWrite_ForwardGate_OlderIncoming(t *testing.T) {
 	req := h.buildInteractionWrite(
 		uuid.New(),
 		repository.InteractionDirectionMutual,
-		repository.InteractionSourceTelegram,
 		tOlder,
 		repository.ContactCadenceFields{LastContacted: &tPrev},
 		"weekly",
@@ -200,6 +177,28 @@ func TestBuildInteractionWrite_ForwardGate_OlderIncoming(t *testing.T) {
 	require.True(t, req.ApplyLastContacted)
 	require.False(t, req.ApplyContactBy,
 		"older incoming against existing prev must not recompute contact_by")
+	require.False(t, req.ClearSkipState,
+		"older incoming moves no clock, so a skip in effect stays")
+}
+
+// TestBuildInteractionWrite_NilPrev_BackdatedApplies pins the nil-prev row
+// CON-001 depends on: creation leaves last_contacted NULL, so a backdated
+// interaction re-derives contact_by from its past instant.
+func TestBuildInteractionWrite_NilPrev_BackdatedApplies(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newUnitUpdater(CadenceModeCutover)
+	past := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC).Add(-60 * 24 * time.Hour)
+
+	req := h.buildInteractionWrite(
+		uuid.New(),
+		repository.InteractionDirectionInbound,
+		past,
+		repository.ContactCadenceFields{},
+		"weekly",
+	)
+
+	require.True(t, req.ApplyContactBy)
+	require.True(t, req.ClearSkipState)
 }
 
 // -----------------------------------------------------------------------------

@@ -46,14 +46,14 @@ func (s *stubFollowUpTaskReader) FindPendingFollowUpTx(_ context.Context, _ pgx.
 	return s.pending, s.err
 }
 
-// stubInteractionResponseReader reports whether a later response exists.
+// stubInteractionResponseReader reports whether a later participation exists.
 type stubInteractionResponseReader struct {
 	hasResp bool
 	err     error
 	calls   int
 }
 
-func (s *stubInteractionResponseReader) HasResponseAfterTx(_ context.Context, _ pgx.Tx, _ uuid.UUID, _ time.Time) (bool, error) {
+func (s *stubInteractionResponseReader) HasParticipationAfterTx(_ context.Context, _ pgx.Tx, _ uuid.UUID, _ time.Time) (bool, error) {
 	s.calls++
 	return s.hasResp, s.err
 }

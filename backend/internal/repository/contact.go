@@ -54,50 +54,26 @@ type ContactCadenceFields struct {
 	AwaitingReplyUntil *time.Time
 }
 
-// CadenceApplyFlagsByDirection returns the four per-column apply flags
+// CadenceApplyFlagsByDirection returns the three per-column apply flags
 // derived from the interaction direction: outbound → only
-// last_outreach_at; inbound → last_contacted + last_response_at +
-// contact_by (but NOT last_outreach_at — inbound interactions are
-// responses to outreach we've already recorded, not new outreach);
-// mutual → all four. Unknown / empty direction returns all-false.
-//
-// NOTE: applyContactBy here is the "direction permits contact_by" flag;
-// the actual per-call decision combines this with ShouldApplyContactBy
-// (which additionally gates on prev.LastContacted + occurredAt + manual
-// vs automated + cadence-set).
-func CadenceApplyFlagsByDirection(direction string) (applyLastContacted, applyLastOutreachAt, applyLastResponseAt, applyContactBy bool) {
+// last_outreach_at; inbound → last_contacted + last_response_at (but NOT
+// last_outreach_at — inbound interactions are responses to outreach we've
+// already recorded, not new outreach); mutual → all three. Unknown / empty
+// direction returns all-false. contact_by is rescheduled exactly when an
+// interaction advances last_contacted (CadenceUpdater.buildInteractionWrite).
+func CadenceApplyFlagsByDirection(direction string) (applyLastContacted, applyLastOutreachAt, applyLastResponseAt bool) {
 	switch direction {
 	case InteractionDirectionOutbound:
-		return false, true, false, false
+		return false, true, false
 	case InteractionDirectionInbound:
 		// Inbound does NOT bump last_outreach_at: it's the response, not
 		// the outreach.
-		return true, false, true, true
+		return true, false, true
 	case InteractionDirectionMutual:
-		return true, true, true, true
+		return true, true, true
 	default:
-		return false, false, false, false
+		return false, false, false
 	}
-}
-
-// ShouldApplyContactBy gates whether an interaction event should
-// recompute contact_by: apply if the contact has cadence AND (source is
-// manual OR prev.LastContacted is nil OR occurredAt is strictly after
-// prev.LastContacted). Used by the CadenceUpdater consumer when
-// replaying against the payload's prev snapshot. Keeping the logic in
-// the repository package avoids duplicating it between service and
-// consumer and eliminates drift risk.
-func ShouldApplyContactBy(prevLastContacted *time.Time, occurredAt time.Time, isManual bool, hasCadence bool) bool {
-	if !hasCadence {
-		return false
-	}
-	if isManual {
-		return true
-	}
-	if prevLastContacted == nil {
-		return true
-	}
-	return occurredAt.After(*prevLastContacted)
 }
 
 // ForwardMax returns the strictly-forward max of prev and incoming.
@@ -127,7 +103,7 @@ func (r *ContactRepository) InteractionTimestampsAt(ctx context.Context, contact
 		return nil, nil, fmt.Errorf("list latest participation by direction: %w", err)
 	}
 	for _, row := range rows {
-		_, applyOutreach, applyResponse, _ := CadenceApplyFlagsByDirection(row.Direction)
+		_, applyOutreach, applyResponse := CadenceApplyFlagsByDirection(row.Direction)
 		at := row.OccurredAt.UTC()
 		if applyOutreach {
 			t := ForwardMax(lastOutreachAt, at)

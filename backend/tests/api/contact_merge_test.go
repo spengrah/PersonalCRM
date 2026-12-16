@@ -768,6 +768,16 @@ func TestContactMerge_Integration(t *testing.T) {
 		targetOutreach := time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC)
 		sourceOutreach := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
 		sourceResponse := time.Date(2026, 4, 5, 12, 0, 0, 0, time.UTC)
+		// Each contact starts due before its interactions, as a contact
+		// created before them would, so the forward-only writer (CAD-063)
+		// reschedules contact_by from each.
+		dueBefore := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		seeder := repository.NewContactRepository(database.Queries)
+		seeder.SetPool(database.Pool)
+		seedDue := func(contactID uuid.UUID) {
+			t.Helper()
+			require.NoError(t, seeder.TestSeedContactCadenceFields(ctx, contactID, repository.TestCadenceSeed{ContactBy: &dueBefore}))
+		}
 
 		target, err := seedContactForMerge(ctx, contactService, repository.CreateContactRequest{
 			FullName: "Cadence Max Target " + ns,
@@ -775,6 +785,7 @@ func TestContactMerge_Integration(t *testing.T) {
 		})
 		require.NoError(t, err)
 		defer func() { _ = contactRepo.HardDeleteContact(ctx, target.ID) }()
+		seedDue(target.ID)
 		apply(target.ID, repository.InteractionDirectionInbound, targetResponse)
 		apply(target.ID, repository.InteractionDirectionOutbound, targetOutreach)
 
@@ -783,6 +794,7 @@ func TestContactMerge_Integration(t *testing.T) {
 			Cadence:  stringPtr("monthly"),
 		})
 		require.NoError(t, err)
+		seedDue(source.ID)
 		apply(source.ID, repository.InteractionDirectionOutbound, sourceOutreach)
 		apply(source.ID, repository.InteractionDirectionInbound, sourceResponse)
 

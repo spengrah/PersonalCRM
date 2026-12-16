@@ -237,7 +237,7 @@ func (h *CadenceUpdater) HandleEvent(ctx context.Context, tx pgx.Tx, env *events
 		cadenceStr = *p.PrevCadenceValue
 	}
 
-	req := h.buildInteractionWrite(p.ContactID, p.Direction, p.Source, p.OccurredAt, prev, cadenceStr)
+	req := h.buildInteractionWrite(p.ContactID, p.Direction, p.OccurredAt, prev, cadenceStr)
 	if err := h.applyTx(ctx, tx, req); err != nil {
 		return err
 	}
@@ -269,7 +269,7 @@ func (h *CadenceUpdater) ApplyInteraction(ctx context.Context, tx pgx.Tx, req re
 	if contact.Cadence != nil {
 		cadenceStr = *contact.Cadence
 	}
-	writeReq := h.buildInteractionWrite(req.ContactID, req.Direction, req.Source, req.OccurredAt, prev, cadenceStr)
+	writeReq := h.buildInteractionWrite(req.ContactID, req.Direction, req.OccurredAt, prev, cadenceStr)
 	if err := h.applyTx(ctx, tx, writeReq); err != nil {
 		return err
 	}
@@ -540,7 +540,7 @@ func (h *CadenceUpdater) replayTx(ctx context.Context, tx pgx.Tx, contact *repos
 		if err != nil {
 			return nil, fmt.Errorf("read replayed contact: %w", err)
 		}
-		req := h.buildInteractionWrite(contact.ID, p.Direction, p.Source, p.OccurredAt, repository.ContactCadenceFieldsFromContact(row), cadenceStr)
+		req := h.buildInteractionWrite(contact.ID, p.Direction, p.OccurredAt, repository.ContactCadenceFieldsFromContact(row), cadenceStr)
 		if err := h.applyTx(ctx, sp, req); err != nil {
 			return nil, fmt.Errorf("replay participation: %w", err)
 		}
@@ -573,37 +573,34 @@ func sameInstant(a, b *time.Time) bool {
 
 // buildInteractionWrite builds the cadenceWriteRequest for an
 // interaction-driven path (HandleEvent + ApplyInteraction). It derives the
-// direction-rule apply flags and the contact_by value (spec §3.4.2).
+// direction-rule apply flags and the contact_by value. Every source, a manual
+// entry included, takes the forward-only branch (CAD-063): an interaction
+// earlier than a column leaves it as it is. contact_by is rescheduled, and
+// skip state cleared, only when the interaction advances last_contacted past
+// prev (CAD-008, CAD-045).
 func (h *CadenceUpdater) buildInteractionWrite(
-	contactID uuid.UUID, direction, source string, occurredAt time.Time,
+	contactID uuid.UUID, direction string, occurredAt time.Time,
 	prev repository.ContactCadenceFields, cadenceStr string,
 ) cadenceWriteRequest {
-	hasCadence := cadenceStr != ""
-	isManual := source == repository.InteractionSourceManual
-
-	applyLastContacted, applyLastOutreachAt, applyLastResponseAt, directionAllowsContactBy := repository.CadenceApplyFlagsByDirection(direction)
-	applyContactBy := directionAllowsContactBy && repository.ShouldApplyContactBy(prev.LastContacted, occurredAt, isManual, hasCadence)
+	applyLastContacted, applyLastOutreachAt, applyLastResponseAt := repository.CadenceApplyFlagsByDirection(direction)
+	advancesLastContacted := applyLastContacted && (prev.LastContacted == nil || occurredAt.After(*prev.LastContacted))
+	applyContactBy := advancesLastContacted && cadenceStr != ""
 	days := h.watchdog.DaysForCadence(cadenceStr)
 	applyAwaitingReplyUntil := direction == repository.InteractionDirectionOutbound && days > 0
 
-	branch := repository.CadenceBranchForward
-	if isManual {
-		branch = repository.CadenceBranchUnconditional
-	}
-
 	// Interaction-driven paths bump last_interaction_at whenever they
-	// bump last_contacted (inbound + mutual + manual of either direction).
-	// Outbound-only writes touch neither field.
+	// bump last_contacted (inbound + mutual). Outbound-only writes touch
+	// neither field.
 	req := cadenceWriteRequest{
 		ContactID:               contactID,
-		Branch:                  branch,
+		Branch:                  repository.CadenceBranchForward,
 		ApplyLastContacted:      applyLastContacted,
 		ApplyLastInteractionAt:  applyLastContacted,
 		ApplyLastOutreachAt:     applyLastOutreachAt,
 		ApplyLastResponseAt:     applyLastResponseAt,
 		ApplyContactBy:          applyContactBy,
 		ApplyAwaitingReplyUntil: applyAwaitingReplyUntil,
-		ClearSkipState:          applyLastContacted,
+		ClearSkipState:          advancesLastContacted,
 	}
 	if applyLastContacted {
 		t := occurredAt

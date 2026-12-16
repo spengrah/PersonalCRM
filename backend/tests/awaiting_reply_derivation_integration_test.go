@@ -157,7 +157,9 @@ func TestAwaitingReplyDerivation_MutualDoesNotSetExpiry(t *testing.T) {
 	assert.Nil(t, got.AwaitingReplyUntil)
 }
 
-func TestAwaitingReplyDerivation_ManualOutboundWritesUnconditionally(t *testing.T) {
+//nolint:paralleltest // newAwaitingReplyDerivationEnv calls t.Parallel
+func TestAwaitingReplyDerivation_ManualOutboundIsForwardOnly(t *testing.T) {
+	// spec: CAD-063.awaiting-reply-not-moved-back
 	e := newAwaitingReplyDerivationEnv(t)
 	contact := e.createMonthlyContact(t, "manual")
 	base := cadence.Today(accelerated.GetCurrentTime())
@@ -167,7 +169,7 @@ func TestAwaitingReplyDerivation_ManualOutboundWritesUnconditionally(t *testing.
 	e.applyInteraction(t, contact.ID, repository.InteractionDirectionOutbound, repository.InteractionSourceManual, outreach)
 	got, err := e.contactRepo.GetContact(e.ctx, contact.ID)
 	require.NoError(t, err)
-	assertExpiryDate(t, got, cadence.AwaitingReplyUntil(outreach, e.watchdog.DaysForCadence("monthly")))
+	assertExpiryDate(t, got, futureExpiry)
 }
 
 func TestAwaitingReplyDerivation_BulkApplyTakesForwardMaximum(t *testing.T) {
