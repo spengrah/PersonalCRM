@@ -12,7 +12,7 @@ import (
 
 const revertName = "revert_call"
 
-const revertDescription = "Undo one of your own earlier writes, named by its request_id: each value it changed goes back, and each row it created is removed as Spencer would remove it. A batch is undone whole. " +
+const revertDescription = "Undo one of your own earlier writes, named by its request_id: each value it changed goes back, and each row it created is removed as Spencer would remove it. To undo a batch, or any operation in one, give the batch's request_id: every operation of the batch is undone together. " +
 	"If anything the write changed or created has changed since, nothing is undone and the error names what changed. " +
 	"To make the write again afterwards, send it with a new request_id."
 

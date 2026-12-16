@@ -129,6 +129,57 @@ func TestAssertFactPredicates(t *testing.T) {
 	})
 }
 
+// TestAssertFactObjectContactPredicate observes assert_fact's result naming,
+// for a relationship to a contact, the predicate list_facts shows it under
+// for that contact, and omitting it when list_facts shows the relationship
+// only for the contact it was asserted about. The other contact's list_facts
+// shows the asserted assertion itself: no second one is created.
+func TestAssertFactObjectContactPredicate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+
+	for _, tc := range []struct {
+		predicate, fromObject string
+	}{
+		{"partner_of", "partner_of"},
+		{"parent_of", "child_of"},
+		{"child_of", "parent_of"},
+	} {
+		t.Run(tc.predicate+" shows on the other contact as "+tc.fromObject, func(t *testing.T) {
+			// spec: MCP-040.object-contact-predicate
+			t.Parallel()
+			c, other := f.seed(t), f.seed(t)
+			got := f.assertFact(t, c, `"predicate":"`+tc.predicate+`","object_contact_id":"`+other.String()+`"`)
+			require.NotNil(t, got.ObjectContactPredicate)
+			assert.Equal(t, tc.fromObject, *got.ObjectContactPredicate)
+
+			fromOther := f.facts(t, other, `"limit":25`).Items
+			require.Len(t, fromOther, 1, "the other contact shows the one assertion")
+			assert.Equal(t, got.ID, fromOther[0].ID)
+			assert.Equal(t, tc.fromObject, fromOther[0].Predicate)
+			require.NotNil(t, fromOther[0].Object)
+			assert.Equal(t, &c, fromOther[0].Object.ContactID)
+		})
+	}
+
+	t.Run("introduced_by shows only on the contact it was asserted about", func(t *testing.T) {
+		// spec: MCP-040.object-contact-predicate
+		t.Parallel()
+		c, introducer := f.seed(t), f.seed(t)
+		got := f.assertFact(t, c, `"predicate":"introduced_by","object_contact_id":"`+introducer.String()+`"`)
+		assert.Nil(t, got.ObjectContactPredicate)
+		assert.Empty(t, f.facts(t, introducer, `"limit":25`).Items)
+	})
+
+	t.Run("a fact and a label edge name no other contact", func(t *testing.T) {
+		// spec: MCP-040.object-contact-predicate
+		t.Parallel()
+		c := f.seed(t)
+		assert.Nil(t, f.assertFact(t, c, `"predicate":"job_title","value":"Engineer"`).ObjectContactPredicate)
+		assert.Nil(t, f.assertFact(t, c, `"predicate":"lives_in","label":"Springfield"`).ObjectContactPredicate)
+	})
+}
+
 // TestAssertFactObjects observes an edge's object resolving by its kind: a
 // person edge to a live contact by object_contact_id, and lives_in, works_at,
 // interested_in and tagged_as to an entity found or created by the label's

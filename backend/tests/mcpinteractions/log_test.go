@@ -143,3 +143,40 @@ func TestLogInteraction(t *testing.T) {
 		assert.Len(t, f.interactions(t, c.ID), 1)
 	})
 }
+
+// TestLogInteractionDateOnly observes a date-only occurred_at falling on that
+// day in the server's time zone, behind UTC and ahead of it: the interaction
+// is at 00:00 that day there, and last contacted reads as that day there.
+// Each zone's log runs in a child process whose time zone mcptest.InZone
+// sets.
+func TestLogInteractionDateOnly(t *testing.T) {
+	t.Parallel()
+	for _, zone := range []string{"Pacific/Pago_Pago", "Pacific/Kiritimati"} {
+		t.Run("in "+zone, func(t *testing.T) {
+			// spec: MCP-018.date-only-local-day
+			t.Parallel()
+			mcptest.InZone(t, "TestLogInteractionDateOnlyInZone", zone)
+		})
+	}
+}
+
+// TestLogInteractionDateOnlyInZone is TestLogInteractionDateOnly's log of a
+// date-only occurred_at in the time zone TZ gave the process. It runs only
+// as that test's child process.
+func TestLogInteractionDateOnlyInZone(t *testing.T) {
+	zone := mcptest.Zone(t)
+	t.Parallel()
+	f := newFixture(t)
+	c, _ := f.seed(t, factory.WithCadence("monthly"))
+	f.OK(t, "log_interaction", logArgs(c.ID, uuid.NewString(), `"direction":"mutual","occurred_at":"2026-03-01"`), &struct{}{})
+
+	rows := f.interactions(t, c.ID)
+	require.Len(t, rows, 1)
+	midnight := time.Date(2026, 3, 1, 0, 0, 0, 0, zone)
+	assert.True(t, midnight.Equal(rows[0].OccurredAt), "00:00 on the day in %s, got %s", zone, rows[0].OccurredAt.In(zone))
+
+	after, err := f.h.ContactService().GetContact(f.ctx, c.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after.LastContacted)
+	assert.Equal(t, "2026-03-01", after.LastContacted.In(zone).Format(time.DateOnly))
+}

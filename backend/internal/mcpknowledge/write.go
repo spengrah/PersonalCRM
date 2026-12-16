@@ -20,16 +20,31 @@ type assertion struct {
 	Status string    `json:"status"`
 }
 
+// asserted is assert_fact's result: the assertion, and for an edge to
+// another contact, the predicate list_facts returns it under for that
+// contact, omitted when list_facts does not return it for that contact.
+type asserted struct {
+	assertion
+	ObjectContactPredicate *string `json:"object_contact_predicate,omitempty"`
+}
+
 // assertFact asserts one fact as a writer that reviews proposals: the tool
 // requires crm:write, which carries review_proposal, so a proposal would
 // await only the caller's own review.
-func assertFact(facts *Facts) func(context.Context, mcp.WriteEnv, assertFactInput) (assertion, error) {
-	return func(ctx context.Context, env mcp.WriteEnv, in assertFactInput) (assertion, error) {
+func assertFact(facts *Facts) func(context.Context, mcp.WriteEnv, assertFactInput) (asserted, error) {
+	return func(ctx context.Context, env mcp.WriteEnv, in assertFactInput) (asserted, error) {
 		out, err := facts.AssertFact(ctx, env, in.ContactID, in.FactInput, AssertFactOptions{reviewer: true})
 		if err != nil {
-			return assertion{}, err
+			return asserted{}, err
 		}
-		return assertion{ID: out.Assertion.ID, Status: out.Assertion.Status}, nil
+		result := asserted{assertion: assertion{ID: out.Assertion.ID, Status: out.Assertion.Status}}
+		if in.ObjectContactID != nil {
+			p := pairing{symmetric: out.Predicate.Symmetric, inverse: out.Predicate.InversePredicate}
+			if predicate, ok := p.fromObject(out.Predicate.Key); ok {
+				result.ObjectContactPredicate = &predicate
+			}
+		}
+		return result, nil
 	}
 }
 

@@ -1543,12 +1543,15 @@ type Querier interface {
 	// the id as tie-breaker. A page after the first starts after the given
 	// note's (created_at, id). A soft-deleted contact's notes are not read.
 	ListContactNotesPage(ctx context.Context, arg ListContactNotesPageParams) ([]*Note, error)
-	// Proposed assertions about a live contact, oldest first, for list_proposals
-	// and review_proposal. The contact is contact_id when it is given, and the
-	// subject otherwise: a proposal about it has it as subject, or as the object
-	// of a symmetric or inverse-paired edge, and the proposal's other end is a
-	// live node. proposal_id, when given, keeps that one proposal. Keyset paging
-	// on (created_at, id).
+	// Proposed assertions about live contacts, oldest first, for list_proposals
+	// and review_proposal, each with the contact it is about (side_id). A
+	// proposal may be about its subject, and about the object of a symmetric or
+	// inverse-paired edge, which the store keeps in canonical form with the other
+	// end as subject. When contact_ids is empty, a proposal is about its subject.
+	// Otherwise it is about whichever of those contacts is among contact_ids, its
+	// subject when both are, so a proposal between two of them comes once. The
+	// proposal's other end is a live node. proposal_id, when given, keeps that one proposal.
+	// Keyset paging on (created_at, id).
 	ListContactProposals(ctx context.Context, arg ListContactProposalsParams) ([]*ListContactProposalsRow, error)
 	// ListContactTagsWithLiveContact returns every contact_tag whose contact is NOT
 	// soft-deleted (the `crm-admin --migrate-tags` source set). Deleted contacts are

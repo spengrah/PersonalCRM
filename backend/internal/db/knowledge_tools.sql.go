@@ -195,17 +195,26 @@ const ListContactProposals = `-- name: ListContactProposals :many
 SELECT a.id, a.subject_node_id, a.predicate_key, a.object_node_id,
        a.value_text, a.value_num, a.value_date, a.value_bool,
        a.valid_from, a.valid_to, a.created_at,
-       p.symmetric, p.inverse_predicate
+       p.symmetric, p.inverse_predicate,
+       side.id AS side_id
 FROM assertion a
 JOIN predicate p ON p.key = a.predicate_key
 JOIN node sn ON sn.id = a.subject_node_id AND sn.deleted_at IS NULL
 LEFT JOIN node ob ON ob.id = a.object_node_id
-JOIN live_contact side ON side.id = COALESCE($1::uuid, a.subject_node_id)
+JOIN LATERAL (
+  SELECT lc.id
+  FROM live_contact lc
+  WHERE (lc.id = a.subject_node_id
+         OR (lc.id = a.object_node_id AND (p.symmetric OR p.inverse_predicate IS NOT NULL)))
+    AND CASE WHEN cardinality($1::uuid[]) > 0
+             THEN lc.id = ANY($1::uuid[])
+             ELSE lc.id = a.subject_node_id END
+  ORDER BY lc.id = a.subject_node_id DESC
+  LIMIT 1
+) side ON TRUE
 WHERE a.status = 'proposed'
   AND NOT p.correction AND NOT p.judgment
   AND (a.object_node_id IS NULL OR ob.deleted_at IS NULL)
-  AND (a.subject_node_id = side.id
-       OR (a.object_node_id = side.id AND (p.symmetric OR p.inverse_predicate IS NOT NULL)))
   AND ($2::uuid IS NULL OR a.id = $2)
   AND ($3::timestamptz IS NULL
        OR (a.created_at, a.id) > ($3::timestamptz, $4::uuid))
@@ -214,11 +223,11 @@ LIMIT $5
 `
 
 type ListContactProposalsParams struct {
-	ContactID      *uuid.UUID `json:"contact_id"`
-	ProposalID     *uuid.UUID `json:"proposal_id"`
-	AfterCreatedAt *time.Time `json:"after_created_at"`
-	AfterID        *uuid.UUID `json:"after_id"`
-	RowLimit       int32      `json:"row_limit"`
+	ContactIds     []uuid.UUID `json:"contact_ids"`
+	ProposalID     *uuid.UUID  `json:"proposal_id"`
+	AfterCreatedAt *time.Time  `json:"after_created_at"`
+	AfterID        *uuid.UUID  `json:"after_id"`
+	RowLimit       int32       `json:"row_limit"`
 }
 
 type ListContactProposalsRow struct {
@@ -235,17 +244,21 @@ type ListContactProposalsRow struct {
 	CreatedAt        time.Time  `json:"created_at"`
 	Symmetric        bool       `json:"symmetric"`
 	InversePredicate *string    `json:"inverse_predicate"`
+	SideID           uuid.UUID  `json:"side_id"`
 }
 
-// Proposed assertions about a live contact, oldest first, for list_proposals
-// and review_proposal. The contact is contact_id when it is given, and the
-// subject otherwise: a proposal about it has it as subject, or as the object
-// of a symmetric or inverse-paired edge, and the proposal's other end is a
-// live node. proposal_id, when given, keeps that one proposal. Keyset paging
-// on (created_at, id).
+// Proposed assertions about live contacts, oldest first, for list_proposals
+// and review_proposal, each with the contact it is about (side_id). A
+// proposal may be about its subject, and about the object of a symmetric or
+// inverse-paired edge, which the store keeps in canonical form with the other
+// end as subject. When contact_ids is empty, a proposal is about its subject.
+// Otherwise it is about whichever of those contacts is among contact_ids, its
+// subject when both are, so a proposal between two of them comes once. The
+// proposal's other end is a live node. proposal_id, when given, keeps that one proposal.
+// Keyset paging on (created_at, id).
 func (q *Queries) ListContactProposals(ctx context.Context, arg ListContactProposalsParams) ([]*ListContactProposalsRow, error) {
 	rows, err := q.db.Query(ctx, ListContactProposals,
-		arg.ContactID,
+		arg.ContactIds,
 		arg.ProposalID,
 		arg.AfterCreatedAt,
 		arg.AfterID,
@@ -272,6 +285,7 @@ func (q *Queries) ListContactProposals(ctx context.Context, arg ListContactPropo
 			&i.CreatedAt,
 			&i.Symmetric,
 			&i.InversePredicate,
+			&i.SideID,
 		); err != nil {
 			return nil, err
 		}

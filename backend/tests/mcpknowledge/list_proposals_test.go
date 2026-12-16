@@ -5,6 +5,7 @@ package mcpknowledge
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 )
 
 // TestListProposals observes list_proposals returning proposed assertions
-// oldest first, optionally about one contact, each with the current
+// oldest first, optionally about some contacts, each with the current
 // assertions accepting it would replace, its producer kinds and the newest
 // three notes its calls wrote, and no provenance quote.
 func TestListProposals(t *testing.T) {
@@ -48,6 +49,52 @@ func TestListProposals(t *testing.T) {
 		onlyB := f.proposals(t, `"limit":25,"contact_id":"`+b.String()+`"`).Items
 		require.Len(t, onlyB, 1)
 		assert.Equal(t, second.ID, onlyB[0].ID)
+	})
+
+	t.Run("proposals about a contact and their partner, in one call", func(t *testing.T) {
+		// spec: MCP-020.filter-by-contacts
+		t.Parallel()
+		a, b, other := f.seed(t), f.seed(t), f.seed(t)
+		aTitle := f.propose(t, text(a, "job_title", "Manager", userLocator()))
+		bTitle := f.propose(t, text(b, "job_title", "Director", userLocator()))
+		f.propose(t, text(other, "job_title", "Engineer", userLocator()))
+		partners := f.proposeEdge(t, a, "partner_of", b)
+		// The store keeps a partner_of edge with its ends in UUID order.
+		subject := min(a.String(), b.String())
+
+		about := func(items []listedProposal) map[uuid.UUID]string {
+			out := map[uuid.UUID]string{}
+			for _, p := range items {
+				_, seen := out[p.ID]
+				assert.False(t, seen, "proposal %s listed twice", p.ID)
+				out[p.ID] = p.ContactID.String()
+			}
+			return out
+		}
+		want := map[uuid.UUID]string{aTitle.ID: a.String(), bTitle.ID: b.String(), partners: subject}
+		both := about(f.proposals(t, `"limit":25,"contact_ids":["`+a.String()+`","`+b.String()+`"]`).Items)
+		assert.Equal(t, want, both, "each proposal about either contact, once, the edge about its subject")
+		mixed := about(f.proposals(t, `"limit":25,"contact_ids":["`+b.String()+`"],"contact_id":"`+a.String()+`"`).Items)
+		assert.Equal(t, want, mixed, "contact_id is one more of contact_ids")
+
+		object := a
+		if subject == a.String() {
+			object = b
+		}
+		onlyObject := f.proposals(t, `"limit":25,"contact_ids":["`+object.String()+`"]`).Items
+		edge := slices.IndexFunc(onlyObject, func(p listedProposal) bool { return p.ID == partners })
+		require.GreaterOrEqual(t, edge, 0, "the edge is listed for its object")
+		assert.Equal(t, object, onlyObject[edge].ContactID)
+		require.NotNil(t, onlyObject[edge].Object)
+		require.NotNil(t, onlyObject[edge].Object.ContactID)
+		assert.Equal(t, subject, onlyObject[edge].Object.ContactID.String(), "presented from the object's side, with the other end as its object")
+	})
+
+	t.Run("several contacts, one deleted", func(t *testing.T) {
+		// spec: MCP-020.filter-by-contacts
+		t.Parallel()
+		message := f.refused(t, "list_proposals", `{"intent":"review what is pending","contact_ids":["`+f.seed(t).String()+`","`+f.deleted(t).String()+`"]}`)
+		assert.Contains(t, message, "search_contacts")
 	})
 
 	t.Run("a single-cardinality proposal over a current accepted value", func(t *testing.T) {

@@ -147,7 +147,7 @@ type logInput struct {
 	mcp.WriteCall
 	ContactID   uuid.UUID `json:"contact_id" jsonschema:"The contact's id, from search_contacts."`
 	Direction   *string   `json:"direction,omitempty" jsonschema:"outbound (Spencer reached out), inbound (they did) or mutual (both, such as a conversation). Default mutual."`
-	OccurredAt  *string   `json:"occurred_at,omitempty" jsonschema:"When it happened: RFC 3339, such as 2026-03-01T18:30:00Z, or a date, YYYY-MM-DD, which is stored as 00:00 UTC that day. If you know only the day, give the date alone rather than a guessed time. Default now. Not in the future."`
+	OccurredAt  *string   `json:"occurred_at,omitempty" jsonschema:"When it happened: RFC 3339, such as 2026-03-01T18:30:00Z, or a date, YYYY-MM-DD, which is stored as 00:00 that day in the CRM's timezone. If you know only the day, give the date alone rather than a guessed time. Default now. Not in the future."`
 	Description *string   `json:"description,omitempty" jsonschema:"What happened, in a sentence or two."`
 }
 

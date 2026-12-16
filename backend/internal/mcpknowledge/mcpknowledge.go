@@ -32,10 +32,10 @@ func KnowledgeTools(deps KnowledgeToolDeps) []mcp.Tool {
 			"Record one fact or relationship about a contact. predicate is a catalog key such as job_title, birthday, how_met, preference, occurrence, lives_in, works_at, interested_in, tagged_as, partner_of or parent_of; any other key is refused with the full list. "+
 				"A fact takes value; a relationship to another contact takes object_contact_id; lives_in, works_at, interested_in and tagged_as take label; occurrence takes a value saying what happened and occurred_on. "+
 				"A text value or a label holds at most "+strconv.Itoa(MaxFactText)+" characters; put any detail in a note with add_note. "+
-				"The fact lands accepted, and where the predicate holds one value it replaces the value the contact holds over the same dates. The result gives the fact's id and status. "+mcp.UnknownDay,
+				"The fact lands accepted, and where the predicate holds one value it replaces the value the contact holds over the same dates. The result gives the fact's id and status, and for a relationship to a contact, object_contact_predicate: the predicate list_facts shows it under for that contact, such as partner_of for partner_of or child_of for parent_of; without it, list_facts shows the relationship only for contact_id. "+mcp.UnknownDay,
 			mcp.RequiresPermission(mcp.PermissionCRMWrite), true, assertFact(deps.Facts)),
 		mcp.Read("list_proposals",
-			"List facts proposed for review, oldest first, optionally about one contact. Each shows the proposed fact, the current facts accepting it would replace (an end that is a deleted contact is left out), who proposed it (extractor, agent or user), and the newest notes written by the calls that proposed it. Decide each with review_proposal.",
+			"List facts proposed for review, oldest first, optionally only those about some contacts. Each shows the contact it is about, the proposed fact, the current facts accepting it would replace (an end that is a deleted contact is left out), who proposed it (extractor, agent or user), and the newest notes written by the calls that proposed it. Decide each with review_proposal.",
 			mcp.RequiresPermission(mcp.PermissionCRMWrite), listProposals(deps.Knowledge)),
 		mcp.Write("review_proposal",
 			"Accept or reject one proposal from list_proposals. To accept, pass replaces: the ids list_proposals showed under replaces, or [] when it showed none. If what the acceptance would replace has changed since, it is refused and changes nothing: list the proposal again and decide again.",

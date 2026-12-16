@@ -2,6 +2,7 @@ package mcpknowledge
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
@@ -55,6 +56,22 @@ func pairingOf(a *repository.PairedAssertion) pairing {
 	return pairing{symmetric: a.Symmetric, inverse: a.InversePredicate}
 }
 
+// fromObject is the predicate an edge of predicate key is presented under
+// from the side of its object: key itself when the predicate is symmetric,
+// and its inverse when it has one. ok is false when the predicate is
+// neither: list_facts does not return the edge for its object, as
+// ListContactFacts reads it.
+func (p pairing) fromObject(key string) (predicate string, ok bool) {
+	switch {
+	case p.symmetric:
+		return key, true
+	case p.inverse != nil:
+		return *p.inverse, true
+	default:
+		return "", false
+	}
+}
+
 // toFact presents a from the side of contact side. An edge stored with side
 // as its object is presented with the other end as its object, under the
 // inverse predicate when it has one. An end with no label in labels, a
@@ -68,14 +85,13 @@ func toFact(side uuid.UUID, a *repository.Assertion, p pairing, labels map[uuid.
 		}
 		return &node{Label: mcp.ListText(l.Label), ContactID: l.ContactID}
 	}
+	fromObject, shown := p.fromObject(a.PredicateKey)
 	switch {
 	case a.ObjectNodeID != nil && a.SubjectNodeID == side:
 		out.Object = label(*a.ObjectNodeID)
-	case a.ObjectNodeID != nil && *a.ObjectNodeID == side && (p.symmetric || p.inverse != nil):
+	case a.ObjectNodeID != nil && *a.ObjectNodeID == side && shown:
 		out.Object = label(a.SubjectNodeID)
-		if !p.symmetric {
-			out.Predicate = *p.inverse
-		}
+		out.Predicate = fromObject
 	case a.ObjectNodeID != nil:
 		out.Subject, out.Object = label(a.SubjectNodeID), label(*a.ObjectNodeID)
 		// A symmetric edge's ends are unordered, so its live end is the
@@ -161,12 +177,20 @@ func historyStatus(a *repository.Assertion, now time.Time) string {
 type listProposalsInput struct {
 	mcp.Call
 	mcp.PageInput
-	ContactID *uuid.UUID `json:"contact_id,omitempty" jsonschema:"A contact's id, from search_contacts, to list only the proposals about that contact."`
+	ContactIDs []uuid.UUID `json:"contact_ids,omitempty" jsonschema:"Contacts' ids, from search_contacts, to list only the proposals about any of them, such as a contact and their partner."`
+	ContactID  *uuid.UUID  `json:"contact_id,omitempty" jsonschema:"One contact's id, as one more of contact_ids."`
+}
+
+// contacts is the set of contacts the call names, contact_id among them.
+func (in listProposalsInput) contacts() []uuid.UUID {
+	if in.ContactID == nil {
+		return in.ContactIDs
+	}
+	return append(slices.Clone(in.ContactIDs), *in.ContactID)
 }
 
 // proposal is one proposed assertion as list_proposals returns it, from the
-// side of the contact it is about: contact_id when the call names one, and
-// its subject otherwise.
+// side of the contact it is about, as Knowledge.ListProposals decides it.
 type proposal struct {
 	fact
 	ContactID uuid.UUID `json:"contact_id"`
@@ -193,17 +217,14 @@ func listProposals(knowledge *Knowledge) func(context.Context, mcp.ReadEnv, list
 		if err != nil {
 			return mcp.Page[proposal]{}, err
 		}
-		page, err := knowledge.ListProposals(ctx, in.ContactID, after, in.Size())
+		page, err := knowledge.ListProposals(ctx, in.contacts(), after, in.Size())
 		if err != nil {
 			return mcp.Page[proposal]{}, err
 		}
 		out := mcp.Page[proposal]{Items: make([]proposal, len(page.Proposals)), NextCursor: cursorOf(page.Next)}
 		for i := range page.Proposals {
 			p := &page.Proposals[i]
-			side := p.SubjectNodeID
-			if in.ContactID != nil {
-				side = *in.ContactID
-			}
+			side := p.ContactID
 			// A replaced assertion shares the proposal's predicate.
 			pairing := pairingOf(&p.PairedAssertion)
 			item := proposal{

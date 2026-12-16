@@ -50,7 +50,8 @@ type ManualInteraction struct {
 
 // ParseManualInteraction applies the Log Interaction rules to an entry.
 // occurred_at is RFC 3339 or a YYYY-MM-DD date, not after now, and now when
-// left out. direction is outbound, inbound or mutual, and the default when
+// left out. A date is 00:00 that day in time.Local, the timezone the CRM
+// reads calendar days in, so the interaction falls on that day. direction is outbound, inbound or mutual, and the default when
 // left out. description is empty when left out. A value given, the empty
 // string included, either follows its rule or is refused: occurred_at is
 // checked before direction.
@@ -60,7 +61,7 @@ func ParseManualInteraction(in ManualInteractionInput, now time.Time) (ManualInt
 		parsed, err := time.Parse(time.RFC3339, *in.OccurredAt)
 		if err != nil {
 			// best-effort: a value RFC 3339 refuses may be a date; the returned error names both forms.
-			if parsed, err = time.Parse(time.DateOnly, *in.OccurredAt); err != nil {
+			if parsed, err = time.ParseInLocation(time.DateOnly, *in.OccurredAt, time.Local); err != nil {
 				return ManualInteraction{}, ErrManualOccurredAtFormat
 			}
 		}
