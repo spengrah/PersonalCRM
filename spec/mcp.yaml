@@ -605,7 +605,9 @@ behaviors:
       - key: no-reads-no-nesting
         text: an operation naming a read tool, batch or send_feedback is refused
       - key: checked-before-running
-        text: an operation naming an unknown or forbidden tool denies the whole batch, and one failing its schema makes the whole batch malformed; either error gives the operation's index, a denial lists the tools the agent may batch, and nothing runs
+        text: an operation naming an unknown or forbidden tool denies the whole batch, and one failing its schema makes the whole batch malformed; either error gives the operation's index, and nothing runs
+      - key: denial-names-batchable
+        text: a denial lists the tools the agent may batch, and no tool its permissions forbid
       - key: all-or-nothing
         text: operations run in order in one transaction; if any fails, nothing applies and the result names the failing index and its error
       - key: failure-claims-nothing

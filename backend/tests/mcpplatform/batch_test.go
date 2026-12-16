@@ -39,7 +39,7 @@ func noteOp(text string) string {
 // a child row per operation and replays by its request id.
 //
 // spec: MCP-028.batch-children
-// spec: MCP-035.same-rules-as-single, MCP-035.no-reads-no-nesting, MCP-035.checked-before-running, MCP-035.all-or-nothing
+// spec: MCP-035.same-rules-as-single, MCP-035.no-reads-no-nesting, MCP-035.checked-before-running, MCP-035.denial-names-batchable, MCP-035.all-or-nothing
 // spec: MCP-035.failure-claims-nothing, MCP-035.results-in-order
 func TestBatch(t *testing.T) {
 	t.Parallel()
