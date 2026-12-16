@@ -612,6 +612,8 @@ type Querier interface {
 	// runs.
 	DeleteExternalIdentitiesBySource(ctx context.Context, source string) (int64, error)
 	DeleteExternalIdentitiesBySourceID(ctx context.Context, sourceID *string) (int64, error)
+	// Deletes a household's card row for a year.
+	DeleteHolidayCard(ctx context.Context, arg DeleteHolidayCardParams) error
 	// Deletes a household; its card rows and memberships go with it.
 	DeleteHousehold(ctx context.Context, id uuid.UUID) error
 	// Households a test created carry its prefix in the envelope name; deleting
@@ -696,8 +698,9 @@ type Querier interface {
 	// cross-type dual-primary pair violates the index and fails the merge.
 	DemoteSourcePrimaryMethods(ctx context.Context, arg DemoteSourcePrimaryMethodsParams) error
 	// Inserts a household's card row for a year with nothing stored, when it has
-	// none. Such a row reads as no row does in holiday_card_effective.
-	EnsureHolidayCard(ctx context.Context, arg EnsureHolidayCardParams) error
+	// none, and reports whether it inserted one. Such a row puts the household on
+	// the year's list in holiday_card_effective, as any card row does.
+	EnsureHolidayCard(ctx context.Context, arg EnsureHolidayCardParams) (int64, error)
 	// The one issuer of example IDs: returns the example of (thread, input hash),
 	// creating it with a random ID the first time.
 	EnsureJudgmentExample(ctx context.Context, arg EnsureJudgmentExampleParams) (*JudgmentExample, error)

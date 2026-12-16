@@ -388,7 +388,7 @@ func card(ctx context.Context, c change) (*db.HolidayCard, int, error) {
 	if _, err := repo.Get(ctx, c.EntityID); err != nil {
 		return nil, 0, err
 	}
-	row, err := repo.LockCard(ctx, c.EntityID, int32(v.Year))
+	row, _, err := repo.LockCard(ctx, c.EntityID, int32(v.Year))
 	return row, v.Year, err
 }
 
@@ -403,12 +403,15 @@ func cardField(row *db.HolidayCard, field string) *bool {
 	return &row.Received
 }
 
+// cardChangedSince checks a card value the call changed. A card row the
+// call created is checked by its values' own change rows, and when it is
+// removed, by what it stores then.
 func cardChangedSince(ctx context.Context, c change) (string, error) {
 	row, year, err := card(ctx, c)
 	if errors.Is(err, db.ErrNotFound) {
 		return fmt.Sprintf("household %s was deleted", c.EntityID), nil
 	}
-	if err != nil {
+	if err != nil || c.Field == mcp.FieldRow {
 		return "", err
 	}
 	return unchanged(c, fmt.Sprintf("%s for %d of household %s", c.Field, year, c.EntityID), cardValue{Year: year, Value: cardField(row, c.Field)})
@@ -695,13 +698,26 @@ func reverseMember(ctx context.Context, env mcp.WriteEnv, c change) error {
 }
 
 // reverseCard sets the card field the call changed back to its stored value
-// before the call, a Sending choice that was never set included.
+// before the call, a Sending choice that was never set included, or deletes
+// the year's card row the call created once its values are back, so the
+// household leaves that year's list. A created row that stores a value set
+// since is refused.
 func reverseCard(ctx context.Context, env mcp.WriteEnv, c change) error {
-	previous, err := decode[cardValue](c.Previous)
+	row, year, err := card(ctx, c)
 	if err != nil {
 		return err
 	}
-	row, year, err := card(ctx, c)
+	if c.Field == mcp.FieldRow {
+		if row.Sending != nil || row.Sent || row.Received {
+			return mcp.RevertConflict([]string{fmt.Sprintf("the %d holiday card of household %s, which your write created, was set since", year, c.EntityID)})
+		}
+		if err := repository.NewHouseholdRepository(c.q).DeleteCard(ctx, c.EntityID, int32(year)); err != nil {
+			return err
+		}
+		record(env, mcp.EntityHolidayCard, c.EntityID, mcp.FieldRow, mcp.CardRow{Year: year}, nil)
+		return nil
+	}
+	previous, err := decode[cardValue](c.Previous)
 	if err != nil {
 		return err
 	}

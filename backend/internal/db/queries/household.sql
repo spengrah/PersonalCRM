@@ -220,9 +220,10 @@ WHERE c.id = ANY(sqlc.arg(contact_ids)::uuid[])
 ON CONFLICT (contact_id) DO NOTHING
 RETURNING contact_id;
 
--- name: EnsureHolidayCard :exec
+-- name: EnsureHolidayCard :execrows
 -- Inserts a household's card row for a year with nothing stored, when it has
--- none. Such a row reads as no row does in holiday_card_effective.
+-- none, and reports whether it inserted one. Such a row puts the household on
+-- the year's list in holiday_card_effective, as any card row does.
 INSERT INTO holiday_card (household_id, year)
 VALUES (sqlc.arg(household_id), sqlc.arg(year))
 ON CONFLICT (household_id, year) DO NOTHING;
@@ -249,6 +250,10 @@ SELECT year FROM holiday_card
 WHERE household_id = sqlc.arg(household_id)
   AND (sending IS NOT NULL OR sent OR received)
 ORDER BY year;
+
+-- name: DeleteHolidayCard :exec
+-- Deletes a household's card row for a year.
+DELETE FROM holiday_card WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year);
 
 -- name: DeleteHousehold :exec
 -- Deletes a household; its card rows and memberships go with it.

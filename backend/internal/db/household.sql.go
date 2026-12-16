@@ -140,6 +140,21 @@ func (q *Queries) CreateHousehold(ctx context.Context, arg CreateHouseholdParams
 	return &i, err
 }
 
+const DeleteHolidayCard = `-- name: DeleteHolidayCard :exec
+DELETE FROM holiday_card WHERE household_id = $1 AND year = $2
+`
+
+type DeleteHolidayCardParams struct {
+	HouseholdID uuid.UUID `json:"household_id"`
+	Year        int32     `json:"year"`
+}
+
+// Deletes a household's card row for a year.
+func (q *Queries) DeleteHolidayCard(ctx context.Context, arg DeleteHolidayCardParams) error {
+	_, err := q.db.Exec(ctx, DeleteHolidayCard, arg.HouseholdID, arg.Year)
+	return err
+}
+
 const DeleteHousehold = `-- name: DeleteHousehold :exec
 DELETE FROM household WHERE id = $1
 `
@@ -150,7 +165,7 @@ func (q *Queries) DeleteHousehold(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-const EnsureHolidayCard = `-- name: EnsureHolidayCard :exec
+const EnsureHolidayCard = `-- name: EnsureHolidayCard :execrows
 INSERT INTO holiday_card (household_id, year)
 VALUES ($1, $2)
 ON CONFLICT (household_id, year) DO NOTHING
@@ -162,10 +177,14 @@ type EnsureHolidayCardParams struct {
 }
 
 // Inserts a household's card row for a year with nothing stored, when it has
-// none. Such a row reads as no row does in holiday_card_effective.
-func (q *Queries) EnsureHolidayCard(ctx context.Context, arg EnsureHolidayCardParams) error {
-	_, err := q.db.Exec(ctx, EnsureHolidayCard, arg.HouseholdID, arg.Year)
-	return err
+// none, and reports whether it inserted one. Such a row puts the household on
+// the year's list in holiday_card_effective, as any card row does.
+func (q *Queries) EnsureHolidayCard(ctx context.Context, arg EnsureHolidayCardParams) (int64, error) {
+	result, err := q.db.Exec(ctx, EnsureHolidayCard, arg.HouseholdID, arg.Year)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const GetHolidayCardEffective = `-- name: GetHolidayCardEffective :one

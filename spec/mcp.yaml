@@ -479,7 +479,7 @@ behaviors:
       - key: readable-whole
         text: get_call and crm-admin mcp-calls show print a call's change rows whole, untruncated
       - key: creations
-        text: each row a call creates (a contact, a contact method, a note, an interaction, a household, an assertion) is recorded by a change row with field row, previous null and current the row as the call wrote it
+        text: each row a call creates (a contact, a contact method, a note, an interaction, a household, a household's holiday card row for a year, an assertion) is recorded by a change row with field row, previous null and current the row as the call wrote it
       - key: notepad-body
         text: an append to the notepad records the notepad's body before it, null when the append created the notepad, and after it
       - key: creations-recorded-flag
@@ -640,7 +640,7 @@ behaviors:
       - key: values-restored
         text: each value the call changed returns to its value before the call, an empty or unset value included
       - key: created-rows-removed
-        text: each row the call created is removed as the GUI removes it, through the services the GUI's routes use — a contact soft-deleted, a contact method removed, a household deleted, an added note deleted, a notepad the call created deleted as an empty save deletes it, and an interaction's participation removed as did not happen
+        text: each row the call created is removed as the GUI removes it, through the services the GUI's routes use — a contact soft-deleted, a contact method removed, a household deleted, an added note deleted, a notepad the call created deleted as an empty save deletes it, a holiday card row the call created deleted once its values are back, so the household leaves that year's list, and an interaction's participation removed as did not happen
       - key: facts-ended
         text: an assertion the call created is retracted when accepted and rejected when proposed, and a proposal the call accepted is retracted; no assertion is deleted
       - key: batch-whole

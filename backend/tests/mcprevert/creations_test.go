@@ -194,3 +194,35 @@ func TestRevertKeepsAContactAMoveTookFromAnotherHousehold(t *testing.T) {
 	assert.Len(t, f.household(t, from.ID).Members, 1)
 	assert.Empty(t, f.household(t, to.ID).Members)
 }
+
+// TestRevertTakesAHouseholdOffAYearsList reverts set_holiday_card on a
+// household with no card for the year: its stored values go back and the
+// card row the write created goes, so the household is not on that year's
+// list.
+func TestRevertTakesAHouseholdOffAYearsList(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+	households := f.deps.Contacts.Households
+	h, err := households.CreateHousehold(f.ctx, service.HouseholdInput{EnvelopeName: "The Card Household", ContactIDs: []uuid.UUID{c.ID}})
+	require.NoError(t, err)
+	year := accelerated.GetCurrentTime().Year()
+	onList := func(t *testing.T) bool {
+		t.Helper()
+		list, err := households.GetYear(f.ctx, year)
+		require.NoError(t, err)
+		for _, r := range list.Rows {
+			if r.HouseholdID == h.ID {
+				return true
+			}
+		}
+		return false
+	}
+	require.False(t, onList(t))
+	call := f.write(t, "set_holiday_card", `"household_id":"`+h.ID.String()+`","year":`+strconv.Itoa(year)+`,"sending":true`, &struct{}{})
+	require.True(t, onList(t))
+
+	// spec: MCP-040.values-restored, MCP-040.created-rows-removed
+	f.revert(t, call)
+	assert.False(t, onList(t), "the household left the year's list")
+}

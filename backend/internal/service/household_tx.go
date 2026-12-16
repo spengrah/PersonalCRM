@@ -312,12 +312,14 @@ type CardChange struct {
 }
 
 // CardWrite is what a caller-transaction card write did: the household and
-// its card state after it, each stored field it changed, and, when it
-// created a one-person household, that household as created and the contact
-// it put there. Created is nil when the household existed.
+// its card state after it, whether it inserted the year's card row, each
+// stored field it changed, and, when it created a one-person household, that
+// household as created and the contact it put there. Created is nil when the
+// household existed.
 type CardWrite struct {
 	HouseholdID uuid.UUID
 	Card        CardState
+	CardCreated bool
 	Changes     []CardChange
 	Created     *Household
 	Memberships []MembershipChange
@@ -367,7 +369,7 @@ func (s *HouseholdService) LogReceivedTx(ctx context.Context, tx pgx.Tx, year in
 
 // patchCardTx is SetCardTx's write for a household known to exist.
 func patchCardTx(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, year int, patch CardPatch) (CardWrite, error) {
-	before, err := repo.LockCard(ctx, householdID, int32(year))
+	before, cardCreated, err := repo.LockCard(ctx, householdID, int32(year))
 	if err != nil {
 		return CardWrite{}, err
 	}
@@ -378,12 +380,13 @@ func patchCardTx(ctx context.Context, repo *repository.HouseholdRepository, hous
 	if err != nil {
 		return CardWrite{}, err
 	}
-	after, err := repo.LockCard(ctx, householdID, int32(year))
+	after, _, err := repo.LockCard(ctx, householdID, int32(year))
 	if err != nil {
 		return CardWrite{}, err
 	}
 	w := CardWrite{
 		HouseholdID: householdID,
+		CardCreated: cardCreated,
 		Card:        CardState{Year: year, SendingChoice: after.Sending, Sending: card.Sending, Sent: card.Sent, Received: card.Received},
 	}
 	for _, field := range []struct {

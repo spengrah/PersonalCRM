@@ -40,8 +40,8 @@ const (
 	// FieldRow is the field of a change row that records a whole row: one a
 	// call created, with previous null and current the row as the call wrote
 	// it, or one a revert_call call removed, with previous the row and
-	// current null. Every entity but household_member and holiday_card may
-	// name it; the row's value is the entity's type in rows.go.
+	// current null. Every entity but household_member may name it; the row's
+	// value is the entity's type in rows.go.
 	FieldRow = "row"
 
 	// FieldNoteBody is the field of EntityNote that records a notepad body an

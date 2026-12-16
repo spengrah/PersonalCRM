@@ -241,6 +241,9 @@ func setHolidayCard(households *service.HouseholdService) func(context.Context, 
 		if w.Created != nil {
 			recordCreatedHousehold(env, *w.Created)
 		}
+		if w.CardCreated {
+			env.Record(mcp.Change{Entity: mcp.EntityHolidayCard, EntityID: w.HouseholdID, Field: mcp.FieldRow, Current: mcp.CardRow{Year: in.Year}})
+		}
 		for _, c := range w.Changes {
 			env.Record(mcp.Change{
 				Entity: mcp.EntityHolidayCard, EntityID: w.HouseholdID, Field: c.Field,

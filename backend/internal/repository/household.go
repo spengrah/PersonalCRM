@@ -217,13 +217,20 @@ func (r *HouseholdRepository) AddFirstMembers(ctx context.Context, householdID u
 }
 
 // LockCard locks a household's card row for a year, inserting one with
-// nothing stored when it has none, and returns its stored values. The
-// inserted row reads as no row does in holiday_card_effective.
-func (r *HouseholdRepository) LockCard(ctx context.Context, householdID uuid.UUID, year int32) (*db.HolidayCard, error) {
-	if err := r.queries.EnsureHolidayCard(ctx, db.EnsureHolidayCardParams{HouseholdID: householdID, Year: year}); err != nil {
-		return nil, err
+// nothing stored when it has none, and returns its stored values and
+// whether it inserted the row.
+func (r *HouseholdRepository) LockCard(ctx context.Context, householdID uuid.UUID, year int32) (*db.HolidayCard, bool, error) {
+	inserted, err := r.queries.EnsureHolidayCard(ctx, db.EnsureHolidayCardParams{HouseholdID: householdID, Year: year})
+	if err != nil {
+		return nil, false, err
 	}
-	return r.queries.LockHolidayCard(ctx, db.LockHolidayCardParams{HouseholdID: householdID, Year: year})
+	card, err := r.queries.LockHolidayCard(ctx, db.LockHolidayCardParams{HouseholdID: householdID, Year: year})
+	return card, inserted > 0, err
+}
+
+// DeleteCard deletes the household's card row for a year.
+func (r *HouseholdRepository) DeleteCard(ctx context.Context, householdID uuid.UUID, year int32) error {
+	return r.queries.DeleteHolidayCard(ctx, db.DeleteHolidayCardParams{HouseholdID: householdID, Year: year})
 }
 
 // RemoveMember takes the contact out of the household and reports whether it

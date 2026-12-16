@@ -126,6 +126,7 @@ func TestSetHolidayCard(t *testing.T) {
 		// spec: MCP-027.creations
 		assert.Equal(t, []mcptest.Change{
 			createdChange(h.ID, c.FullName, service.Address{}),
+			{Entity: string(mcp.EntityHolidayCard), EntityID: h.ID, Field: mcp.FieldRow, Current: map[string]any{"year": float64(year)}},
 			cardChange(h.ID, mcp.FieldHolidayCardReceived, year, ptr(false), ptr(true)),
 			{Entity: string(mcp.EntityHouseholdMember), EntityID: c.ID, Field: mcp.FieldHouseholdMemberHouseholdID, Previous: nil, Current: h.ID.String()},
 		}, call.Changes)

@@ -90,6 +90,13 @@ func HouseholdRowOf(h service.Household) HouseholdRow {
 	}
 }
 
+// CardRow is a household's holiday card row for a year as a change row
+// records its creation: the year, whose stored values the card's field
+// change rows record.
+type CardRow struct {
+	Year int `json:"year"`
+}
+
 // AssertionRow is an assertion as a change row records it: its state, the
 // value FieldAssertionState records too.
 type AssertionRow = service.AssertionState
