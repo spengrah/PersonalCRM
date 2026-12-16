@@ -19,7 +19,12 @@ SELECT
     (SELECT COUNT(*) FROM effective_participation ep WHERE ep.contact_id = $1::uuid)::bigint AS interactions,
     (SELECT COUNT(*) FROM household_member h WHERE h.contact_id = $1::uuid)::bigint AS households,
     (SELECT COUNT(*) FROM assertion a
+     WHERE a.subject_node_id = $1::uuid
+       AND a.predicate_key = 'not_participant_in'
+       AND a.status IN ('accepted', 'proposed'))::bigint AS removals,
+    (SELECT COUNT(*) FROM assertion a
      WHERE (a.subject_node_id = $1::uuid OR a.object_node_id = $1::uuid)
+       AND a.predicate_key <> 'not_participant_in'
        AND a.status IN ('accepted', 'proposed'))::bigint AS facts
 `
 
@@ -28,15 +33,19 @@ type CountContactHoldingsRow struct {
 	Notes        int64 `json:"notes"`
 	Interactions int64 `json:"interactions"`
 	Households   int64 `json:"households"`
+	Removals     int64 `json:"removals"`
 	Facts        int64 `json:"facts"`
 }
 
 // revert_call's reads of the CRM. X-- only caller.
 // What a contact holds beyond its own row: methods, notes, interactions it
 // takes part in (effective participation, so an interaction a correction or
-// a revert removed is not counted), a household membership, and accepted or proposed assertions
-// that name it. revert_call soft-deletes a contact its call created only when
-// every count is zero, so nothing added to it since is hidden with it.
+// a revert removed is not counted), a household membership, the accepted or
+// proposed removals of it from an interaction (not_participant_in, a
+// correction list_facts does not show), and every other accepted or proposed
+// assertion that names it. revert_call soft-deletes a contact its call
+// created only when every count is zero, so nothing added to it since is
+// hidden with it.
 func (q *Queries) CountContactHoldings(ctx context.Context, id uuid.UUID) (*CountContactHoldingsRow, error) {
 	row := q.db.QueryRow(ctx, CountContactHoldings, id)
 	var i CountContactHoldingsRow
@@ -45,6 +54,7 @@ func (q *Queries) CountContactHoldings(ctx context.Context, id uuid.UUID) (*Coun
 		&i.Notes,
 		&i.Interactions,
 		&i.Households,
+		&i.Removals,
 		&i.Facts,
 	)
 	return &i, err

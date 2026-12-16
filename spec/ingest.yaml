@@ -249,8 +249,14 @@ behaviors:
     then:
       - a source that carries a source_ref dedups on the exact (contact, source, source_ref) tuple
       - a source with no source_ref (manual entry) dedups within a fixed time window around the timestamp
-      - a dedup hit returns the existing interaction and records nothing new
-    provenance: [ContactService.RecordInteractionTx, FindInteractionBySourceRef, FindInteractionInWindow]
+      - key: hit-writes-no-row
+        text: a dedup hit returns the existing interaction and writes no row, cadence or follow-up effect of its own
+      - key: window-hit-folds
+        text: a window hit counts the log on the interaction it folds into, in the statement that finds it, so the row shows that a later log is part of it; a source_ref hit counts nothing, since only the same source object repeats its source_ref
+      - key: window-skips-excluded
+        text: the window skips an interaction a correction excludes for the contact (a removal, or a revert's removal), so a log after it writes an interaction of its own that the contact's history shows
+    provenance: [ContactService.RecordInteractionTx, FindInteractionBySourceRef, FoldInteractionInWindow]
+    notes: An agent's log_interaction carries its call's source_ref (mcp:<call id>), so it never takes the window; a GUI or API log within the window of an agent's interaction folds into it, and revert_call compares the count (MCP-042.changed-since-refused).
 
   - id: ING-019
     title: The time-window dedup key includes direction
@@ -261,7 +267,7 @@ behaviors:
     when: they carry opposite directions
     then:
       - they are treated as distinct interactions rather than collapsed into one row
-    provenance: [FindInteractionInWindow, interaction.sql]
+    provenance: [FoldInteractionInWindow, interaction.sql]
     notes: Direction is part of the window key so an outbound logged just before an inbound reply both survive.
 
   - id: ING-020

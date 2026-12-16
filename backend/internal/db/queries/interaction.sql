@@ -76,19 +76,28 @@ WHERE contact_id = sqlc.arg(contact_id)
   AND source_ref = sqlc.arg(source_ref)
 LIMIT 1;
 
--- name: FindInteractionInWindow :one
--- Find an existing manual interaction within a time window for a given
--- direction (for manual deduplication). Direction is part of the dedup
--- key so a user logging outbound then inbound for the same contact
--- within the window correctly produces two separate rows.
-SELECT * FROM interaction
-WHERE contact_id = sqlc.arg(contact_id)
-  AND source = sqlc.arg(source)
-  AND direction = sqlc.arg(direction)
-  AND deleted_at IS NULL
-  AND occurred_at BETWEEN sqlc.arg(window_start) AND sqlc.arg(window_end)
-ORDER BY occurred_at DESC
-LIMIT 1;
+-- name: FoldInteractionInWindow :one
+-- The window dedup of a log with no source_ref (ING-018): finds the newest
+-- live interaction of the contact, source and direction within the window
+-- that no correction excludes, and counts the log it folds into it,
+-- returning the row. Direction is part of the dedup key so a user logging
+-- outbound then inbound for the same contact within the window correctly
+-- produces two separate rows. An interaction a removal or a revert excluded
+-- is skipped, since a log folded into it would show nowhere. Finding and
+-- counting are one statement, so no fold leaves the row as it was:
+-- revert_call compares the count (MCP-042.changed-since-refused).
+UPDATE interaction SET folded_logs = folded_logs + 1
+WHERE id = (
+    SELECT v.observation_id FROM interaction_observation_verdict v
+    WHERE v.contact_id = sqlc.arg(contact_id)
+      AND v.source = sqlc.arg(source)
+      AND v.direction = sqlc.arg(direction)
+      AND v.occurred_at BETWEEN sqlc.arg(window_start) AND sqlc.arg(window_end)
+      AND NOT v.excluded
+    ORDER BY v.occurred_at DESC
+    LIMIT 1
+)
+RETURNING *;
 
 -- name: FindRecentOutboundTelegramInteraction :one
 -- Find the most recent outbound telegram interaction for a contact in a specific chat

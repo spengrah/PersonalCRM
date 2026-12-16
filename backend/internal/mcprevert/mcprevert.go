@@ -389,8 +389,8 @@ func noteValue(n *repository.Note, field string) any {
 }
 
 // interactionChangedSince checks an interaction the call logged: the row is
-// as written, no merge joined it to another interaction, and no removal took
-// its contact's participation.
+// as written, no later log folded into it, no merge joined it to another
+// interaction, and no removal took its contact's participation.
 func (r *Reverser) interactionChangedSince(ctx context.Context, c change, name string) (string, error) {
 	repo := repository.NewInteractionRepository(c.q)
 	i, err := repo.GetInteractionTx(ctx, c.tx, c.EntityID)
@@ -399,6 +399,15 @@ func (r *Reverser) interactionChangedSince(ctx context.Context, c change, name s
 	}
 	if err != nil {
 		return "", err
+	}
+	written, err := decode[mcp.InteractionRow](c.Current)
+	if err != nil {
+		return "", err
+	}
+	if i.FoldedLogs != written.FoldedLogs {
+		// Another writer's log of the same interaction is this row too, so
+		// removing it would remove theirs.
+		return fmt.Sprintf("interaction %s was logged again", c.EntityID), nil
 	}
 	if since, err := unchanged(c, name, mcp.InteractionRowOf(i)); since != "" || err != nil {
 		return since, err
@@ -604,8 +613,17 @@ func (r *Reverser) removeContact(ctx context.Context, env mcp.WriteEnv, c change
 			added = append(added, h.what)
 		}
 	}
+	var since []string
 	if len(added) > 0 {
-		return mcp.RevertConflict([]string{fmt.Sprintf("contact %s, which your write created, gained %s", c.EntityID, strings.Join(added, ", "))})
+		since = append(since, "gained "+strings.Join(added, ", "))
+	}
+	if held.Removals > 0 {
+		// A removal is a correction, which list_facts does not show, so it
+		// is named as the GUI's removal from an interaction.
+		since = append(since, "was removed from an interaction")
+	}
+	if len(since) > 0 {
+		return mcp.RevertConflict([]string{fmt.Sprintf("contact %s, which your write created, %s", c.EntityID, strings.Join(since, " and "))})
 	}
 	if err := r.d.Contacts.DeleteContactTx(ctx, env.Tx, c.EntityID); err != nil {
 		return err

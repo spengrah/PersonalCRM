@@ -81,7 +81,7 @@ type RecordInteractionResult struct {
 	// Interaction is the persisted row — either freshly-inserted OR the
 	// existing dedup-hit row.
 	Interaction *Interaction
-	// IsReplay is true if FindBySourceRefTx / FindInWindowTx returned an
+	// IsReplay is true if FindBySourceRefTx / FoldInWindowTx returned an
 	// existing row; false on fresh insert. Consumers branch on this to
 	// skip interaction.recorded emit on replay (spec §3.4.1).
 	IsReplay bool
@@ -143,6 +143,9 @@ type Interaction struct {
 	// insert, or the latest write that changed its direction or occurred_at.
 	// The database sets it.
 	RecordedAt time.Time `json:"-"`
+	// FoldedLogs counts the later logs the window dedup folded into this row
+	// (FoldInWindowTx), each of which wrote no row of its own.
+	FoldedLogs int32 `json:"-"`
 }
 
 // CreateInteractionRequest represents the request to create an interaction.
@@ -176,6 +179,7 @@ func convertDbInteraction(dbInteraction *db.Interaction) Interaction {
 	interaction.VenueID = dbInteraction.VenueID
 	interaction.InteractionNodeID = dbInteraction.InteractionNodeID
 	interaction.RecordedAt = dbInteraction.RecordedAt.UTC()
+	interaction.FoldedLogs = dbInteraction.FoldedLogs
 
 	return interaction
 }
@@ -406,33 +410,6 @@ func (r *InteractionRepository) TestGetInteractionIncludingDeleted(ctx context.C
 	return &interaction, nil
 }
 
-// FindInWindow finds an existing interaction within a time window for a
-// contact, source, and direction. Direction is part of the dedup key
-// because the manual logger lets users record any direction — an
-// outbound recorded just before an inbound for the same contact must
-// NOT collapse to a single row.
-func (r *InteractionRepository) FindInWindow(ctx context.Context, contactID uuid.UUID, source, direction string, occurredAt time.Time, window time.Duration) (*Interaction, error) {
-	windowStart := occurredAt.Add(-window)
-	windowEnd := occurredAt.Add(window)
-
-	dbInteraction, err := r.queries.FindInteractionInWindow(ctx, db.FindInteractionInWindowParams{
-		ContactID:   contactID,
-		Source:      source,
-		Direction:   direction,
-		WindowStart: windowStart,
-		WindowEnd:   windowEnd,
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, db.ErrNotFound
-		}
-		return nil, err
-	}
-
-	interaction := convertDbInteraction(dbInteraction)
-	return &interaction, nil
-}
-
 // FindRecentOutboundTelegramInteraction finds the most recent outbound telegram interaction
 // for a contact in a specific chat within a time window.
 func (r *InteractionRepository) FindRecentOutboundTelegramInteraction(ctx context.Context, contactID uuid.UUID, sourceRefPrefix string, windowStart, windowEnd time.Time) (*Interaction, error) {
@@ -658,18 +635,21 @@ func (r *InteractionRepository) FindBySourceRefTx(ctx context.Context, tx pgx.Tx
 	return &interaction, nil
 }
 
-// FindInWindowTx is the tx-threaded variant of FindInWindow. Used by the
-// consumer for manual-kind dedup.
-func (r *InteractionRepository) FindInWindowTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, source, direction string, occurredAt time.Time, window time.Duration) (*Interaction, error) {
-	windowStart := occurredAt.Add(-window)
-	windowEnd := occurredAt.Add(window)
-
-	dbInteraction, err := db.New(tx).FindInteractionInWindow(ctx, db.FindInteractionInWindowParams{
+// FoldInWindowTx is the window dedup of a log with no source_ref
+// (ING-018): it returns the newest live interaction of the contact, source
+// and direction within window of occurredAt that no correction excludes,
+// with the log counted on it as folded, or db.ErrNotFound when there is
+// none. Direction is part of the
+// key because the manual logger lets users record any direction: an
+// outbound recorded just before an inbound for the same contact must not
+// collapse to a single row.
+func (r *InteractionRepository) FoldInWindowTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, source, direction string, occurredAt time.Time, window time.Duration) (*Interaction, error) {
+	dbInteraction, err := db.New(tx).FoldInteractionInWindow(ctx, db.FoldInteractionInWindowParams{
 		ContactID:   contactID,
 		Source:      source,
 		Direction:   direction,
-		WindowStart: windowStart,
-		WindowEnd:   windowEnd,
+		WindowStart: occurredAt.Add(-window),
+		WindowEnd:   occurredAt.Add(window),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
