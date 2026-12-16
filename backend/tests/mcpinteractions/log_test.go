@@ -165,6 +165,7 @@ func TestLogInteractionDateOnly(t *testing.T) {
 // as that test's child process.
 func TestLogInteractionDateOnlyInZone(t *testing.T) {
 	zone := mcptest.Zone(t)
+	t.Parallel()
 	f := newFixture(t)
 	c, _ := f.seed(t, factory.WithCadence("monthly"))
 	f.OK(t, "log_interaction", logArgs(c.ID, uuid.NewString(), `"direction":"mutual","occurred_at":"2026-03-01"`), &struct{}{})

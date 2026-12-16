@@ -121,6 +121,7 @@ func TestInstructionsDay(t *testing.T) {
 // zone TZ gave the process. It runs only as that test's child process.
 func TestInstructionsDayInZone(t *testing.T) {
 	zone := mcptest.Zone(t)
+	t.Parallel()
 	f := newFixture(t)
 	before := accelerated.GetCurrentTime().In(zone)
 	instructions := f.session(t, f.agent(t).token).InitializeResult().Instructions
