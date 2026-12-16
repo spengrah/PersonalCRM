@@ -236,9 +236,10 @@ Follow-up: Share the pgvector article, introduce to Sarah from the embeddings te
     const response = await responsePromise
     expect(response.status()).toBe(201)
 
-    // The BACKDATED date travels: the request carries the chosen date (the
-    // modal pins it to UTC midnight) and the stored interaction echoes it.
-    expect(response.request().postDataJSON()?.occurred_at).toBe('2024-01-15T00:00:00.000Z')
+    // The BACKDATED date travels: the request carries the chosen date alone,
+    // which the server reads in its own timezone, and the stored interaction
+    // echoes it.
+    expect(response.request().postDataJSON()?.occurred_at).toBe('2024-01-15')
     const body = await response.json()
     expect(body.success).toBe(true)
     expect(body.data.occurred_at).toContain('2024-01-15')

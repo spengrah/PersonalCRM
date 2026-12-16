@@ -65,12 +65,10 @@ export function LogInteractionModal({ contactId, contactName, onClose }: LogInte
     // not change the date — this lets the backend stamp the interaction
     // with accelerated.GetCurrentTime(), which is the right thing in dev
     // mode where the wall clock and accelerated clock can drift. When the
-    // user explicitly picks a date, send it (the YYYY-MM-DD value is
-    // converted to a UTC midnight timestamp for the API).
-    const body =
-      userChangedDate && date
-        ? { direction, occurred_at: new Date(date + 'T00:00:00Z').toISOString() }
-        : { direction }
+    // user explicitly picks a date, send the YYYY-MM-DD value alone: the
+    // backend reads it as 00:00 that day in the server's timezone, so the
+    // interaction falls on the day picked.
+    const body = userChangedDate && date ? { direction, occurred_at: date } : { direction }
 
     try {
       await createInteraction.mutateAsync({ contactId, data: body })

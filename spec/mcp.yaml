@@ -333,9 +333,9 @@ behaviors:
       - key: source-ref-call-id
         text: the interaction's source_ref is mcp:<call id>, unique across agents
       - key: date-only-local-day
-        text: a date-only occurred_at is 00:00 that day in the timezone the CRM reads calendar days in, so the interaction, its last contacted and its contact-by fall on that day in any timezone
+        text: a date-only occurred_at is 00:00 that day in the timezone the CRM reads calendar days in, so the interaction and its last contacted fall on that day in any timezone; contact-by follows from it by the cadence calculation (CAD-002)
     provenance: [MCP server design (2026-12-13), ManualInteractionHandler.Run, service.ParseManualInteraction]
-    notes: service.ParseManualInteraction applies the same rule to POST /contacts/:id/interactions (decision 20261216T162656Z-160944432abe); the Log Interaction modal sends an RFC 3339 time and never a date alone.
+    notes: service.ParseManualInteraction applies the same rule to POST /contacts/:id/interactions (decision 20261216T162656Z-160944432abe), and the Log Interaction modal sends a picked date alone, so it takes the same rule. The cadence calculation adds a cadence's duration in hours, so a contact-by whose interval spans the autumn clock change lands a day early, as it did before the rule.
 
   - id: MCP-019
     title: Holiday card changes are explicit transitions
