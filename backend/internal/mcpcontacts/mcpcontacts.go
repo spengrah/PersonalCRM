@@ -32,7 +32,7 @@ func ContactTools(deps ContactToolDeps) []mcp.Tool {
 	}
 	return []mcp.Tool{
 		mcp.Read("search_contacts",
-			"Find contacts whose name or contact method value (email, phone, handle) matches query, best match first. Returns each contact's id, name, primary method, location and last contact time. Pass an id to get_contact for the full profile.",
+			"Find contacts whose name or contact method value (email, phone, handle) matches query or contains it, best match first. When no contact matches, returns contacts whose name has a word near each word of query: one typo away for a word of 3 to 5 letters, two for 6 or more. Returns each contact's id, name, primary method, location and last contact time. Pass an id to get_contact for the full profile.",
 			mcp.RequiresPermission(mcp.PermissionCRMRead), searchContacts(deps.Contacts)),
 		mcp.Read("get_contact",
 			"Read one contact's profile: name, every contact method, cadence, contact-by date, last contact time, location, birthday, how met, and household with mailing address. Notes, facts, interactions and holiday cards have their own tools.",

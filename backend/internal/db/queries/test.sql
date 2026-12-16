@@ -1865,7 +1865,7 @@ WHERE kind = 'interaction.manual'
   AND (payload->>'contact_id')::uuid = sqlc.arg(contact_id)::uuid;
 
 -- name: TestMarkMCPCallBeforeCreationsRecorded :exec
--- Test-only: marks a call as written before migration 112, when change rows
+-- Test-only: marks a call as written before migration 113, when change rows
 -- did not record the rows a call created, so a test can show revert_call
 -- refuses such a call.
 UPDATE mcp_call SET records_creations = FALSE WHERE id = sqlc.arg(id);

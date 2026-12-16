@@ -4044,7 +4044,7 @@ const TestMarkMCPCallBeforeCreationsRecorded = `-- name: TestMarkMCPCallBeforeCr
 UPDATE mcp_call SET records_creations = FALSE WHERE id = $1
 `
 
-// Test-only: marks a call as written before migration 112, when change rows
+// Test-only: marks a call as written before migration 113, when change rows
 // did not record the rows a call created, so a test can show revert_call
 // refuses such a call.
 func (q *Queries) TestMarkMCPCallBeforeCreationsRecorded(ctx context.Context, id uuid.UUID) error {

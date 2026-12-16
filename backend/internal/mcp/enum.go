@@ -18,7 +18,7 @@ const (
 
 // Entity is the kind of row a change row names: the value of
 // mcp_change.entity (spec "Overwrites and the change log"). The check
-// constraint on mcp_change.entity, last set by migration 112, is the
+// constraint on mcp_change.entity, last set by migration 113, is the
 // database's one copy of this set.
 type Entity string
 

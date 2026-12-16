@@ -340,10 +340,18 @@ behaviors:
     given: a search term
     when: the contact list is searched
     then:
-      - the term is matched full-text against the full name and all contact method values
-      - without an explicit sort, results order by relevance
-      - an explicit sort overrides relevance ordering
+      - key: full-text-match
+        text: the term is matched full-text against the full name and all contact method values
+      - key: substring-match
+        text: a contact also matches when the whole term appears, case-insensitively, inside its full name or inside any of its contact method values, with %, _ and \ in the term matched as themselves
+      - key: relevance-default-order
+        text: without an explicit sort, full-text matches come first by relevance, then substring-only matches by trigram similarity of the term to the full name
+      - key: explicit-sort-overrides
+        text: an explicit sort overrides relevance ordering
+      - key: blank-term-no-search
+        text: leading and trailing whitespace is dropped from the term, and a term of only whitespace is no search
     provenance: [SearchContacts, SearchContactsSorted, contact.sql]
+    notes: When neither match finds a contact, CON-068's typo match applies.
 
   - id: CON-024
     title: Soft-deleted contacts are invisible to all reads
@@ -1030,6 +1038,25 @@ behaviors:
         text: when the source and the target each hold an open obligation a participant owes on one thread, the two become one obligation with one live task, due at the earlier known date and a commitment when either was one; the other task closes, with a durable remote close only when it carries a real provider task id
     provenance: [TransferAutomatedContactTasksToContact, TransferAutomatedTasksForMergeTx, CompleteLiveTasksForContactTx, RepointManualContactTasksToContact]
     notes: Supersedes CON-031, retired. Merge deletes no contact_task row — orphan cleanup of merge-closed automated tasks is tracked separately (issue #811).
+
+  - id: CON-068
+    title: Search falls back to typo matching when nothing else matches
+    type: business-logic
+    status: current
+    surface: none
+    given: a search term that no contact matches by full-text or substring (CON-023)
+    when: the contact list is searched
+    then:
+      - key: typo-only-without-other-match
+        text: typo matching applies only when no contact that is not deleted matches the term by full-text or substring; the cadence and follow-up filters narrow the result but do not decide whether typo matching applies
+      - key: every-term-word-near-a-name-word
+        text: a contact matches when every word of the term is within an edit distance of some word of its full name, case-insensitively, of at most 1 for a word of 3 to 5 characters, at most 2 for 6 or more, and 0 for 1 or 2; an edit is an insertion, deletion or substitution of one character, or a swap of two adjacent characters (Jhon is one edit from John)
+      - key: typo-default-order
+        text: without an explicit sort, typo matches order by total edit distance, then by name; an explicit sort overrides this order
+      - key: count-ids-list-agree
+        text: the total count, the navigation ids and the paged list answer one search from the same matches, so paging to exhaustion returns exactly the counted contacts in the navigation-id order
+    provenance: [contact_list.sql.tmpl typo_distance, osa_distance (migration 112), GitHub issue 35]
+    notes: Words are split at spaces and punctuation. The distance is the optimal string alignment distance, which edits no substring twice. Typo matching compares the full name only, not contact method values.
 
   # --- Intents (high-level UX goals) ---
 
