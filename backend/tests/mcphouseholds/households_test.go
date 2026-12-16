@@ -35,6 +35,15 @@ func memberChange(contactID uuid.UUID, previous *uuid.UUID, current uuid.UUID) m
 	return mcptest.Change{Entity: string(mcp.EntityHouseholdMember), EntityID: contactID, Field: mcp.FieldHouseholdMemberHouseholdID, Previous: p, Current: current.String()}
 }
 
+// createdChange is the change row of a household a call created, with the
+// envelope name and address lines it was created with.
+func createdChange(householdID uuid.UUID, envelopeName string, address service.Address) mcptest.Change {
+	return mcptest.Change{Entity: string(mcp.EntityHousehold), EntityID: householdID, Field: mcp.FieldRow, Current: map[string]any{
+		"envelope_name": envelopeName, "address_1": address.Address1, "address_2": address.Address2,
+		"city": address.City, "state": address.State, "zip": address.Zip, "country": address.Country,
+	}}
+}
+
 type gotMember struct {
 	ID       uuid.UUID `json:"id"`
 	FullName string    `json:"full_name"`
@@ -93,7 +102,8 @@ func TestSetMailingAddress(t *testing.T) {
 		assert.Equal(t, []uuid.UUID{c.ID}, memberIDs(stored))
 		assert.Equal(t, service.Address{Address1: "3 First Ave", City: "Ogdenville"}, stored.Address)
 		assert.Empty(t, got.SharedWith)
-		assert.Equal(t, []mcptest.Change{memberChange(c.ID, nil, stored.ID)}, call.Changes)
+		// spec: MCP-027.creations
+		assert.Equal(t, []mcptest.Change{createdChange(stored.ID, c.FullName, stored.Address), memberChange(c.ID, nil, stored.ID)}, call.Changes)
 	})
 
 	t.Run("a line set to its stored value records no row", func(t *testing.T) {
@@ -142,7 +152,8 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 		assert.Equal(t, "The Empty Household", got.EnvelopeName)
 		assert.Equal(t, map[string]string{"city": "Springfield"}, got.Address)
 		assert.Empty(t, got.Members)
-		assert.Empty(t, call.Changes)
+		// spec: MCP-027.creations
+		assert.Equal(t, []mcptest.Change{createdChange(got.ID, "The Empty Household", service.Address{City: "Springfield"})}, call.Changes)
 		stored := f.stored(t, got.ID)
 		assert.Equal(t, "The Empty Household", stored.EnvelopeName)
 		assert.Empty(t, stored.Members)
@@ -163,7 +174,7 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 		var got gotHousehold
 		call := f.write(t, "create_household", `"envelope_name":"The New Household","contact_ids":["`+c.ID.String()+`"]`, &got)
 		assert.Equal(t, []gotMember{{ID: c.ID, FullName: c.FullName}}, got.Members)
-		assert.Equal(t, []mcptest.Change{memberChange(c.ID, &left, got.ID)}, call.Changes)
+		assert.Equal(t, []mcptest.Change{createdChange(got.ID, "The New Household", service.Address{}), memberChange(c.ID, &left, got.ID)}, call.Changes)
 		assert.Empty(t, f.stored(t, left).Members)
 		assert.Equal(t, before, f.untouched(t, c.ID))
 	})
@@ -205,7 +216,7 @@ func TestCreateAndUpdateHousehold(t *testing.T) {
 		var got gotHousehold
 		require.NoError(t, json.Unmarshal([]byte(text), &got))
 		assert.Equal(t, []gotMember{{ID: c.ID, FullName: c.FullName}}, got.Members)
-		assert.Equal(t, []mcptest.Change{memberChange(c.ID, &first.ID, got.ID)}, f.LastCall(t).Changes)
+		assert.Equal(t, []mcptest.Change{createdChange(got.ID, got.EnvelopeName, service.Address{}), memberChange(c.ID, &first.ID, got.ID)}, f.LastCall(t).Changes)
 		assert.Empty(t, f.stored(t, first.ID).Members)
 	})
 

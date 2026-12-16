@@ -249,6 +249,25 @@ func TestAssertService_ReportsChangedAssertions(t *testing.T) {
 		assert.Empty(t, out.Changed)
 	})
 
+	t.Run("the inserted row is flagged, and an existing one is not", func(t *testing.T) {
+		// spec: KNW-095.inserted-flagged
+		t.Parallel()
+		gen, _ := migrationGenerator(t)
+		subject := h.seedPerson(t, ctx, gen.Prefix(), "subj")
+		first := h.assertTx(t, ctx, textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "a"))
+		assert.True(t, first.Created, "the first write inserted its row")
+
+		again := h.assertTx(t, ctx, textFactReq(subject, "job_title", "Engineer", gen.Prefix(), "b"))
+		assert.Equal(t, first.Assertion.ID, again.Assertion.ID)
+		assert.False(t, again.Created, "a corroboration inserts no row")
+
+		successor := h.assertTx(t, ctx, textFactReq(subject, "job_title", "Manager", gen.Prefix(), "c"))
+		assert.True(t, successor.Created, "a successor inserts its row")
+		for _, c := range successor.Changed {
+			assert.NotEqual(t, successor.Assertion.ID, c.AssertionID, "the inserted row is not listed as changed")
+		}
+	})
+
 	t.Run("acceptance that supersedes an accepted assertion lists both", func(t *testing.T) {
 		// spec: KNW-095.changed-listed, KNW-095.prior-state
 		t.Parallel()

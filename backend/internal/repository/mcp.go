@@ -61,20 +61,24 @@ type MCPCredentialAuth struct {
 }
 
 // MCPCall is one call row. The caller sets ID. The database stamps
-// CreatedAt when the row is inserted, so an insert ignores the field.
+// CreatedAt and RecordsCreations when the row is inserted, so an insert
+// ignores those fields. Reverts names the call a revert_call call reversed.
+// RecordsCreations is false only on a row written before the change rows
+// recorded the rows a call created.
 type MCPCall struct {
-	ID, AgentID, CredentialID uuid.UUID
-	Tool                      string
-	Intent                    *string
-	Arguments                 json.RawMessage
-	RequestID                 *string
-	ArgumentsSHA256           []byte
-	Outcome                   string
-	ErrorCode                 *string
-	ReplayOf, ParentCallID    *uuid.UUID
-	Result                    json.RawMessage
-	DurationMS                int32
-	CreatedAt                 time.Time
+	ID, AgentID, CredentialID       uuid.UUID
+	Tool                            string
+	Intent                          *string
+	Arguments                       json.RawMessage
+	RequestID                       *string
+	ArgumentsSHA256                 []byte
+	Outcome                         string
+	ErrorCode                       *string
+	ReplayOf, ParentCallID, Reverts *uuid.UUID
+	Result                          json.RawMessage
+	DurationMS                      int32
+	CreatedAt                       time.Time
+	RecordsCreations                bool
 }
 
 // MCPChange is one value a call overwrote. Previous and Current are JSON; an
@@ -265,6 +269,49 @@ func (r *MCPRepository) FindOKCallTx(ctx context.Context, tx pgx.Tx, agentID uui
 	return &call, nil
 }
 
+// ListRequestCallsTx returns every top-level row of the agent's request id,
+// whatever its outcome, oldest first.
+func (r *MCPRepository) ListRequestCallsTx(ctx context.Context, tx pgx.Tx, agentID uuid.UUID, requestID string) ([]MCPCall, error) {
+	rows, err := db.New(tx).ListMCPTopLevelCallsByRequest(ctx, db.ListMCPTopLevelCallsByRequestParams{AgentID: agentID, RequestID: requestID})
+	if err != nil {
+		return nil, fmt.Errorf("list calls of request id: %w", err)
+	}
+	out := make([]MCPCall, len(rows))
+	for i, row := range rows {
+		out[i] = convertMCPCall(row)
+	}
+	return out, nil
+}
+
+// FindRevertOfTx returns the revert_call call that reversed the call, or nil
+// when none did.
+func (r *MCPRepository) FindRevertOfTx(ctx context.Context, tx pgx.Tx, callID uuid.UUID) (*MCPCall, error) {
+	row, err := db.New(tx).FindMCPRevertOf(ctx, callID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	call := convertMCPCall(row)
+	return &call, nil
+}
+
+// GetCallTx returns the call with its change rows and child calls, whole,
+// read in tx.
+func (r *MCPRepository) GetCallTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (MCPCallDetail, error) {
+	q := db.New(tx)
+	row, err := q.GetMCPCall(ctx, id)
+	if err != nil {
+		return MCPCallDetail{}, notFoundOnNoRows(err)
+	}
+	details, err := callDetails(ctx, q, []MCPCall{convertMCPCall(row)})
+	if err != nil {
+		return MCPCallDetail{}, err
+	}
+	return details[0], nil
+}
+
 // InsertCallTx inserts the call row in tx.
 func (r *MCPRepository) InsertCallTx(ctx context.Context, tx pgx.Tx, call MCPCall) error {
 	return insertMCPCall(ctx, db.New(tx), call)
@@ -295,7 +342,7 @@ func insertMCPCall(ctx context.Context, q *db.Queries, c MCPCall) error {
 		Intent: c.Intent, Arguments: c.Arguments, RequestID: c.RequestID,
 		ArgumentsSha256: c.ArgumentsSHA256, Outcome: c.Outcome, ErrorCode: c.ErrorCode,
 		ReplayOf: c.ReplayOf, ParentCallID: c.ParentCallID, Result: c.Result,
-		DurationMs: c.DurationMS,
+		DurationMs: c.DurationMS, Reverts: c.Reverts,
 	})
 }
 
@@ -324,7 +371,7 @@ func (r *MCPRepository) GetCall(ctx context.Context, id uuid.UUID) (MCPCallDetai
 	if err != nil {
 		return MCPCallDetail{}, notFoundOnNoRows(err)
 	}
-	details, err := r.callDetails(ctx, []MCPCall{convertMCPCall(row)})
+	details, err := callDetails(ctx, r.database.Queries, []MCPCall{convertMCPCall(row)})
 	if err != nil {
 		return MCPCallDetail{}, err
 	}
@@ -333,12 +380,12 @@ func (r *MCPRepository) GetCall(ctx context.Context, id uuid.UUID) (MCPCallDetai
 
 // callDetails attaches to each call its change rows and its children's
 // details, two queries per level of children.
-func (r *MCPRepository) callDetails(ctx context.Context, calls []MCPCall) ([]MCPCallDetail, error) {
+func callDetails(ctx context.Context, q *db.Queries, calls []MCPCall) ([]MCPCallDetail, error) {
 	ids := make([]uuid.UUID, len(calls))
 	for i, c := range calls {
 		ids[i] = c.ID
 	}
-	changeRows, err := r.database.Queries.ListMCPChanges(ctx, ids)
+	changeRows, err := q.ListMCPChanges(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list mcp changes: %w", err)
 	}
@@ -349,7 +396,7 @@ func (r *MCPRepository) callDetails(ctx context.Context, calls []MCPCall) ([]MCP
 			Previous: c.Previous, Current: c.Current,
 		})
 	}
-	childRows, err := r.database.Queries.ListMCPCallChildren(ctx, ids)
+	childRows, err := q.ListMCPCallChildren(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list mcp call children: %w", err)
 	}
@@ -359,7 +406,7 @@ func (r *MCPRepository) callDetails(ctx context.Context, calls []MCPCall) ([]MCP
 		for i, c := range childRows {
 			childCalls[i] = convertMCPCall(c)
 		}
-		childDetails, err := r.callDetails(ctx, childCalls)
+		childDetails, err := callDetails(ctx, q, childCalls)
 		if err != nil {
 			return nil, err
 		}
@@ -384,8 +431,8 @@ func convertMCPCall(c *db.McpCall) MCPCall {
 		ID: c.ID, AgentID: c.AgentID, CredentialID: c.CredentialID, Tool: c.Tool,
 		Intent: c.Intent, Arguments: c.Arguments, RequestID: c.RequestID,
 		ArgumentsSHA256: c.ArgumentsSha256, Outcome: c.Outcome, ErrorCode: c.ErrorCode,
-		ReplayOf: c.ReplayOf, ParentCallID: c.ParentCallID, Result: c.Result,
-		DurationMS: c.DurationMs, CreatedAt: c.CreatedAt,
+		ReplayOf: c.ReplayOf, ParentCallID: c.ParentCallID, Reverts: c.Reverts, Result: c.Result,
+		DurationMS: c.DurationMs, CreatedAt: c.CreatedAt, RecordsCreations: c.RecordsCreations,
 	}
 }
 

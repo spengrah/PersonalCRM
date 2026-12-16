@@ -357,6 +357,25 @@ func (h *CadenceUpdater) ApplySkip(ctx context.Context, tx pgx.Tx, contactID uui
 	})
 }
 
+// ApplyRestoredSkip writes a skip back exactly as it stood before a cadence
+// change cleared it: contact_by and the three skip-state columns. revert_call
+// restores the clock of a cadence change it reverts through it. It leaves
+// awaiting_reply_until alone, which a cadence change never wrote.
+func (h *CadenceUpdater) ApplyRestoredSkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, contactBy, skippedAt time.Time, skippedContactBy *time.Time, reason string) error {
+	if tx == nil {
+		return errors.New("cadence_updater: nil tx")
+	}
+	if h.mode == CadenceModeOff {
+		return nil
+	}
+	if err := repository.SetDerivedWriterTx(ctx, tx, repository.DerivedWriterCadence); err != nil {
+		return err
+	}
+	return db.New(tx).RestoreContactSkip(ctx, db.RestoreContactSkipParams{
+		ContactBy: contactBy, SkippedAt: skippedAt, SkippedContactBy: skippedContactBy, Reason: reason, ID: contactID,
+	})
+}
+
 // ApplyUndoSkip restores the recorded pre-skip contact_by and clears skip
 // state. Returns an error when no row carried skip state (the caller checks
 // cadence.UndoSkipAvailable first, so this is a race, not a user error).

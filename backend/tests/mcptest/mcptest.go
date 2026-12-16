@@ -189,7 +189,13 @@ func ResearchToolDeps(t *testing.T, h *synthetic.Harness) mcpresearch.ResearchTo
 		Facts:      mcpknowledge.NewFacts(AssertService(t, h), predicates, contacts),
 		Contacts:   h.ContactService(),
 		Methods:    ContactMethodService(t, h),
+		Notes:      NoteService(h),
 	}
+}
+
+// NoteService is the production note service on the harness's database.
+func NoteService(h *synthetic.Harness) *service.NoteService {
+	return service.NewNoteService(repository.NewNoteRepository(h.Database().Queries), h.ContactRepo())
 }
 
 // AssertService is the production assert service on the harness's database,
@@ -261,13 +267,15 @@ func ToolDeps(t *testing.T, h *synthetic.Harness, calls *repository.MCPRepositor
 			Methods:    ContactMethodService(t, h),
 			Households: service.NewHouseholdService(h.Database(), h.ContactService(), accelerated.GetCurrentTime),
 		},
-		Notes: service.NewNoteService(repository.NewNoteRepository(h.Database().Queries), h.ContactRepo()),
+		Notes: NoteService(h),
 		Interactions: mcpinteractions.InteractionToolDeps{
 			Contacts: h.ContactService(),
 			Content:  InteractionContentService(h),
 			Log:      h.ManualInteractionHandler(),
 		},
-		Knowledge: KnowledgeToolDeps(t, h),
-		Research:  ResearchToolDeps(t, h),
+		Knowledge:   KnowledgeToolDeps(t, h),
+		Research:    ResearchToolDeps(t, h),
+		Corrections: h.InteractionCorrectionService(),
+		Assert:      AssertService(t, h),
 	}
 }

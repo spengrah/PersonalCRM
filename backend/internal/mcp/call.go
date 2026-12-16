@@ -253,12 +253,14 @@ func (e *operationError) Error() string {
 func (e *operationError) Unwrap() error { return e.err }
 
 // writeScope is one write call's transaction and what its handlers report:
-// the change rows Record collects and, for a batch, its child rows.
+// the change rows Record collects, for a batch its child rows, and for a
+// revert_call call the call it reversed.
 type writeScope struct {
 	tx        pgx.Tx
 	caller    Caller
 	changes   []repository.MCPChange
 	children  []repository.MCPCall
+	reverts   *uuid.UUID
 	recordErr error
 }
 
@@ -353,6 +355,7 @@ func (p *pipeline) writeTx(ctx, work context.Context, c *call, t Tool) (committe
 
 	row := c.row(OutcomeOK, "")
 	row.Result = result
+	row.Reverts = w.reverts
 	if err := p.commitOK(ctx, tx, row, w); err != nil {
 		return committed{err: unrecorded(c, err)}, nil
 	}

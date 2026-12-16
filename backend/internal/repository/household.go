@@ -217,11 +217,60 @@ func (r *HouseholdRepository) AddFirstMembers(ctx context.Context, householdID u
 }
 
 // LockCard locks a household's card row for a year, inserting one with
-// nothing stored when it has none, and returns its stored values. The
-// inserted row reads as no row does in holiday_card_effective.
-func (r *HouseholdRepository) LockCard(ctx context.Context, householdID uuid.UUID, year int32) (*db.HolidayCard, error) {
-	if err := r.queries.EnsureHolidayCard(ctx, db.EnsureHolidayCardParams{HouseholdID: householdID, Year: year}); err != nil {
-		return nil, err
+// nothing stored when it has none, and returns its stored values and
+// whether it inserted the row.
+func (r *HouseholdRepository) LockCard(ctx context.Context, householdID uuid.UUID, year int32) (*db.HolidayCard, bool, error) {
+	inserted, err := r.queries.EnsureHolidayCard(ctx, db.EnsureHolidayCardParams{HouseholdID: householdID, Year: year})
+	if err != nil {
+		return nil, false, err
 	}
-	return r.queries.LockHolidayCard(ctx, db.LockHolidayCardParams{HouseholdID: householdID, Year: year})
+	card, err := r.queries.LockHolidayCard(ctx, db.LockHolidayCardParams{HouseholdID: householdID, Year: year})
+	return card, inserted > 0, err
+}
+
+// LockExistingCard locks a household's card row for a year without
+// inserting one, and returns db.ErrNotFound when it has none.
+func (r *HouseholdRepository) LockExistingCard(ctx context.Context, householdID uuid.UUID, year int32) (*db.HolidayCard, error) {
+	card, err := r.queries.LockHolidayCard(ctx, db.LockHolidayCardParams{HouseholdID: householdID, Year: year})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, db.ErrNotFound
+	}
+	return card, err
+}
+
+// DeleteCard deletes the household's card row for a year.
+func (r *HouseholdRepository) DeleteCard(ctx context.Context, householdID uuid.UUID, year int32) error {
+	return r.queries.DeleteHolidayCard(ctx, db.DeleteHolidayCardParams{HouseholdID: householdID, Year: year})
+}
+
+// RemoveMember takes the contact out of the household and reports whether it
+// belonged to it.
+func (r *HouseholdRepository) RemoveMember(ctx context.Context, householdID, contactID uuid.UUID) (bool, error) {
+	n, err := r.queries.RemoveHouseholdMember(ctx, db.RemoveHouseholdMemberParams{ContactID: contactID, HouseholdID: householdID})
+	return n > 0, err
+}
+
+// CountMemberships counts the contacts, live or not, that belong to the
+// household.
+func (r *HouseholdRepository) CountMemberships(ctx context.Context, householdID uuid.UUID) (int64, error) {
+	return r.queries.CountHouseholdMemberships(ctx, householdID)
+}
+
+// ListCardYears returns the years for which the household has a card row.
+func (r *HouseholdRepository) ListCardYears(ctx context.Context, householdID uuid.UUID) ([]int32, error) {
+	return r.queries.ListHolidayCardYears(ctx, householdID)
+}
+
+// Delete deletes the household with its card rows and memberships.
+func (r *HouseholdRepository) Delete(ctx context.Context, id uuid.UUID) error {
+	return r.queries.DeleteHousehold(ctx, id)
+}
+
+// SetCardStored sets the stored values of the household's card row for a
+// year, which LockCard ensures, exactly as given; a nil sending stores no
+// Sending choice.
+func (r *HouseholdRepository) SetCardStored(ctx context.Context, householdID uuid.UUID, year int32, sending *bool, sent, received bool) error {
+	return r.queries.SetHolidayCardStored(ctx, db.SetHolidayCardStoredParams{
+		HouseholdID: householdID, Year: year, Sending: sending, Sent: sent, Received: received,
+	})
 }

@@ -43,7 +43,7 @@ func (q *Queries) AcquireMCPResearchLock(ctx context.Context) error {
 }
 
 const FindMCPOKCall = `-- name: FindMCPOKCall :one
-SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at FROM mcp_call
+SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at, records_creations, reverts FROM mcp_call
 WHERE agent_id = $1
   AND request_id = $2::text
   AND outcome = 'ok'
@@ -76,6 +76,39 @@ func (q *Queries) FindMCPOKCall(ctx context.Context, arg FindMCPOKCallParams) (*
 		&i.Result,
 		&i.DurationMs,
 		&i.CreatedAt,
+		&i.RecordsCreations,
+		&i.Reverts,
+	)
+	return &i, err
+}
+
+const FindMCPRevertOf = `-- name: FindMCPRevertOf :one
+SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at, records_creations, reverts FROM mcp_call WHERE reverts = $1::uuid
+`
+
+// The revert_call row that reversed the call, when one did.
+func (q *Queries) FindMCPRevertOf(ctx context.Context, callID uuid.UUID) (*McpCall, error) {
+	row := q.db.QueryRow(ctx, FindMCPRevertOf, callID)
+	var i McpCall
+	err := row.Scan(
+		&i.ID,
+		&i.Seq,
+		&i.AgentID,
+		&i.CredentialID,
+		&i.Tool,
+		&i.Intent,
+		&i.Arguments,
+		&i.RequestID,
+		&i.ArgumentsSha256,
+		&i.Outcome,
+		&i.ErrorCode,
+		&i.ReplayOf,
+		&i.ParentCallID,
+		&i.Result,
+		&i.DurationMs,
+		&i.CreatedAt,
+		&i.RecordsCreations,
+		&i.Reverts,
 	)
 	return &i, err
 }
@@ -98,7 +131,7 @@ func (q *Queries) GetMCPAgentByName(ctx context.Context, name string) (*McpAgent
 }
 
 const GetMCPCall = `-- name: GetMCPCall :one
-SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at FROM mcp_call WHERE id = $1
+SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at, records_creations, reverts FROM mcp_call WHERE id = $1
 `
 
 func (q *Queries) GetMCPCall(ctx context.Context, id uuid.UUID) (*McpCall, error) {
@@ -121,6 +154,8 @@ func (q *Queries) GetMCPCall(ctx context.Context, id uuid.UUID) (*McpCall, error
 		&i.Result,
 		&i.DurationMs,
 		&i.CreatedAt,
+		&i.RecordsCreations,
+		&i.Reverts,
 	)
 	return &i, err
 }
@@ -193,13 +228,13 @@ const InsertMCPCall = `-- name: InsertMCPCall :exec
 INSERT INTO mcp_call (
     id, agent_id, credential_id, tool, intent, arguments, request_id,
     arguments_sha256, outcome, error_code, replay_of, parent_call_id, result,
-    duration_ms
+    duration_ms, reverts
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7,
     $8, $9, $10,
     $11, $12, $13,
-    $14
+    $14, $15
 )
 `
 
@@ -218,6 +253,7 @@ type InsertMCPCallParams struct {
 	ParentCallID    *uuid.UUID `json:"parent_call_id"`
 	Result          []byte     `json:"result"`
 	DurationMs      int32      `json:"duration_ms"`
+	Reverts         *uuid.UUID `json:"reverts"`
 }
 
 func (q *Queries) InsertMCPCall(ctx context.Context, arg InsertMCPCallParams) error {
@@ -236,6 +272,7 @@ func (q *Queries) InsertMCPCall(ctx context.Context, arg InsertMCPCallParams) er
 		arg.ParentCallID,
 		arg.Result,
 		arg.DurationMs,
+		arg.Reverts,
 	)
 	return err
 }
@@ -324,7 +361,7 @@ func (q *Queries) ListMCPAgents(ctx context.Context) ([]*McpAgent, error) {
 }
 
 const ListMCPCallChildren = `-- name: ListMCPCallChildren :many
-SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at FROM mcp_call
+SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at, records_creations, reverts FROM mcp_call
 WHERE parent_call_id = ANY($1::uuid[])
 ORDER BY seq
 `
@@ -356,6 +393,8 @@ func (q *Queries) ListMCPCallChildren(ctx context.Context, parentIds []uuid.UUID
 			&i.Result,
 			&i.DurationMs,
 			&i.CreatedAt,
+			&i.RecordsCreations,
+			&i.Reverts,
 		); err != nil {
 			return nil, err
 		}
@@ -368,7 +407,7 @@ func (q *Queries) ListMCPCallChildren(ctx context.Context, parentIds []uuid.UUID
 }
 
 const ListMCPCalls = `-- name: ListMCPCalls :many
-SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at FROM mcp_call
+SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at, records_creations, reverts FROM mcp_call
 WHERE parent_call_id IS NULL
   AND ($1::uuid IS NULL OR agent_id = $1::uuid)
   AND ($2::text IS NULL OR tool = $2::text)
@@ -427,6 +466,8 @@ func (q *Queries) ListMCPCalls(ctx context.Context, arg ListMCPCallsParams) ([]*
 			&i.Result,
 			&i.DurationMs,
 			&i.CreatedAt,
+			&i.RecordsCreations,
+			&i.Reverts,
 		); err != nil {
 			return nil, err
 		}
@@ -501,6 +542,60 @@ func (q *Queries) ListMCPCredentials(ctx context.Context) ([]*ListMCPCredentials
 			&i.AgentID,
 			&i.CreatedAt,
 			&i.RevokedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ListMCPTopLevelCallsByRequest = `-- name: ListMCPTopLevelCallsByRequest :many
+SELECT id, seq, agent_id, credential_id, tool, intent, arguments, request_id, arguments_sha256, outcome, error_code, replay_of, parent_call_id, result, duration_ms, created_at, records_creations, reverts FROM mcp_call
+WHERE agent_id = $1
+  AND request_id = $2::text
+  AND parent_call_id IS NULL
+ORDER BY seq
+`
+
+type ListMCPTopLevelCallsByRequestParams struct {
+	AgentID   uuid.UUID `json:"agent_id"`
+	RequestID string    `json:"request_id"`
+}
+
+// Every top-level row of an agent's request id, ok or not, in the order they
+// were written.
+func (q *Queries) ListMCPTopLevelCallsByRequest(ctx context.Context, arg ListMCPTopLevelCallsByRequestParams) ([]*McpCall, error) {
+	rows, err := q.db.Query(ctx, ListMCPTopLevelCallsByRequest, arg.AgentID, arg.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*McpCall{}
+	for rows.Next() {
+		var i McpCall
+		if err := rows.Scan(
+			&i.ID,
+			&i.Seq,
+			&i.AgentID,
+			&i.CredentialID,
+			&i.Tool,
+			&i.Intent,
+			&i.Arguments,
+			&i.RequestID,
+			&i.ArgumentsSha256,
+			&i.Outcome,
+			&i.ErrorCode,
+			&i.ReplayOf,
+			&i.ParentCallID,
+			&i.Result,
+			&i.DurationMs,
+			&i.CreatedAt,
+			&i.RecordsCreations,
+			&i.Reverts,
 		); err != nil {
 			return nil, err
 		}

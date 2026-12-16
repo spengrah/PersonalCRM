@@ -93,22 +93,20 @@ type HouseholdWrite struct {
 // it changes. A value is trimmed, and a blank one is a
 // *BlankHouseholdFieldError.
 func (p HouseholdPatch) apply(h *db.Household) (repository.HouseholdFields, []FieldChange, error) {
-	f := repository.HouseholdFields{
-		EnvelopeName: h.EnvelopeName, Address1: h.Address1, Address2: h.Address2,
-		City: h.City, State: h.State, Zip: h.Zip, Country: h.Country,
-	}
+	f := fieldsOf(h)
+	values := householdFieldValues(&f)
 	fields := []struct {
 		name  string
 		value *string
 		patch *string
 	}{
-		{HouseholdFieldEnvelopeName, &f.EnvelopeName, p.EnvelopeName},
-		{HouseholdFieldAddress1, &f.Address1, p.Address.Address1},
-		{HouseholdFieldAddress2, &f.Address2, p.Address.Address2},
-		{HouseholdFieldCity, &f.City, p.Address.City},
-		{HouseholdFieldState, &f.State, p.Address.State},
-		{HouseholdFieldZip, &f.Zip, p.Address.Zip},
-		{HouseholdFieldCountry, &f.Country, p.Address.Country},
+		{HouseholdFieldEnvelopeName, values[HouseholdFieldEnvelopeName], p.EnvelopeName},
+		{HouseholdFieldAddress1, values[HouseholdFieldAddress1], p.Address.Address1},
+		{HouseholdFieldAddress2, values[HouseholdFieldAddress2], p.Address.Address2},
+		{HouseholdFieldCity, values[HouseholdFieldCity], p.Address.City},
+		{HouseholdFieldState, values[HouseholdFieldState], p.Address.State},
+		{HouseholdFieldZip, values[HouseholdFieldZip], p.Address.Zip},
+		{HouseholdFieldCountry, values[HouseholdFieldCountry], p.Address.Country},
 	}
 	var changes []FieldChange
 	for _, field := range fields {
@@ -125,6 +123,62 @@ func (p HouseholdPatch) apply(h *db.Household) (repository.HouseholdFields, []Fi
 		}
 	}
 	return f, changes, nil
+}
+
+// fieldsOf is h's user-editable fields.
+func fieldsOf(h *db.Household) repository.HouseholdFields {
+	return repository.HouseholdFields{
+		EnvelopeName: h.EnvelopeName, Address1: h.Address1, Address2: h.Address2,
+		City: h.City, State: h.State, Zip: h.Zip, Country: h.Country,
+	}
+}
+
+// householdFieldValues maps each household field an overwrite names to its
+// value in f: the one mapping from field names to columns.
+func householdFieldValues(f *repository.HouseholdFields) map[string]*string {
+	return map[string]*string{
+		HouseholdFieldEnvelopeName: &f.EnvelopeName, HouseholdFieldAddress1: &f.Address1,
+		HouseholdFieldAddress2: &f.Address2, HouseholdFieldCity: &f.City,
+		HouseholdFieldState: &f.State, HouseholdFieldZip: &f.Zip, HouseholdFieldCountry: &f.Country,
+	}
+}
+
+// HouseholdFieldValue is the value h stores in the named household field,
+// and whether the name is a household field.
+func HouseholdFieldValue(h *db.Household, field string) (string, bool) {
+	f := fieldsOf(h)
+	v, ok := householdFieldValues(&f)[field]
+	if !ok {
+		return "", false
+	}
+	return *v, true
+}
+
+// RestoreHouseholdFieldTx sets one household field to value inside tx, an
+// empty address line included, as the GUI's household editor may, and
+// returns the value it replaced, read under the household's row lock.
+// revert_call restores a field an agent's write changed with it. It returns
+// db.ErrNotFound for an unknown household.
+func (s *HouseholdService) RestoreHouseholdFieldTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, field, value string) (string, error) {
+	repo := repository.NewHouseholdRepository(db.New(tx))
+	h, err := repo.Lock(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	f := fieldsOf(h)
+	target, ok := householdFieldValues(&f)[field]
+	if !ok {
+		return "", fmt.Errorf("unknown household field %q", field)
+	}
+	previous := *target
+	if previous == value {
+		return previous, nil
+	}
+	*target = value
+	if _, err := repo.Update(ctx, id, f); err != nil {
+		return "", err
+	}
+	return previous, nil
 }
 
 // maxMembershipPasses bounds addMembersTx's passes. A pass after the first
@@ -312,12 +366,16 @@ type CardChange struct {
 }
 
 // CardWrite is what a caller-transaction card write did: the household and
-// its card state after it, each stored field it changed, and, when it
-// created a one-person household, the contact it put there.
+// its card state after it, whether it inserted the year's card row, each
+// stored field it changed, and, when it created a one-person household, that
+// household as created and the contact it put there. Created is nil when the
+// household existed.
 type CardWrite struct {
 	HouseholdID uuid.UUID
 	Card        CardState
+	CardCreated bool
 	Changes     []CardChange
+	Created     *Household
 	Memberships []MembershipChange
 }
 
@@ -356,6 +414,8 @@ func (s *HouseholdService) LogReceivedTx(ctx context.Context, tx pgx.Tx, year in
 		return CardWrite{}, err
 	}
 	if created {
+		household := householdOf(h)
+		w.Created = &household
 		w.Memberships = []MembershipChange{{ContactID: contactID, Current: h.ID}}
 	}
 	return w, nil
@@ -363,7 +423,7 @@ func (s *HouseholdService) LogReceivedTx(ctx context.Context, tx pgx.Tx, year in
 
 // patchCardTx is SetCardTx's write for a household known to exist.
 func patchCardTx(ctx context.Context, repo *repository.HouseholdRepository, householdID uuid.UUID, year int, patch CardPatch) (CardWrite, error) {
-	before, err := repo.LockCard(ctx, householdID, int32(year))
+	before, cardCreated, err := repo.LockCard(ctx, householdID, int32(year))
 	if err != nil {
 		return CardWrite{}, err
 	}
@@ -374,27 +434,91 @@ func patchCardTx(ctx context.Context, repo *repository.HouseholdRepository, hous
 	if err != nil {
 		return CardWrite{}, err
 	}
-	after, err := repo.LockCard(ctx, householdID, int32(year))
+	after, _, err := repo.LockCard(ctx, householdID, int32(year))
 	if err != nil {
 		return CardWrite{}, err
 	}
 	w := CardWrite{
 		HouseholdID: householdID,
+		CardCreated: cardCreated,
 		Card:        CardState{Year: year, SendingChoice: after.Sending, Sending: card.Sending, Sent: card.Sent, Received: card.Received},
 	}
-	for _, field := range []struct {
-		name          string
-		before, after *bool
-	}{
-		{CardFieldSending, before.Sending, after.Sending},
-		{CardFieldSent, &before.Sent, &after.Sent},
-		{CardFieldReceived, &before.Received, &after.Received},
-	} {
-		if !equalBool(field.before, field.after) {
-			w.Changes = append(w.Changes, CardChange{Field: field.name, Previous: field.before, Current: field.after})
+	for _, field := range cardFields {
+		if previous, current := field.get(before), field.get(after); !equalBool(previous, current) {
+			w.Changes = append(w.Changes, CardChange{Field: field.name, Previous: previous, Current: current})
 		}
 	}
 	return w, nil
+}
+
+// cardFields are the card fields a CardChange names, in the order a write
+// reports them, each with how it is read from and written to a card row: the
+// one definition of the card's fields, which recording, reading, restoring
+// and the empty-card test all use. Sending is nil when no Sending choice is
+// stored.
+var cardFields = []struct {
+	name string
+	get  func(*db.HolidayCard) *bool
+	set  func(*db.HolidayCard, *bool)
+}{
+	{CardFieldSending, func(c *db.HolidayCard) *bool { return c.Sending }, func(c *db.HolidayCard, v *bool) { c.Sending = v }},
+	{CardFieldSent, func(c *db.HolidayCard) *bool { return &c.Sent }, func(c *db.HolidayCard, v *bool) { c.Sent = v != nil && *v }},
+	{CardFieldReceived, func(c *db.HolidayCard) *bool { return &c.Received }, func(c *db.HolidayCard, v *bool) { c.Received = v != nil && *v }},
+}
+
+// CardFieldValue is the value card stores in the named card field, and
+// whether the name is a card field.
+func CardFieldValue(card *db.HolidayCard, field string) (*bool, bool) {
+	for _, f := range cardFields {
+		if f.name == field {
+			return f.get(card), true
+		}
+	}
+	return nil, false
+}
+
+// CardStoresNothing reports whether card stores no value: no Sending choice,
+// and neither I sent nor They sent.
+func CardStoresNothing(card *db.HolidayCard) bool {
+	for _, f := range cardFields {
+		if v := f.get(card); v != nil && *v {
+			return false
+		}
+	}
+	return card.Sending == nil
+}
+
+// RestoreCardFieldTx sets one field of the household's existing card row
+// for year to value inside tx, an unset Sending choice included, which no
+// GUI path stores, and returns the value it replaced. revert_call restores a
+// card value an agent's write changed with it. It returns db.ErrNotFound
+// when the household has no card row for year.
+func (s *HouseholdService) RestoreCardFieldTx(ctx context.Context, tx pgx.Tx, householdID uuid.UUID, year int, field string, value *bool) (*bool, error) {
+	repo := repository.NewHouseholdRepository(db.New(tx))
+	card, err := repo.LockExistingCard(ctx, householdID, int32(year))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range cardFields {
+		if f.name != field {
+			continue
+		}
+		stored := f.get(card)
+		if equalBool(stored, value) {
+			return stored, nil
+		}
+		if stored != nil {
+			v := *stored
+			stored = &v
+		}
+		restored := *card
+		f.set(&restored, value)
+		if err := repo.SetCardStored(ctx, householdID, int32(year), restored.Sending, restored.Sent, restored.Received); err != nil {
+			return nil, err
+		}
+		return stored, nil
+	}
+	return nil, fmt.Errorf("unknown holiday card field %q", field)
 }
 
 func equalBool(a, b *bool) bool {

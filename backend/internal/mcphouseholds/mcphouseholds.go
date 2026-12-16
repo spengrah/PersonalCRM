@@ -102,13 +102,23 @@ func toMembers(ms []service.HouseholdMember, except uuid.UUID) []member {
 	return out
 }
 
-// recordHousehold records each household field the write changed and each
-// contact it put in the household.
+// recordHousehold records the household when the write created it, each
+// household field the write changed, and each contact it put in the
+// household.
 func recordHousehold(env mcp.WriteEnv, w *service.HouseholdWrite) {
+	if w.Created {
+		recordCreatedHousehold(env, w.Household)
+	}
 	for _, f := range w.Fields {
 		env.Record(mcp.Change{Entity: mcp.EntityHousehold, EntityID: w.Household.ID, Field: f.Field, Previous: f.Previous, Current: f.Current})
 	}
 	recordMemberships(env, w.Memberships)
+}
+
+// recordCreatedHousehold records a household a call created, before any
+// membership or card change of it, so revert_call deletes it last.
+func recordCreatedHousehold(env mcp.WriteEnv, h service.Household) {
+	env.Record(mcp.Change{Entity: mcp.EntityHousehold, EntityID: h.ID, Field: mcp.FieldRow, Current: mcp.HouseholdRowOf(h)})
 }
 
 func recordMemberships(env mcp.WriteEnv, changes []service.MembershipChange) {
@@ -199,12 +209,6 @@ type cardResult struct {
 	card
 }
 
-// cardValue is a holiday card change row's previous or current value.
-type cardValue struct {
-	Year  int   `json:"year"`
-	Value *bool `json:"value"`
-}
-
 func setHolidayCard(households *service.HouseholdService) func(context.Context, mcp.WriteEnv, setCardInput) (cardResult, error) {
 	return func(ctx context.Context, env mcp.WriteEnv, in setCardInput) (cardResult, error) {
 		var w service.CardWrite
@@ -228,10 +232,16 @@ func setHolidayCard(households *service.HouseholdService) func(context.Context, 
 		if err != nil {
 			return cardResult{}, err
 		}
+		if w.Created != nil {
+			recordCreatedHousehold(env, *w.Created)
+		}
+		if w.CardCreated {
+			env.Record(mcp.Change{Entity: mcp.EntityHolidayCard, EntityID: w.HouseholdID, Field: mcp.FieldRow, Current: mcp.CardRow{Year: in.Year}})
+		}
 		for _, c := range w.Changes {
 			env.Record(mcp.Change{
 				Entity: mcp.EntityHolidayCard, EntityID: w.HouseholdID, Field: c.Field,
-				Previous: cardValue{Year: in.Year, Value: c.Previous}, Current: cardValue{Year: in.Year, Value: c.Current},
+				Previous: mcp.CardValue{Year: in.Year, Value: c.Previous}, Current: mcp.CardValue{Year: in.Year, Value: c.Current},
 			})
 		}
 		recordMemberships(env, w.Memberships)

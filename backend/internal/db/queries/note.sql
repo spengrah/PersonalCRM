@@ -72,14 +72,16 @@ VALUES (sqlc.arg(contact_id), sqlc.arg(body), sqlc.arg(category), sqlc.arg(sourc
 RETURNING *;
 
 -- name: AppendToContactNotepad :one
--- Appends text to the contact's notepad as a new paragraph, or creates the
+-- Appends separator and text to the contact's notepad, or creates the
 -- notepad holding the text, in one statement: the update runs under the
 -- notepad row's lock on the body as it stands then. No row comes back when
 -- the result would hold more than max_chars characters, and nothing changes.
+-- created is true when the statement inserted the notepad: an inserted row
+-- has no deleting or locking transaction, so its xmax is 0.
 INSERT INTO note (contact_id, body, category)
 SELECT sqlc.arg(contact_id), sqlc.arg(text)::text, 'notepad'
 WHERE char_length(sqlc.arg(text)::text) <= sqlc.arg(max_chars)::int
 ON CONFLICT (contact_id) WHERE category = 'notepad'
-DO UPDATE SET body = note.body || E'\n\n' || EXCLUDED.body, updated_at = NOW()
-WHERE char_length(note.body) + 2 + char_length(EXCLUDED.body) <= sqlc.arg(max_chars)::int
-RETURNING *;
+DO UPDATE SET body = note.body || sqlc.arg(separator)::text || EXCLUDED.body, updated_at = NOW()
+WHERE char_length(note.body) + char_length(sqlc.arg(separator)::text) + char_length(EXCLUDED.body) <= sqlc.arg(max_chars)::int
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref, (xmax = 0)::boolean AS created;

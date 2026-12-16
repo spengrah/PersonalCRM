@@ -201,7 +201,10 @@ func TestContactMethods(t *testing.T) {
 		require.NotNil(t, stored.PrimaryMethod)
 		assert.Equal(t, c.PrimaryMethod.ID, stored.PrimaryMethod.ID)
 		assert.Contains(t, f.methodsOf(t, c.ID), got.Method)
-		assert.Empty(t, f.LastCall(t).Changes)
+		changes := f.LastCall(t).Changes
+		require.Len(t, changes, 1, "the call records the method it created and overwrites nothing")
+		assert.Equal(t, "row", changes[0].Field)
+		assert.Equal(t, got.Method.ID, changes[0].EntityID)
 	})
 
 	t.Run("add_contact_method asking for primary, refused by schema", func(t *testing.T) {

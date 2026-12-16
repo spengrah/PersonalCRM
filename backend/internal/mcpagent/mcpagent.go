@@ -28,7 +28,7 @@ func AgentTools(calls *repository.MCPRepository) []mcp.Tool {
 			"List MCP tool calls, newest first: the agent, tool, intent, arguments, result and outcome of each. Fields over 2,000 characters are cut short and marked truncated; get_call returns one call whole.",
 			mcp.RequiresPermission(mcp.PermissionCallsRead), listCalls(calls)),
 		mcp.Read("get_call",
-			"Read one call whole: its arguments, its result, the previous and current value of each field it changed, and for a batch each operation's call. To undo a change, write the previous value back.",
+			"Read one call whole: its arguments, its result, the previous and current value of each field it changed, and for a batch each operation's call. An agent undoes one of its own writes with revert_call.",
 			mcp.RequiresPermission(mcp.PermissionCallsRead), getCall(calls)),
 	}
 }

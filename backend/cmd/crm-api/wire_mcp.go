@@ -14,8 +14,10 @@ import (
 // buildMCP is what registerRoutes mounts POST /mcp with. The tools call the
 // services the GUI's routes call, so an agent's write takes the GUI's write
 // path; the knowledge tools write through the graph's AssertService, and
-// research writes through both. In interaction-mode off, which builds no
-// manual interaction handler, log_interaction refuses every call.
+// research writes through both; revert_call reverses a write through the
+// same services and the correction routes' service. In interaction-mode
+// off, which builds no manual interaction handler, log_interaction refuses
+// every call.
 func buildMCP(database *db.Database, contactService *service.ContactService, handlersCore coreHandlers, graph graphCore) mcpserver.Deps {
 	contacts := repository.NewIdentityRepository(database.Queries)
 	calls := repository.NewMCPRepository(database)
@@ -46,6 +48,7 @@ func buildMCP(database *db.Database, contactService *service.ContactService, han
 				Facts:      facts,
 				Contacts:   contactService,
 				Methods:    handlersCore.ContactMethods,
+				Notes:      handlersCore.Notes,
 			},
 			Notes: handlersCore.Notes,
 			Interactions: mcpinteractions.InteractionToolDeps{
@@ -53,6 +56,8 @@ func buildMCP(database *db.Database, contactService *service.ContactService, han
 				Content:  handlersCore.InteractionContent,
 				Log:      logInteraction,
 			},
+			Corrections: handlersCore.Corrections,
+			Assert:      graph.AssertService,
 		},
 	}
 }

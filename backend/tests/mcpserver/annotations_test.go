@@ -50,6 +50,7 @@ var wantAnnotations = map[string]annotation{
 	"create_household":      destructive,
 	"update_household":      destructive,
 	"set_holiday_card":      destructive,
+	"revert_call":           destructive,
 }
 
 // TestToolAnnotations observes, for every tool of the registry

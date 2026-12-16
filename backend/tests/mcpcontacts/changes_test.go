@@ -54,22 +54,30 @@ func TestOverwriteChanges(t *testing.T) {
 	})
 
 	t.Run("cadence", func(t *testing.T) {
-		// spec: MCP-027.kinds
+		// spec: MCP-027.kinds, MCP-027.clock
 		c := f.seed(t, factory.WithCadence("monthly"))
 		call := update(t, c.ID, `"cadence":"quarterly"`)
-		assert.Equal(t, []mcptest.Change{{
+		require.Len(t, call.Changes, 2)
+		assert.Equal(t, mcp.FieldContactClock, call.Changes[0].Field, "the recomputed clock comes before the cadence")
+		assert.Equal(t, mcptest.Change{
 			Entity: string(mcp.EntityContact), EntityID: c.ID, Field: mcp.FieldContactCadence, Previous: "monthly", Current: "quarterly",
-		}}, call.Changes)
+		}, call.Changes[1])
 	})
 
 	t.Run("both in one call", func(t *testing.T) {
 		// spec: MCP-027.kinds
 		c := f.seed(t)
 		call := update(t, c.ID, `"full_name":"Both Example","cadence":"weekly"`)
+		var fields []mcptest.Change
+		for _, ch := range call.Changes {
+			if ch.Field != mcp.FieldContactClock {
+				fields = append(fields, ch)
+			}
+		}
 		assert.ElementsMatch(t, []mcptest.Change{
 			{Entity: string(mcp.EntityContact), EntityID: c.ID, Field: mcp.FieldContactFullName, Previous: c.FullName, Current: "Both Example"},
 			{Entity: string(mcp.EntityContact), EntityID: c.ID, Field: mcp.FieldContactCadence, Previous: nil, Current: "weekly"},
-		}, call.Changes)
+		}, fields)
 	})
 
 	t.Run("a name set to its stored value", func(t *testing.T) {

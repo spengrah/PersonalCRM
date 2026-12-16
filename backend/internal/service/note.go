@@ -53,27 +53,32 @@ func (s *NoteService) GetContactNotepad(ctx context.Context, contactID uuid.UUID
 // If body is empty or whitespace-only, deletes the note and returns nil
 // Otherwise, creates or updates the note atomically and returns the note
 func (s *NoteService) SaveContactNotepad(ctx context.Context, contactID uuid.UUID, body string) (*repository.Note, error) {
-	// Verify the contact exists
-	_, err := s.contactRepo.GetContact(ctx, contactID)
-	if err != nil {
+	// Normalize the body - treat whitespace-only as empty, which deletes the
+	// notepad (NTS-002)
+	var saved *string
+	if trimmed := strings.TrimSpace(body); trimmed != "" {
+		saved = &trimmed
+	}
+	return saveNotepad(ctx, s.contactRepo.GetContact, s.noteRepo, contactID, saved)
+}
+
+// saveNotepad stores body as a live contact's notepad, verbatim, an empty
+// body included, or deletes the notepad when body is nil: the one
+// persistence of a notepad save, which SaveContactNotepad and
+// RestoreNotepadTx share. The GUI's rule that an empty save deletes is
+// SaveContactNotepad's, so a restore keeps an empty notepad an earlier merge
+// left.
+func saveNotepad(ctx context.Context, getContact func(context.Context, uuid.UUID) (*repository.Contact, error), notes *repository.NoteRepository, contactID uuid.UUID, body *string) (*repository.Note, error) {
+	if _, err := getContact(ctx, contactID); err != nil {
 		return nil, err
 	}
-
-	// Normalize the body - treat whitespace-only as empty
-	trimmedBody := strings.TrimSpace(body)
-
-	// If body is empty, delete the note
-	if trimmedBody == "" {
+	if body == nil {
 		// Delete any existing note (safe to call even if none exists)
-		if err := s.noteRepo.DeleteContactNotepad(ctx, contactID); err != nil {
-			return nil, err
-		}
-		return nil, nil
+		return nil, notes.DeleteContactNotepad(ctx, contactID)
 	}
-
 	// Use atomic upsert to create or update the note
 	// This prevents race conditions where concurrent requests could create duplicates
-	return s.noteRepo.UpsertNotepad(ctx, contactID, trimmedBody)
+	return notes.UpsertNotepad(ctx, contactID, *body)
 }
 
 // ListContactNotesPage returns at most limit of a live contact's notes of
@@ -119,18 +124,42 @@ func (s *NoteService) AddNoteTx(ctx context.Context, tx pgx.Tx, contactID uuid.U
 // edit saved since the caller read the notepad. Empty text is
 // ErrEmptyNoteText; an append that would leave the notepad over
 // MaxNotepadChars characters is ErrNotepadTooLong; neither changes anything.
-// It never replaces or deletes the notepad.
-func (s *NoteService) AppendToNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, text string) (*repository.Note, error) {
+// It never replaces or deletes the notepad. It returns the notepad and its
+// body before the append, nil when the append created the notepad.
+func (s *NoteService) AppendToNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, text string) (*repository.Note, *string, error) {
 	body := strings.TrimSpace(text)
 	if body == "" {
-		return nil, ErrEmptyNoteText
+		return nil, nil, ErrEmptyNoteText
 	}
 	if _, err := s.contactRepo.GetContactTx(ctx, tx, contactID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	note, err := repository.NewNoteRepository(db.New(tx)).AppendToNotepad(ctx, contactID, body, MaxNotepadChars)
+	note, created, err := repository.NewNoteRepository(db.New(tx)).AppendToNotepad(ctx, contactID, notepadSeparator, body, MaxNotepadChars)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, ErrNotepadTooLong
+		return nil, nil, ErrNotepadTooLong
 	}
-	return note, err
+	if err != nil || created {
+		return note, nil, err
+	}
+	// The statement appended the separator and body to the body it found.
+	previous := strings.TrimSuffix(note.Body, notepadSeparator+body)
+	return note, &previous, nil
+}
+
+// notepadSeparator is what an append puts between the notepad's body and the
+// appended paragraph.
+const notepadSeparator = "\n\n"
+
+// RestoreNotepadTx sets a live contact's notepad body to body inside tx, as
+// the GUI's notepad save stores it, or deletes the notepad when body is nil,
+// as the save of an empty body does (NTS-002). It restores a body an append
+// changed, so it neither trims body nor refuses it, and keeps an empty body
+// an earlier merge left. It returns db.ErrNotFound
+// for a contact that is not live, as the save does.
+func (s *NoteService) RestoreNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, body *string) error {
+	getContact := func(ctx context.Context, id uuid.UUID) (*repository.Contact, error) {
+		return s.contactRepo.GetContactTx(ctx, tx, id)
+	}
+	_, err := saveNotepad(ctx, getContact, repository.NewNoteRepository(db.New(tx)), contactID, body)
+	return err
 }

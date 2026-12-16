@@ -46,16 +46,16 @@ var methodTypes = func() string {
 	return strings.Join(names, ", ")
 }()
 
-// recordContact records each contact field the patch overwrote.
-func recordContact(env mcp.WriteEnv, contactID uuid.UUID, overwrites []service.ContactOverwrite) {
+// RecordContact records each contact field the patch overwrote.
+func RecordContact(env mcp.WriteEnv, contactID uuid.UUID, overwrites []service.ContactOverwrite) {
 	for _, o := range overwrites {
 		env.Record(mcp.Change{Entity: mcp.EntityContact, EntityID: contactID, Field: o.Field, Previous: o.Previous, Current: o.Current})
 	}
 }
 
-// recordMethods records each method field the operations overwrote, the
+// RecordMethods records each method field the operations overwrote, the
 // method a new primary demotes included.
-func recordMethods(env mcp.WriteEnv, overwrites []service.MethodOverwrite) {
+func RecordMethods(env mcp.WriteEnv, overwrites []service.MethodOverwrite) {
 	for _, o := range overwrites {
 		env.Record(mcp.Change{Entity: mcp.EntityContactMethod, EntityID: o.MethodID, Field: o.Field, Previous: o.Previous, Current: o.Current})
 	}
@@ -168,8 +168,33 @@ func createContact(contacts *service.ContactService) func(context.Context, mcp.W
 		if err != nil {
 			return contactResult{}, err
 		}
+		RecordCreatedContact(env, c)
 		return toContactResult(c), nil
 	}
+}
+
+// RecordCreatedContact records a contact a call created and each method it
+// created with it, the contact first, so revert_call removes the methods
+// before the contact.
+func RecordCreatedContact(env mcp.WriteEnv, c *repository.Contact) {
+	env.Record(mcp.Change{Entity: mcp.EntityContact, EntityID: c.ID, Field: mcp.FieldRow, Current: mcp.ContactRowOf(c)})
+	for _, m := range c.Methods {
+		recordCreatedMethod(env, m)
+	}
+}
+
+// RecordCreatedMethods records each method the operations created.
+func RecordCreatedMethods(env mcp.WriteEnv, result *service.ApplyContactMethodsResult) {
+	for _, r := range result.Results {
+		if r.Outcome == service.MethodOutcomeCreated && r.Method != nil {
+			recordCreatedMethod(env, *r.Method)
+		}
+	}
+}
+
+// recordCreatedMethod records a method a call created.
+func recordCreatedMethod(env mcp.WriteEnv, m repository.ContactMethod) {
+	env.Record(mcp.Change{Entity: mcp.EntityContactMethod, EntityID: m.ID, Field: mcp.FieldRow, Current: mcp.MethodRowOf(m)})
 }
 
 // updateContactInput is update_contact's input. A field left out keeps its
@@ -221,7 +246,7 @@ func updateContact(contacts *service.ContactService) func(context.Context, mcp.W
 		if err != nil {
 			return contactResult{}, err
 		}
-		recordContact(env, c.ID, overwrites)
+		RecordContact(env, c.ID, overwrites)
 		return toContactResult(c), nil
 	}
 }
@@ -256,7 +281,8 @@ func addContactMethod(methods *service.ContactMethodService) func(context.Contex
 		if err != nil {
 			return methodResult{}, methodError(err)
 		}
-		recordMethods(env, overwrites)
+		RecordMethods(env, overwrites)
+		RecordCreatedMethods(env, result)
 		return toMethodResult(result)
 	}
 }
@@ -278,7 +304,7 @@ func updateContactMethod(methods *service.ContactMethodService) func(context.Con
 		if err != nil {
 			return methodResult{}, methodError(err)
 		}
-		recordMethods(env, overwrites)
+		RecordMethods(env, overwrites)
 		return toMethodResult(result)
 	}
 }

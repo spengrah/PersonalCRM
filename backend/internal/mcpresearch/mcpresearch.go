@@ -27,18 +27,21 @@ type ResearchToolDeps struct {
 	Facts    *mcpknowledge.Facts
 	Contacts *service.ContactService
 	Methods  *service.ContactMethodService
+	// Notes inserts the submission's note.
+	Notes *service.NoteService
 }
 
 // ResearchTools is the research tools' registration group (arc section 4).
 // It panics when a dependency is nil.
 func ResearchTools(deps ResearchToolDeps) []mcp.Tool {
-	if deps.Calls == nil || deps.Identity == nil || deps.Predicates == nil || deps.Facts == nil || deps.Contacts == nil || deps.Methods == nil {
-		panic("mcpresearch: ResearchTools needs the call and identity repositories, the predicate catalog, the fact entry point, and the contact and contact method services")
+	if deps.Calls == nil || deps.Identity == nil || deps.Predicates == nil || deps.Facts == nil || deps.Contacts == nil || deps.Methods == nil || deps.Notes == nil {
+		panic("mcpresearch: ResearchTools needs the call and identity repositories, the predicate catalog, the fact entry point, and the contact, contact method and note services")
 	}
 	r := &research{deps: deps}
 	return []mcp.Tool{
-		mcp.WriteShaped("submit_research", description,
+		mcp.NotRevertible(mcp.WriteShaped("submit_research", description,
 			mcp.RequiresPermission(mcp.PermissionResearchSubmit), false, r.shape, r.submit),
+			"Research is matched to a contact by the CRM, and what it stored is not shown to you. Tell Spencer what to undo."),
 	}
 }
 

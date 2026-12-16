@@ -76,14 +76,27 @@ WHERE agent_id = sqlc.arg(agent_id)
 INSERT INTO mcp_call (
     id, agent_id, credential_id, tool, intent, arguments, request_id,
     arguments_sha256, outcome, error_code, replay_of, parent_call_id, result,
-    duration_ms
+    duration_ms, reverts
 ) VALUES (
     sqlc.arg(id), sqlc.arg(agent_id), sqlc.arg(credential_id), sqlc.arg(tool),
     sqlc.narg(intent), sqlc.narg(arguments), sqlc.narg(request_id),
     sqlc.narg(arguments_sha256), sqlc.arg(outcome), sqlc.narg(error_code),
     sqlc.narg(replay_of), sqlc.narg(parent_call_id), sqlc.narg(result),
-    sqlc.arg(duration_ms)
+    sqlc.arg(duration_ms), sqlc.narg(reverts)
 );
+
+-- name: ListMCPTopLevelCallsByRequest :many
+-- Every top-level row of an agent's request id, ok or not, in the order they
+-- were written.
+SELECT * FROM mcp_call
+WHERE agent_id = sqlc.arg(agent_id)
+  AND request_id = sqlc.arg(request_id)::text
+  AND parent_call_id IS NULL
+ORDER BY seq;
+
+-- name: FindMCPRevertOf :one
+-- The revert_call row that reversed the call, when one did.
+SELECT * FROM mcp_call WHERE reverts = sqlc.arg(call_id)::uuid;
 
 -- name: InsertMCPChange :exec
 -- A NULL previous or current, a Go nil json.RawMessage, stores as the JSON

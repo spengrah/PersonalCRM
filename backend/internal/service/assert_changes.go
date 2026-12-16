@@ -17,9 +17,13 @@ import (
 // row's state before the call. The state after the call is read back from the
 // database when the call ends, and a touched row whose state did not change is
 // not reported, so a note never has to predict what its write will do.
+//
+// inserted holds the rows the call inserted, which it never notes: they had
+// no state before the call.
 type changeSet struct {
-	order   []uuid.UUID
-	touched map[uuid.UUID]*touchedAssertion
+	order    []uuid.UUID
+	touched  map[uuid.UUID]*touchedAssertion
+	inserted map[uuid.UUID]bool
 }
 
 type touchedAssertion struct {
@@ -28,7 +32,7 @@ type touchedAssertion struct {
 }
 
 func newChangeSet() *changeSet {
-	return &changeSet{touched: make(map[uuid.UUID]*touchedAssertion)}
+	return &changeSet{touched: make(map[uuid.UUID]*touchedAssertion), inserted: make(map[uuid.UUID]bool)}
 }
 
 // note records that the call is about to change a, as kind. Call it before
@@ -44,7 +48,7 @@ func (c *changeSet) note(a *repository.Assertion, kind AssertionChangeKind) {
 		return
 	}
 	c.order = append(c.order, a.ID)
-	c.touched[a.ID] = &touchedAssertion{kind: kind, before: stateOf(a)}
+	c.touched[a.ID] = &touchedAssertion{kind: kind, before: AssertionStateOf(a)}
 }
 
 func changeKindRank(k AssertionChangeKind) int {
@@ -64,14 +68,14 @@ func changeKindRank(k AssertionChangeKind) int {
 // and corroborated when only its confidence or trust tier did, whatever the
 // call meant to do to it.
 func (s *AssertService) outcome(ctx context.Context, tx pgx.Tx, result *repository.Assertion, c *changeSet) (AssertOutcome, error) {
-	out := AssertOutcome{Assertion: result}
+	out := AssertOutcome{Assertion: result, Created: c.inserted[result.ID]}
 	for _, id := range c.order {
 		row, err := s.assertionRepo.GetAssertionTx(ctx, tx, id)
 		if err != nil {
 			return AssertOutcome{}, fmt.Errorf("read changed assertion %s: %w", id, err)
 		}
 		t := c.touched[id]
-		after := stateOf(row)
+		after := AssertionStateOf(row)
 		if t.before.equal(after) {
 			continue
 		}

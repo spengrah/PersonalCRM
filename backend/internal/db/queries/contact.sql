@@ -397,6 +397,20 @@ UPDATE contact SET
     updated_at = NOW()
 WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
+-- name: RestoreContactSkip :exec
+-- revert_call's restoration of a skip a reverted cadence change cleared
+-- (CAD-045): writes contact_by and the three skip-state columns exactly as
+-- they stood, so the restored skip can be undone as before. Unlike the skip
+-- itself it leaves awaiting_reply_until alone: a cadence change never wrote
+-- it. Cadence-owned: the caller declares crm.derived_writer=cadence first.
+UPDATE contact SET
+    contact_by              = sqlc.arg(contact_by)::date,
+    last_skipped_at         = sqlc.arg(skipped_at)::timestamptz,
+    last_skipped_contact_by = sqlc.narg(skipped_contact_by)::date,
+    last_skip_reason        = sqlc.arg(reason)::text,
+    updated_at = NOW()
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
+
 -- name: ApplyContactUndoSkip :execrows
 -- Undo (CAD-045): restores the recorded pre-skip contact_by and clears the
 -- skip state. Touches neither awaiting_reply_until nor any follow-up row —

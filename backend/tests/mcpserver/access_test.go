@@ -75,6 +75,7 @@ var toolPolicy = map[string][]mcp.Permission{
 	"create_household":      {mcp.PermissionCRMWrite},
 	"update_household":      {mcp.PermissionCRMWrite},
 	"set_holiday_card":      {mcp.PermissionCRMWrite},
+	"revert_call":           {mcp.PermissionCRMWrite},
 }
 
 // TestAccessOverTheRegistry observes, for every valid grant set and every

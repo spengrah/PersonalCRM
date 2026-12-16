@@ -148,13 +148,18 @@ type Tool struct {
 	// Exactly one of read and write is set.
 	read  func(context.Context, ReadEnv, json.RawMessage) (any, error)
 	write func(context.Context, *writeScope, uuid.UUID, json.RawMessage) (any, error)
+	// standalone is a write tool a batch may not hold: revert_call.
+	standalone bool
+	// notRevertible, when set, is why revert_call refuses the tool's calls.
+	notRevertible string
 }
 
 // batchable reports whether a batch may hold the tool as an operation: a
-// write tool requiring one permission. batch requires any of several, and
-// send_feedback admits any agent, so neither is ever an operation.
+// write tool requiring one permission that is not standalone. batch requires
+// any of several, and send_feedback admits any agent, so neither is ever an
+// operation.
 func (t Tool) batchable() bool {
-	return t.write != nil && t.policy.kind == requiresPermission
+	return t.write != nil && t.policy.kind == requiresPermission && !t.standalone
 }
 
 func (t Tool) sdkTool() *sdkmcp.Tool {

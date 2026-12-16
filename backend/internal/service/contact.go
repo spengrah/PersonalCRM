@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"time"
 
@@ -66,6 +67,7 @@ type cadenceWriter interface {
 	ApplyContactByOverride(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, contactBy *time.Time) error
 	ApplySkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, nextContactBy, skippedAt time.Time, reason string) error
 	ApplyUndoSkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID) error
+	ApplyRestoredSkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, contactBy, skippedAt time.Time, skippedContactBy *time.Time, reason string) error
 	correctionCadence
 }
 
@@ -675,9 +677,15 @@ func (s *ContactService) UpdateContact(ctx context.Context, id uuid.UUID, req re
 
 // ContactPatch names the contact fields a patch changes. A nil field is left
 // as stored.
+//
+// ClearCadence unsets the cadence, as the GUI's edit does when Spencer removes
+// it; only revert_call sets it, to restore a cadence that was unset, since
+// update_contact clears nothing. A patch sets Cadence or ClearCadence, not
+// both.
 type ContactPatch struct {
-	FullName *string
-	Cadence  *string
+	FullName     *string
+	Cadence      *string
+	ClearCadence bool
 }
 
 // The contact fields a ContactOverwrite names. Package mcp's change fields for
@@ -686,12 +694,59 @@ type ContactPatch struct {
 const (
 	ContactFieldFullName = "full_name"
 	ContactFieldCadence  = "cadence"
+	ContactFieldClock    = "clock"
 )
 
+// ContactClock is the part of a contact's clock a cadence change rewrites:
+// the due date and the skip state (CAD-045), which every writer of the clock
+// but a skip clears. A cadence change never writes the awaiting-reply
+// window, so it is not part of it.
+type ContactClock struct {
+	ContactBy            *time.Time `json:"contact_by"`
+	LastSkippedAt        *time.Time `json:"last_skipped_at"`
+	LastSkippedContactBy *time.Time `json:"last_skipped_contact_by"`
+	LastSkipReason       *string    `json:"last_skip_reason"`
+}
+
+// ContactClockOf is c's clock, each time in UTC.
+func ContactClockOf(c *repository.Contact) ContactClock {
+	return ContactClock{
+		ContactBy: UTCPtr(c.ContactBy), LastSkippedAt: UTCPtr(c.LastSkippedAt),
+		LastSkippedContactBy: UTCPtr(c.LastSkippedContactBy), LastSkipReason: c.LastSkipReason,
+	}
+}
+
+// RestoreClockTx sets the contact's clock back to clock inside tx through
+// the cadence writer: the due date through ApplyContactByOverride, or a skip
+// through ApplyRestoredSkip, exactly as it stood, so the restored skip can
+// be undone as the GUI's own can. Neither touches the awaiting-reply window.
+// It returns the clock it replaced.
+// revert_call restores the clock a cadence change it reverts replaced.
+func (s *ContactService) RestoreClockTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, clock ContactClock) (ContactClock, error) {
+	if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
+		return ContactClock{}, err
+	}
+	existing, err := repository.NewContactRepository(db.New(tx)).GetContact(ctx, id)
+	if err != nil {
+		return ContactClock{}, err
+	}
+	stored := ContactClockOf(existing)
+	if clock.LastSkippedAt == nil {
+		return stored, s.cadence.ApplyContactByOverride(ctx, tx, id, clock.ContactBy)
+	}
+	if clock.ContactBy == nil || clock.LastSkipReason == nil {
+		return ContactClock{}, errors.New("restore clock: a skip records its skipped-to date and reason")
+	}
+	return stored, s.cadence.ApplyRestoredSkip(ctx, tx, id, *clock.ContactBy, *clock.LastSkippedAt, clock.LastSkippedContactBy, *clock.LastSkipReason)
+}
+
 // ContactOverwrite is one contact field a patch changed. Field is
-// ContactFieldFullName or ContactFieldCadence. Previous is the stored value
-// read under the contact row lock the update takes: a string, or nil for a
-// cadence that was unset.
+// ContactFieldFullName, ContactFieldCadence or ContactFieldClock. Previous is
+// the stored value read under the contact row lock the update takes, and
+// Current the value written: a string, nil for a cadence that is unset, or a
+// ContactClock. A cadence change's clock overwrite comes before its cadence
+// overwrite, so a reversal that undoes them newest first sets the cadence
+// back before the clock.
 type ContactOverwrite struct {
 	Field    string
 	Previous any
@@ -732,14 +787,14 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldFullName, Previous: existing.FullName, Current: *patch.FullName})
 		}
 	}
-	if patch.Cadence != nil {
+	setsCadence := patch.Cadence != nil || patch.ClearCadence
+	if patch.Cadence != nil && patch.ClearCadence {
+		return nil, nil, errors.New("patch contact: a patch sets cadence or clears it, not both")
+	}
+	if setsCadence {
 		req.Cadence = patch.Cadence
-		if existing.Cadence == nil || *existing.Cadence != *patch.Cadence {
-			var previous any
-			if existing.Cadence != nil {
-				previous = *existing.Cadence
-			}
-			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldCadence, Previous: previous, Current: *patch.Cadence})
+		if previous, current := optionalValue(existing.Cadence), optionalValue(patch.Cadence); previous != current {
+			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldCadence, Previous: previous, Current: current})
 		}
 	}
 
@@ -751,7 +806,7 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 			return nil, nil, fmt.Errorf("sync person node label: %w", err)
 		}
 	}
-	if patch.Cadence != nil {
+	if setsCadence {
 		if err = s.cadence.ApplyContactByOverride(ctx, tx, id, cadenceEditContactBy(patch.Cadence, existing)); err != nil {
 			return nil, nil, fmt.Errorf("apply cadence contact_by override: %w", err)
 		}
@@ -761,6 +816,18 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 	if err != nil {
 		return nil, nil, fmt.Errorf("refetch contact after patch: %w", err)
 	}
+	// The clock is recorded whenever the cadence writer ran and changed it, or
+	// the cadence changed, since setting the cadence back rewrites the clock
+	// even when the two cadences gave the same date.
+	cadenceChanged := len(overwrites) > 0 && overwrites[len(overwrites)-1].Field == ContactFieldCadence
+	if previous, current := ContactClockOf(existing), ContactClockOf(contact); setsCadence && (cadenceChanged || !reflect.DeepEqual(previous, current)) {
+		clock := ContactOverwrite{Field: ContactFieldClock, Previous: previous, Current: current}
+		at := len(overwrites)
+		if at > 0 && overwrites[at-1].Field == ContactFieldCadence {
+			at--
+		}
+		overwrites = append(overwrites[:at], append([]ContactOverwrite{clock}, overwrites[at:]...)...)
+	}
 	methods, err := repository.NewContactMethodRepository(txQueries).ListContactMethodsByContact(ctx, id)
 	if err != nil {
 		return nil, nil, err
@@ -768,6 +835,15 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 	sortContactMethods(methods)
 	assignMethods(contact, methods)
 	return contact, overwrites, nil
+}
+
+// optionalValue is a nullable string as a ContactOverwrite records it: the
+// string, or nil.
+func optionalValue(v *string) any {
+	if v == nil {
+		return nil
+	}
+	return *v
 }
 
 // SetLocation sets a contact's Location alone, through the same knowledge
@@ -818,7 +894,17 @@ func (s *ContactService) DeleteContact(ctx context.Context, id uuid.UUID) (err e
 		}
 	}()
 
-	if err = s.contactRepo.SoftDeleteContactTx(ctx, tx, id); err != nil {
+	if err = s.DeleteContactTx(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// DeleteContactTx is DeleteContact's write inside the caller's transaction:
+// it soft-deletes the contact and its person node, and never begins, commits
+// or rolls back a transaction.
+func (s *ContactService) DeleteContactTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	if err := s.contactRepo.SoftDeleteContactTx(ctx, tx, id); err != nil {
 		return fmt.Errorf("soft delete contact: %w", err)
 	}
 	// node.id == contact.id; soft-delete the person node so its assertions drop
@@ -826,10 +912,10 @@ func (s *ContactService) DeleteContact(ctx context.Context, id uuid.UUID) (err e
 	// the base-queries repo is fine here. Idempotent if the node is already
 	// tombstoned (a merged-away source, say).
 	nodeRepo := repository.NewNodeRepository(s.database.Queries)
-	if err = nodeRepo.SoftDeleteNodeTx(ctx, tx, id); err != nil {
+	if err := nodeRepo.SoftDeleteNodeTx(ctx, tx, id); err != nil {
 		return fmt.Errorf("soft delete person node: %w", err)
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // RecordInteraction creates an interaction record and updates contact fields based on direction.

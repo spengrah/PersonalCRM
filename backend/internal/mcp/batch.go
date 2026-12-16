@@ -28,7 +28,7 @@ type batchInput struct {
 }
 
 type batchOperation struct {
-	Tool      string          `json:"tool" jsonschema:"The write tool's name as this server lists it, without any prefix your client adds: log_interaction, not mcp__crm__log_interaction. Any write tool you can call except batch and send_feedback."`
+	Tool      string          `json:"tool" jsonschema:"The write tool's name as this server lists it, without any prefix your client adds: log_interaction, not mcp__crm__log_interaction. Any write tool you can call except batch, send_feedback and revert_call."`
 	Arguments json.RawMessage `json:"arguments" jsonschema:"That tool's arguments as a JSON object, without intent and request_id."`
 }
 

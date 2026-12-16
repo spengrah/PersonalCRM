@@ -220,9 +220,10 @@ WHERE c.id = ANY(sqlc.arg(contact_ids)::uuid[])
 ON CONFLICT (contact_id) DO NOTHING
 RETURNING contact_id;
 
--- name: EnsureHolidayCard :exec
+-- name: EnsureHolidayCard :execrows
 -- Inserts a household's card row for a year with nothing stored, when it has
--- none. Such a row reads as no row does in holiday_card_effective.
+-- none, and reports whether it inserted one. Such a row puts the household on
+-- the year's list in holiday_card_effective, as any card row does.
 INSERT INTO holiday_card (household_id, year)
 VALUES (sqlc.arg(household_id), sqlc.arg(year))
 ON CONFLICT (household_id, year) DO NOTHING;
@@ -232,3 +233,37 @@ ON CONFLICT (household_id, year) DO NOTHING;
 SELECT * FROM holiday_card
 WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year)
 FOR UPDATE;
+
+-- name: RemoveHouseholdMember :execrows
+-- Takes a contact out of the household, when it belongs to it.
+DELETE FROM household_member
+WHERE contact_id = sqlc.arg(contact_id) AND household_id = sqlc.arg(household_id);
+
+-- name: CountHouseholdMemberships :one
+-- How many contacts, live or not, belong to the household.
+SELECT COUNT(*) FROM household_member WHERE household_id = sqlc.arg(household_id);
+
+-- name: ListHolidayCardYears :many
+-- The years for which the household has a card row, each of which puts it
+-- on that year's list.
+SELECT year FROM holiday_card
+WHERE household_id = sqlc.arg(household_id)
+ORDER BY year;
+
+-- name: DeleteHolidayCard :exec
+-- Deletes a household's card row for a year.
+DELETE FROM holiday_card WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year);
+
+-- name: DeleteHousehold :exec
+-- Deletes a household; its card rows and memberships go with it.
+DELETE FROM household WHERE id = sqlc.arg(id);
+
+-- name: SetHolidayCardStored :exec
+-- Sets the stored values of a household's card row for a year, which must
+-- exist, exactly as given: a NULL sending stores no Sending choice.
+UPDATE holiday_card SET
+    sending = sqlc.narg(sending)::boolean,
+    sent = sqlc.arg(sent),
+    received = sqlc.arg(received),
+    updated_at = NOW()
+WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year);

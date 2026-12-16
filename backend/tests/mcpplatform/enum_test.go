@@ -96,6 +96,6 @@ func TestEnumerationsAdmitted(t *testing.T) {
 	})
 
 	t.Run("an entity outside the Go set", func(t *testing.T) {
-		assertCheckViolation(t, insertChange(parent.ID, "note"))
+		assertCheckViolation(t, insertChange(parent.ID, "task"))
 	})
 }

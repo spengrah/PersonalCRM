@@ -161,12 +161,23 @@ func toWritten(n *repository.Note) written {
 
 func addNote(notes *service.NoteService) func(context.Context, mcp.WriteEnv, addNoteInput) (written, error) {
 	return func(ctx context.Context, env mcp.WriteEnv, in addNoteInput) (written, error) {
-		n, err := notes.AddNoteTx(ctx, env.Tx, in.ContactID, in.Text, mcp.SourceRef(env.CallID))
+		n, err := AddNote(ctx, env, notes, in.ContactID, in.Text)
 		if err != nil {
 			return written{}, noteError(err)
 		}
 		return toWritten(n), nil
 	}
+}
+
+// AddNote inserts a note for a live contact in the call's transaction, with
+// the call as its source, and records the note the call created.
+func AddNote(ctx context.Context, env mcp.WriteEnv, notes *service.NoteService, contactID uuid.UUID, text string) (*repository.Note, error) {
+	n, err := notes.AddNoteTx(ctx, env.Tx, contactID, text, mcp.SourceRef(env.CallID))
+	if err != nil {
+		return nil, err
+	}
+	env.Record(mcp.Change{Entity: mcp.EntityNote, EntityID: n.ID, Field: mcp.FieldRow, Current: mcp.NoteRowOf(n)})
+	return n, nil
 }
 
 type appendInput struct {
@@ -177,10 +188,11 @@ type appendInput struct {
 
 func appendToNotepad(notes *service.NoteService) func(context.Context, mcp.WriteEnv, appendInput) (written, error) {
 	return func(ctx context.Context, env mcp.WriteEnv, in appendInput) (written, error) {
-		n, err := notes.AppendToNotepadTx(ctx, env.Tx, in.ContactID, in.Text)
+		n, previous, err := notes.AppendToNotepadTx(ctx, env.Tx, in.ContactID, in.Text)
 		if err != nil {
 			return written{}, noteError(err)
 		}
+		env.Record(mcp.Change{Entity: mcp.EntityNote, EntityID: n.ID, Field: mcp.FieldNoteBody, Previous: previous, Current: n.Body})
 		return toWritten(n), nil
 	}
 }

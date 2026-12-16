@@ -282,7 +282,10 @@ type Harness struct {
 	// manualInteractions records an interaction as the Log Interaction modal
 	// does.
 	manualInteractions *service.ManualInteractionHandler
-	support            *repository.SyntheticSupportRepository
+	// corrections merges interactions and removes participations as the
+	// correction routes do.
+	corrections *service.InteractionCorrectionService
+	support     *repository.SyntheticSupportRepository
 
 	// ingestService is built with the revoked host + syntheticHostLiveness.
 	ingestService *service.IngestService
@@ -340,6 +343,13 @@ func (h *Harness) ContactService() *service.ContactService { return h.contactSer
 // does: the publish-and-record transaction crm-api runs in cutover mode.
 func (h *Harness) ManualInteractionHandler() *service.ManualInteractionHandler {
 	return h.manualInteractions
+}
+
+// InteractionCorrectionService merges interactions and removes
+// participations as the correction routes do, recomputing cadence and
+// follow-up through the Log Interaction path's consumers.
+func (h *Harness) InteractionCorrectionService() *service.InteractionCorrectionService {
+	return h.corrections
 }
 
 // ContactRepo / InteractionRepo / etc. expose the repos tests assert against.
