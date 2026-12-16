@@ -40,7 +40,7 @@ const PredicateOccurrence = "occurrence"
 // kind of entity, and occurred_on for an occurrence.
 type FactInput struct {
 	Predicate       string     `json:"predicate" jsonschema:"The predicate key, from the tool description."`
-	Value           any        `json:"value,omitempty" jsonschema:"A fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. An occurrence's value says briefly what happened; put the detail in a note."`
+	Value           any        `json:"value,omitempty" jsonschema:"A fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. Leave it out for a relationship, which takes object_contact_id or label. An occurrence's value says briefly what happened; put the detail in a note."`
 	ObjectContactID *uuid.UUID `json:"object_contact_id,omitempty" jsonschema:"The other contact's id, for a relationship to a contact."`
 	Label           *string    `json:"label,omitempty" jsonschema:"The place, organization, topic or tag, for lives_in, works_at, interested_in and tagged_as."`
 	OccurredOn      *string    `json:"occurred_on,omitempty" jsonschema:"The day an occurrence happened, YYYY-MM-DD."`

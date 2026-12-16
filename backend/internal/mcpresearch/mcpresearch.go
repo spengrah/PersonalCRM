@@ -48,8 +48,8 @@ func ResearchTools(deps ResearchToolDeps) []mcp.Tool {
 var description = "Submit what you found about one person. You cannot read the CRM, and the result never says what it holds. " +
 	"Give the person's name and at least one verified identifier: emails, phones, or handles of type " + orList(handleTypes) + ". " +
 	"The CRM adds the research to the one contact whose identifiers and name both fit, or to a new contact when no contact has those identifiers or that name. " +
-	"facts takes up to " + strconv.Itoa(maxFacts) + " facts: a predicate such as job_title or birthday with its value, " + orList(labelPredicates) + " with a label, or occurrence with a value saying what happened and occurred_on. " +
-	"A text value or a label holds at most " + strconv.Itoa(mcpknowledge.MaxFactText) + " characters. " +
+	"facts takes up to " + strconv.Itoa(maxFacts) + " facts. A fact for " + orList(labelPredicates) + " takes label and no value. occurrence takes value, saying what happened, and occurred_on. Every other predicate this tool accepts, such as job_title or birthday, takes value alone. " +
+	"A text value or a label holds at most " + strconv.Itoa(mcpknowledge.MaxFactText) + " characters. " + mcp.UnknownDay + " " +
 	"A fact that would change a stored value waits for review. Put everything else, sources and links among it, in note. " +
 	"The result is received, which says nothing about what was stored, or dropped, which means nothing was applied: follow its message."
 

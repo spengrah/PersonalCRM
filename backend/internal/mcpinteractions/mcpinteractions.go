@@ -54,7 +54,7 @@ func InteractionTools(deps InteractionToolDeps) []mcp.Tool {
 			"List a contact's interactions, newest first: when, direction, and each source that recorded it. Descriptions are left out for message channels ("+messageChannelList+").",
 			mcp.RequiresPermission(mcp.PermissionCRMRead), listInteractions(deps.Contacts, deps.Content)),
 		mcp.Write("log_interaction",
-			"Record an interaction with a contact that no synced channel captured, such as a call or a meeting in person. Cadence and follow-up react as when Spencer logs it: inbound and mutual update last contacted; outbound updates only last outreach.",
+			"Record an interaction with a contact that no synced channel captured, such as a call or a meeting in person. Cadence and follow-up react as when Spencer logs it: inbound and mutual update last contacted; outbound updates only last outreach. "+mcp.UnknownDay,
 			mcp.RequiresPermission(mcp.PermissionCRMWrite), false, logInteraction(deps.Log)),
 	}
 }
@@ -147,7 +147,7 @@ type logInput struct {
 	mcp.WriteCall
 	ContactID   uuid.UUID `json:"contact_id" jsonschema:"The contact's id, from search_contacts."`
 	Direction   *string   `json:"direction,omitempty" jsonschema:"outbound (Spencer reached out), inbound (they did) or mutual (both, such as a conversation). Default mutual."`
-	OccurredAt  *string   `json:"occurred_at,omitempty" jsonschema:"When it happened: RFC 3339, such as 2026-03-01T18:30:00Z, or a date, YYYY-MM-DD. Default now. Not in the future."`
+	OccurredAt  *string   `json:"occurred_at,omitempty" jsonschema:"When it happened: RFC 3339, such as 2026-03-01T18:30:00Z, or a date, YYYY-MM-DD, which is stored as 00:00 UTC that day. If you know only the day, give the date alone rather than a guessed time. Default now. Not in the future."`
 	Description *string   `json:"description,omitempty" jsonschema:"What happened, in a sentence or two."`
 }
 

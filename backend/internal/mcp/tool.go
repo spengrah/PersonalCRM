@@ -42,6 +42,10 @@ type readInput interface{ callInput() }
 // writeInput is satisfied only by a struct embedding WriteCall.
 type writeInput interface{ writeInput() }
 
+// UnknownDay is the tool text every tool taking a date gives for a date
+// whose day the agent does not know: one convention, stated once.
+const UnknownDay = "If you know only the week, month or year of a date, give its first day: the Monday, the 1st, or January 1. Never guess a birthday's day; put a partial birthday in a note."
+
 // The bounds on intent and request_id (spec "Common input").
 const (
 	maxIntent    = 500

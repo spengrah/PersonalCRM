@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/google/uuid"
@@ -27,12 +28,25 @@ type batchInput struct {
 }
 
 type batchOperation struct {
-	Tool      string          `json:"tool" jsonschema:"The name of a write tool you can call, other than batch and send_feedback."`
+	Tool      string          `json:"tool" jsonschema:"The write tool's name as this server lists it, without any prefix your client adds: log_interaction, not mcp__crm__log_interaction. Any write tool you can call except batch and send_feedback."`
 	Arguments json.RawMessage `json:"arguments" jsonschema:"That tool's arguments as a JSON object, without intent and request_id."`
 }
 
 type batchResult struct {
 	Results []json.RawMessage `json:"results"`
+}
+
+// batchableFor lists, sorted and comma-separated, the tools a batch from the
+// caller may hold, so a refused operation names what it may name instead.
+func batchableFor(operations map[string]Tool, caller Caller) string {
+	var names []string
+	for name, t := range operations {
+		if t.policy.admits(caller.Permissions) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
 }
 
 // served is the registry NewHandler serves and Declarations declares: the
@@ -114,7 +128,7 @@ func newBatch(operations map[string]Tool, policy Policy) Tool {
 		}
 		for i, op := range in.Operations {
 			if t, ok := operations[op.Tool]; !ok || !t.policy.admits(caller.Permissions) {
-				return denied(fmt.Sprintf("operations[%d]: %q is not a write tool you can batch. A batch holds only write tools listed for you, never batch itself. Nothing was applied.", i, op.Tool))
+				return denied(fmt.Sprintf("operations[%d]: %q is not a write tool you can batch. Name it as this server lists it, without any prefix your client adds. You can batch %s. Nothing was applied.", i, op.Tool, batchableFor(operations, caller)))
 			}
 		}
 		for i, op := range in.Operations {

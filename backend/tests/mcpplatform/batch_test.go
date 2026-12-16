@@ -39,7 +39,7 @@ func noteOp(text string) string {
 // a child row per operation and replays by its request id.
 //
 // spec: MCP-028.batch-children
-// spec: MCP-035.same-rules-as-single, MCP-035.no-reads-no-nesting, MCP-035.checked-before-running, MCP-035.all-or-nothing
+// spec: MCP-035.same-rules-as-single, MCP-035.no-reads-no-nesting, MCP-035.checked-before-running, MCP-035.denial-names-batchable, MCP-035.all-or-nothing
 // spec: MCP-035.failure-claims-nothing, MCP-035.results-in-order
 func TestBatch(t *testing.T) {
 	t.Parallel()
@@ -106,6 +106,9 @@ func TestBatch(t *testing.T) {
 			// Every refused tool answers one error form.
 			if i == 0 {
 				unknownMessage = rpcErr.Message
+				// The denial lists what this agent may batch instead,
+				// never a tool its grants forbid.
+				assert.Contains(t, rpcErr.Message, "You can batch note, update_contact.")
 			} else {
 				assert.Equal(t, strings.ReplaceAll(unknownMessage, "no_such_tool", tool.Tool), rpcErr.Message)
 			}
