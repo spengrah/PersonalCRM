@@ -43,9 +43,10 @@ of 1 or 2 characters, 1 for 3 to 5, and 2 for 6 or more.
   -- matches, or else typo matches. Full-text matches come first by ts_rank;
   -- substring-only matches follow by trigram similarity to the full name;
   -- typo matches order by total edit distance. Each rung is NULL for the rows
-  -- it does not order, so the rows tie on it.
+  -- it does not order, so the rows tie on it: ts_rank in particular scores a
+  -- row that shares only some of the term's words.
   CASE WHEN {{template "relevance"}} THEN {{template "fulltext" "c"}} END DESC,
-  CASE WHEN {{template "relevance"}} THEN ts_rank({{template "document" "c"}}, plainto_tsquery('english', sqlc.narg(search_query)::text)) END DESC,
+  CASE WHEN {{template "relevance"}} AND {{template "fulltext" "c"}} THEN ts_rank({{template "document" "c"}}, plainto_tsquery('english', sqlc.narg(search_query)::text)) END DESC,
   CASE WHEN {{template "relevance"}} AND NOT {{template "fulltext" "c"}} AND {{template "substring" "c"}} THEN similarity(sqlc.narg(search_query)::text, c.full_name) END DESC,
   CASE WHEN {{template "relevance"}} AND NOT {{template "matches" "c"}} THEN {{template "typo_distance"}} END ASC,
   CASE WHEN sqlc.arg(sort_field)::text = 'name' AND sqlc.arg(sort_order)::text = 'asc' THEN c.full_name END ASC,

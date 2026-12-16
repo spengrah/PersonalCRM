@@ -348,8 +348,10 @@ behaviors:
         text: without an explicit sort, full-text matches come first by relevance, then substring-only matches by trigram similarity of the term to the full name
       - key: explicit-sort-overrides
         text: an explicit sort overrides relevance ordering
+      - key: blank-term-no-search
+        text: leading and trailing whitespace is dropped from the term, and a term of only whitespace is no search
     provenance: [SearchContacts, SearchContactsSorted, contact.sql]
-    notes: Leading and trailing whitespace is dropped from the term, and a blank term is no search. When neither match finds a contact, CON-068's typo match applies.
+    notes: When neither match finds a contact, CON-068's typo match applies.
 
   - id: CON-024
     title: Soft-deleted contacts are invisible to all reads
