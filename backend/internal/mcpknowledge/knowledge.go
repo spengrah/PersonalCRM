@@ -60,7 +60,7 @@ func (k *Knowledge) ListFacts(ctx context.Context, contactID uuid.UUID, now time
 	if err != nil {
 		return FactPage{}, err
 	}
-	rows, next := cut(rows, size)
+	rows, next := cut(rows, size, func(a repository.PairedAssertion) repository.Assertion { return a.Assertion })
 	var nodes []uuid.UUID
 	for i := range rows {
 		nodes = append(nodes, ends(&rows[i].Assertion)...)
@@ -72,10 +72,10 @@ func (k *Knowledge) ListFacts(ctx context.Context, contactID uuid.UUID, now time
 	return FactPage{Facts: rows, Labels: labels, Next: next}, nil
 }
 
-// Proposal is a proposed assertion with what accepting it would replace and
-// its evidence.
+// Proposal is a proposed assertion, with the contact it is about, what
+// accepting it would replace and its evidence.
 type Proposal struct {
-	repository.PairedAssertion
+	repository.ContactProposal
 	// Replaces holds the accepted assertions accepting the proposal would
 	// supersede or bound: the set AcceptTx checks ExpectReplaces against.
 	Replaces []repository.Assertion
@@ -91,24 +91,26 @@ type ProposalPage struct {
 }
 
 // ListProposals returns a page of at most size of the proposed assertions
-// about live contacts, oldest first: about contactID when it is set, which
-// must name a live contact (mcpcontacts.ErrContactNotFound otherwise).
+// about live contacts, oldest first: about any of contactIDs when it is not
+// empty, each of which must name a live contact
+// (mcpcontacts.ErrContactNotFound otherwise), as
+// KnowledgeToolRepository.ListContactProposals decides.
 // Each proposal's replaced assertions are read with AssertService.ReplacesTx,
 // in a transaction of their own that is rolled back, so they are the set an
 // acceptance would replace when they were read; a replaced edge whose other
 // end was deleted stays in the set, unlabeled. A proposal accepted or
 // rejected between the page's read and its own is left out.
-func (k *Knowledge) ListProposals(ctx context.Context, contactID *uuid.UUID, after *repository.Keyset, size int) (ProposalPage, error) {
-	if contactID != nil {
-		if err := k.requireLive(ctx, *contactID); err != nil {
+func (k *Knowledge) ListProposals(ctx context.Context, contactIDs []uuid.UUID, after *repository.Keyset, size int) (ProposalPage, error) {
+	for _, id := range contactIDs {
+		if err := k.requireLive(ctx, id); err != nil {
 			return ProposalPage{}, err
 		}
 	}
-	rows, err := k.reads.ListContactProposals(ctx, contactID, after, int32(size+1))
+	rows, err := k.reads.ListContactProposals(ctx, contactIDs, after, int32(size+1))
 	if err != nil {
 		return ProposalPage{}, err
 	}
-	rows, next := cut(rows, size)
+	rows, next := cut(rows, size, func(p repository.ContactProposal) repository.Assertion { return p.Assertion })
 
 	out := ProposalPage{Proposals: make([]Proposal, 0, len(rows)), Next: next}
 	var nodes []uuid.UUID
@@ -124,7 +126,7 @@ func (k *Knowledge) ListProposals(ctx context.Context, contactID *uuid.UUID, aft
 		if err != nil {
 			return ProposalPage{}, err
 		}
-		out.Proposals = append(out.Proposals, Proposal{PairedAssertion: rows[i], Replaces: replaces, Evidence: evidence})
+		out.Proposals = append(out.Proposals, Proposal{ContactProposal: rows[i], Replaces: replaces, Evidence: evidence})
 		nodes = append(nodes, ends(&rows[i].Assertion)...)
 		for j := range replaces {
 			nodes = append(nodes, ends(&replaces[j])...)
@@ -243,13 +245,14 @@ func (k *Knowledge) labels(ctx context.Context, nodes []uuid.UUID) (map[uuid.UUI
 }
 
 // cut cuts a keyset read of size+1 rows to size, and returns the position
-// after its last row when a row beyond it was read.
-func cut(rows []repository.PairedAssertion, size int) ([]repository.PairedAssertion, *repository.Keyset) {
+// after its last row when a row beyond it was read. of gives a row's
+// assertion.
+func cut[T any](rows []T, size int, of func(T) repository.Assertion) ([]T, *repository.Keyset) {
 	if len(rows) <= size {
 		return rows, nil
 	}
 	rows = rows[:size]
-	last := rows[size-1]
+	last := of(rows[size-1])
 	return rows, &repository.Keyset{CreatedAt: last.CreatedAt, ID: last.ID}
 }
 

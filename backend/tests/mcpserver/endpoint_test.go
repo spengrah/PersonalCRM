@@ -13,9 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/synthetic"
+	"personal-crm/backend/tests/mcptest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -95,7 +97,39 @@ func TestEndpointBounds(t *testing.T) {
 		assert.True(t, explains("crm", "people", "contacts"), "what the CRM holds: %s", instructions)
 		assert.True(t, explains("intent", "job", "task"), "the job intent names: %s", instructions)
 		assert.True(t, explains("send_feedback", "fit", "no tool", "unexpected", "expected"), "when to call send_feedback: %s", instructions)
+		assert.True(t, explains("timezone", "today"), "the CRM's timezone and today in it: %s", instructions)
 	})
+}
+
+// TestInstructionsDay observes the server's instructions naming the time
+// zone the server reads days in and the day it is there, behind UTC and
+// ahead of it, so that in every hour at least one zone's day differs from
+// UTC's. Each zone's session runs in a child process whose time zone
+// mcptest.InZone sets.
+func TestInstructionsDay(t *testing.T) {
+	t.Parallel()
+	for _, zone := range []string{"Pacific/Pago_Pago", "Pacific/Kiritimati"} {
+		t.Run("in "+zone, func(t *testing.T) {
+			// spec: MCP-038.instructions
+			t.Parallel()
+			mcptest.InZone(t, "TestInstructionsDayInZone", zone)
+		})
+	}
+}
+
+// TestInstructionsDayInZone is TestInstructionsDay's session in the time
+// zone TZ gave the process. It runs only as that test's child process.
+func TestInstructionsDayInZone(t *testing.T) {
+	zone := mcptest.Zone(t)
+	f := newFixture(t)
+	before := accelerated.GetCurrentTime().In(zone)
+	instructions := f.session(t, f.agent(t).token).InitializeResult().Instructions
+	after := accelerated.GetCurrentTime().In(zone)
+
+	assert.Contains(t, instructions, zone.String()+" (UTC"+before.Format("-07:00")+")")
+	// The day may turn between the two readings of the clock.
+	assert.True(t, strings.Contains(instructions, before.Format(time.DateOnly)) || strings.Contains(instructions, after.Format(time.DateOnly)),
+		"today in %s, %s: %s", zone, before.Format(time.DateOnly), instructions)
 }
 
 // tracedQuery is one sqlc query a traced pool ran: its name, when it began,

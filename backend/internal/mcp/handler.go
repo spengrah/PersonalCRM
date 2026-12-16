@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"personal-crm/backend/internal/accelerated"
+	"personal-crm/backend/internal/cadence"
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/logger"
 	"personal-crm/backend/internal/repository"
@@ -31,13 +33,31 @@ const (
 	RecordReserve = 5 * time.Second
 )
 
-// instructions is what the server tells every client about itself (spec
-// "Placement and transport", Instructions).
-const instructions = "This is Spencer's personal CRM: the people he knows, how to reach them, and what he knows and has done with them. " +
-	"Every tool takes intent: name the job you are doing for Spencer, in a few words, since he reads it in the call log. " +
-	"Every write also takes request_id: use a new one for each write, and resend the same one only to retry that write. " +
-	"The tools listed are the ones you may call. " +
-	"When no tool fits what you need, or a tool's result is not what you expected, call send_feedback and say what you were trying to do."
+// instructions is what the server tells every client about itself at now
+// (spec "Placement and transport", Instructions). A client receives them when
+// it connects, so the day they give is the day it connected on.
+func instructions(now time.Time) string {
+	return "This is Spencer's personal CRM: the people he knows, how to reach them, and what he knows and has done with them. " +
+		calendar(now) + " " +
+		"Every tool takes intent: name the job you are doing for Spencer, in a few words, since he reads it in the call log. " +
+		"Every write also takes request_id: use a new one for each write, and resend the same one only to retry that write. " +
+		"The tools listed are the ones you may call. " +
+		"When no tool fits what you need, or a tool's result is not what you expected, call send_feedback and say what you were trying to do."
+}
+
+// calendar is the sentence of the instructions that names the timezone the
+// CRM reads calendar days in, time.Local, and the day cadence.Today gives at
+// now. A process whose time.Local came from the system has no zone name, so
+// the zone's abbreviation names it.
+func calendar(now time.Time) string {
+	local := now.In(time.Local)
+	zone := time.Local.String()
+	if zone == "Local" {
+		zone, _ = local.Zone()
+	}
+	return fmt.Sprintf("The CRM's days are those of its timezone, %s (UTC%s), where today is %s as you connect: resolve today, yesterday and every date you give in it.",
+		zone, local.Format("-07:00"), cadence.Today(now).Format("Monday 2006-01-02"))
+}
 
 // HandlerDeps is what the MCP handler needs.
 type HandlerDeps struct {
@@ -241,7 +261,7 @@ func namedTool(params json.RawMessage) (name string, args json.RawMessage, ok bo
 // request's deadline and records a call of any other tool denied.
 func (p *pipeline) server(caller Caller, registry []Tool, state *requestState) *sdkmcp.Server {
 	s := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "personal-crm", Version: "1"}, &sdkmcp.ServerOptions{
-		Instructions: instructions,
+		Instructions: instructions(accelerated.GetCurrentTime()),
 		Logger:       logger.NewSlogLogger(logger.Get()),
 		// The tool list depends on the caller's grants.
 		SetCacheable: func(_ context.Context, _ sdkmcp.Request, c *sdkmcp.Cacheable) {

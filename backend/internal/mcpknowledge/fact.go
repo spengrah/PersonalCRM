@@ -90,19 +90,26 @@ func Offered(p *repository.Predicate) bool {
 		!p.Judgment && !p.Correction
 }
 
+// Asserted is what AssertFact asserted: the store's outcome and the catalog
+// row of the predicate the fact gave.
+type Asserted struct {
+	service.AssertOutcome
+	Predicate *repository.Predicate
+}
+
 // AssertFact resolves f into an assert request about the subject contact and
 // asserts it in env's transaction: it checks the fact as CheckFact does,
 // resolves an edge's object (a live contact, or a label through
 // EnsureEntityTx), attaches the one agent locator naming env's call, and
 // records each existing assertion the write changed as an assertion change
 // row. A refusal is an *mcp.ToolError.
-func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContactID uuid.UUID, in FactInput, opts AssertFactOptions) (service.AssertOutcome, error) {
+func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContactID uuid.UUID, in FactInput, opts AssertFactOptions) (Asserted, error) {
 	live, err := f.contacts.ContactIsLiveTx(ctx, env.Tx, subjectContactID)
 	if err != nil {
-		return service.AssertOutcome{}, fmt.Errorf("check subject contact: %w", err)
+		return Asserted{}, fmt.Errorf("check subject contact: %w", err)
 	}
 	if !live {
-		return service.AssertOutcome{}, mcpcontacts.ErrContactNotFound
+		return Asserted{}, mcpcontacts.ErrContactNotFound
 	}
 
 	req := service.AssertRequest{
@@ -118,22 +125,22 @@ func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContact
 	}
 	predicate, err := check(ctx, repository.NewPredicateRepository(db.New(env.Tx)), in, &req)
 	if err != nil {
-		return service.AssertOutcome{}, err
+		return Asserted{}, err
 	}
 	if err := f.object(ctx, env, predicate, in, &req); err != nil {
-		return service.AssertOutcome{}, err
+		return Asserted{}, err
 	}
 
 	out, err := f.assert.AssertTx(ctx, env.Tx, req)
 	if errors.Is(err, service.ErrAssertValidation) {
 		reason := strings.TrimPrefix(err.Error(), service.ErrAssertValidation.Error()+": ")
-		return service.AssertOutcome{}, refuse("The fact was refused: %s. Correct it and retry.", reason)
+		return Asserted{}, refuse("The fact was refused: %s. Correct it and retry.", reason)
 	}
 	if err != nil {
-		return service.AssertOutcome{}, err
+		return Asserted{}, err
 	}
 	mcp.RecordAssertion(env, out)
-	return out, nil
+	return Asserted{AssertOutcome: out, Predicate: predicate}, nil
 }
 
 // CheckFact refuses, with an *mcp.ToolError, a fact AssertFact would refuse

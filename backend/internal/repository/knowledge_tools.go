@@ -59,20 +59,28 @@ func (r *KnowledgeToolRepository) ListContactFacts(ctx context.Context, contactI
 	return out, nil
 }
 
+// ContactProposal is a proposed assertion with the live contact it is
+// about.
+type ContactProposal struct {
+	PairedAssertion
+	ContactID uuid.UUID
+}
+
 // ListContactProposals returns a page of the proposed assertions about live
-// contacts in (created_at, id) order: about contactID when it is set, as its
-// subject or as the object of a symmetric or inverse-paired edge, and about
-// their subject otherwise.
-func (r *KnowledgeToolRepository) ListContactProposals(ctx context.Context, contactID *uuid.UUID, after *Keyset, limit int32) ([]PairedAssertion, error) {
+// contacts in (created_at, id) order. When contactIDs is empty, each is about
+// its subject. Otherwise each is about one of contactIDs, as its subject or as
+// the object of a symmetric or inverse-paired edge, and a proposal about two
+// of them is about its subject.
+func (r *KnowledgeToolRepository) ListContactProposals(ctx context.Context, contactIDs []uuid.UUID, after *Keyset, limit int32) ([]ContactProposal, error) {
 	afterCreatedAt, afterID := keysetArgs(after)
 	return listProposals(ctx, r.queries, db.ListContactProposalsParams{
-		ContactID: contactID, AfterCreatedAt: afterCreatedAt, AfterID: afterID, RowLimit: limit,
+		ContactIds: contactIDs, AfterCreatedAt: afterCreatedAt, AfterID: afterID, RowLimit: limit,
 	})
 }
 
 // GetContactProposalTx returns the proposed assertion about its live subject
 // contact with the id, as ListContactProposals lists it, or db.ErrNotFound.
-func (r *KnowledgeToolRepository) GetContactProposalTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*PairedAssertion, error) {
+func (r *KnowledgeToolRepository) GetContactProposalTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*ContactProposal, error) {
 	rows, err := listProposals(ctx, db.New(tx), db.ListContactProposalsParams{ProposalID: &id, RowLimit: 1})
 	if err != nil {
 		return nil, err
@@ -83,21 +91,24 @@ func (r *KnowledgeToolRepository) GetContactProposalTx(ctx context.Context, tx p
 	return &rows[0], nil
 }
 
-func listProposals(ctx context.Context, q db.Querier, params db.ListContactProposalsParams) ([]PairedAssertion, error) {
+func listProposals(ctx context.Context, q db.Querier, params db.ListContactProposalsParams) ([]ContactProposal, error) {
 	rows, err := q.ListContactProposals(ctx, params)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PairedAssertion, len(rows))
+	out := make([]ContactProposal, len(rows))
 	for i, row := range rows {
-		out[i] = PairedAssertion{
-			Assertion: Assertion{
-				ID: row.ID, SubjectNodeID: row.SubjectNodeID, PredicateKey: row.PredicateKey, ObjectNodeID: row.ObjectNodeID,
-				ValueText: row.ValueText, ValueNum: row.ValueNum, ValueDate: utcPtr(row.ValueDate), ValueBool: row.ValueBool,
-				ValidFrom: utcPtr(row.ValidFrom), ValidTo: utcPtr(row.ValidTo), Status: AssertionStatusProposed, CreatedAt: row.CreatedAt.UTC(),
+		out[i] = ContactProposal{
+			PairedAssertion: PairedAssertion{
+				Assertion: Assertion{
+					ID: row.ID, SubjectNodeID: row.SubjectNodeID, PredicateKey: row.PredicateKey, ObjectNodeID: row.ObjectNodeID,
+					ValueText: row.ValueText, ValueNum: row.ValueNum, ValueDate: utcPtr(row.ValueDate), ValueBool: row.ValueBool,
+					ValidFrom: utcPtr(row.ValidFrom), ValidTo: utcPtr(row.ValidTo), Status: AssertionStatusProposed, CreatedAt: row.CreatedAt.UTC(),
+				},
+				Symmetric:        row.Symmetric,
+				InversePredicate: row.InversePredicate,
 			},
-			Symmetric:        row.Symmetric,
-			InversePredicate: row.InversePredicate,
+			ContactID: row.SideID,
 		}
 	}
 	return out, nil

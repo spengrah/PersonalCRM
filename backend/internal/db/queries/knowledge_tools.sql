@@ -36,26 +36,38 @@ ORDER BY a.created_at, a.id
 LIMIT sqlc.arg(row_limit);
 
 -- name: ListContactProposals :many
--- Proposed assertions about a live contact, oldest first, for list_proposals
--- and review_proposal. The contact is contact_id when it is given, and the
--- subject otherwise: a proposal about it has it as subject, or as the object
--- of a symmetric or inverse-paired edge, and the proposal's other end is a
--- live node. proposal_id, when given, keeps that one proposal. Keyset paging
--- on (created_at, id).
+-- Proposed assertions about live contacts, oldest first, for list_proposals
+-- and review_proposal, each with the contact it is about (side_id). A
+-- proposal may be about its subject, and about the object of a symmetric or
+-- inverse-paired edge, which the store keeps in canonical form with the other
+-- end as subject. When contact_ids is empty, a proposal is about its subject.
+-- Otherwise it is about whichever of those contacts is among contact_ids, its
+-- subject when both are, so a proposal between two of them comes once. The
+-- proposal's other end is a live node. proposal_id, when given, keeps that one proposal.
+-- Keyset paging on (created_at, id).
 SELECT a.id, a.subject_node_id, a.predicate_key, a.object_node_id,
        a.value_text, a.value_num, a.value_date, a.value_bool,
        a.valid_from, a.valid_to, a.created_at,
-       p.symmetric, p.inverse_predicate
+       p.symmetric, p.inverse_predicate,
+       side.id AS side_id
 FROM assertion a
 JOIN predicate p ON p.key = a.predicate_key
 JOIN node sn ON sn.id = a.subject_node_id AND sn.deleted_at IS NULL
 LEFT JOIN node ob ON ob.id = a.object_node_id
-JOIN live_contact side ON side.id = COALESCE(sqlc.narg(contact_id)::uuid, a.subject_node_id)
+JOIN LATERAL (
+  SELECT lc.id
+  FROM live_contact lc
+  WHERE (lc.id = a.subject_node_id
+         OR (lc.id = a.object_node_id AND (p.symmetric OR p.inverse_predicate IS NOT NULL)))
+    AND CASE WHEN cardinality(sqlc.arg(contact_ids)::uuid[]) > 0
+             THEN lc.id = ANY(sqlc.arg(contact_ids)::uuid[])
+             ELSE lc.id = a.subject_node_id END
+  ORDER BY lc.id = a.subject_node_id DESC
+  LIMIT 1
+) side ON TRUE
 WHERE a.status = 'proposed'
   AND NOT p.correction AND NOT p.judgment
   AND (a.object_node_id IS NULL OR ob.deleted_at IS NULL)
-  AND (a.subject_node_id = side.id
-       OR (a.object_node_id = side.id AND (p.symmetric OR p.inverse_predicate IS NOT NULL)))
   AND (sqlc.narg(proposal_id)::uuid IS NULL OR a.id = sqlc.narg(proposal_id))
   AND (sqlc.narg(after_created_at)::timestamptz IS NULL
        OR (a.created_at, a.id) > (sqlc.narg(after_created_at)::timestamptz, sqlc.narg(after_id)::uuid))

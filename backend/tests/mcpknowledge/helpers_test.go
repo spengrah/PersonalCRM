@@ -163,8 +163,9 @@ func (f *fixture) malformed(t *testing.T, name, args string) {
 
 // asserted is assert_fact's and review_proposal's result.
 type asserted struct {
-	ID     uuid.UUID `json:"id"`
-	Status string    `json:"status"`
+	ID                     uuid.UUID `json:"id"`
+	Status                 string    `json:"status"`
+	ObjectContactPredicate *string   `json:"object_contact_predicate"`
 }
 
 // assertFact calls assert_fact about contact with the fact's fields, a JSON

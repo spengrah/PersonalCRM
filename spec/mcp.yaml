@@ -313,6 +313,8 @@ behaviors:
         text: a fact equal to a pending proposal lands accepted through it, accepting the proposal or, when an accepted assertion already holds the same value, absorbing the proposal into it (KNW-014); the call records each assertion it changed, the proposal included (MCP-027)
       - key: long-text-refused
         text: the tool accepts a text value or a label of up to 500 characters without truncating it, and resolves a label as object-resolution states; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
+      - key: object-contact-predicate
+        text: the result of a relationship to a contact names the predicate list_facts shows it under for that contact, the same predicate when it is symmetric and its inverse when it has one, and omits it when list_facts shows the relationship only for the asserted contact; the call creates no second assertion
     provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx, AssertRequest.WriterReviews]
     notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit. Research facts (MCP-024) do not land this way.
 
@@ -330,7 +332,10 @@ behaviors:
         text: cadence and follow-up react as they do for a GUI-logged interaction (CAD-006, CAD-007)
       - key: source-ref-call-id
         text: the interaction's source_ref is mcp:<call id>, unique across agents
-    provenance: [MCP server design (2026-12-13), ManualInteractionHandler.Run]
+      - key: date-only-local-day
+        text: a date-only occurred_at is 00:00 that day in the timezone the CRM reads calendar days in, so the interaction, its last contacted and its contact-by fall on that day in any timezone
+    provenance: [MCP server design (2026-12-13), ManualInteractionHandler.Run, service.ParseManualInteraction]
+    notes: service.ParseManualInteraction applies the same rule to POST /contacts/:id/interactions (decision 20261216T162656Z-160944432abe); the Log Interaction modal sends an RFC 3339 time and never a date alone.
 
   - id: MCP-019
     title: Holiday card changes are explicit transitions
@@ -362,6 +367,8 @@ behaviors:
     then:
       - key: list-evidence
         text: list_proposals returns proposed assertions oldest first, each with its proposed value, the current assertions it would replace with their ids, its producer kind, and the newest three notes written by calls whose locators back it
+      - key: filter-by-contacts
+        text: list_proposals given contact_ids, with contact_id as one more of them, returns only the proposals about any of those contacts, as subject or as the object of a symmetric or inverse-paired edge, each once and from the side of the contact it is about, its subject when both ends are named
       - key: no-quotes
         text: provenance quotes are never returned
       - key: accept-or-reject
@@ -764,7 +771,7 @@ behaviors:
       - key: body-and-deadline
         text: a request body over 1 MiB is refused, and each request is given a 30-second deadline
       - key: instructions
-        text: the server's instructions say, in under 1,000 characters, what the CRM is, what intent should name, and to call send_feedback when a tool does not fit
+        text: the server's instructions say, in under 1,000 characters, what the CRM is, the timezone it reads calendar days in and today's date there when the client connects, what intent should name, and to call send_feedback when a tool does not fit
     provenance: [MCP server design (2026-12-13)]
 
   - id: MCP-039
