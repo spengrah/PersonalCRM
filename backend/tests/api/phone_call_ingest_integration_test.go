@@ -46,8 +46,7 @@ import (
 //   - phone_call row created with the correct fields and matched contact.
 //   - interaction row created with source='phone_calls' and the expected
 //     direction.
-//   - event row landed with kind='interaction.recorded' and a V3 payload
-//     carrying prev_cadence_snapshot.
+//   - event row landed with kind='interaction.recorded'.
 //   - contact's last_contacted (inbound) or last_outreach_at (outbound)
 //     bumped by the inline cadence apply.
 //
@@ -395,7 +394,7 @@ func postIngestCall(t *testing.T, env *phoneCallIngestEnv, body any) *httptest.R
 // the full ingest -> handleCall -> publish -> inline-cadence -> mark-
 // processed path for a fresh inbound answered call and verifies the
 // four observable side-effects: phone_call row, interaction row, event
-// row with V3 payload + prev_cadence_snapshot, and contact's
+// row, and contact's
 // last_contacted bump (inbound interactions bump last_contacted but
 // NOT last_outreach_at — phone_calls follow the standard direction
 // semantics).
