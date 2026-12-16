@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
@@ -101,18 +102,28 @@ func TestRevertRemovesALoggedInteraction(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	c := f.seed(t, factory.WithCadence("monthly"))
-	// Spencer logged an earlier conversation in the GUI.
-	earlier := time.Now().UTC().Add(-10 * 24 * time.Hour).Truncate(time.Second) //nolint:forbidigo // a past instant for a seeded interaction
-	_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, "mutual", earlier, "Lunch")
+	// Spencer logged an earlier conversation in the GUI, then a message that
+	// awaits a reply.
+	now := accelerated.GetCurrentTime().UTC().Truncate(time.Second)
+	earlier := now.Add(-48 * time.Hour)
+	_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionMutual, earlier, "Lunch")
+	require.NoError(t, err)
+	_, err = f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionOutbound, now.Add(-time.Hour), "A message")
 	require.NoError(t, err)
 	before := repository.ContactCadenceFieldsFromContact(f.contact(t, c.ID))
 	require.NotNil(t, before.LastContacted)
+	tasks := repository.NewContactTaskRepository(f.h.Database().Queries)
+	followUp, err := tasks.FindPendingFollowUp(f.ctx, c.ID)
+	require.NoError(t, err)
+	require.NotNil(t, followUp, "the earlier message awaits a reply")
 
 	var logged struct {
 		ID uuid.UUID `json:"id"`
 	}
 	call := f.write(t, "log_interaction", `"contact_id":"`+c.ID.String()+`","direction":"mutual","description":"Coffee"`, &logged)
 	require.NotNil(t, f.contact(t, c.ID).LastContacted, "the logged interaction set last contacted")
+	_, err = tasks.FindPendingFollowUp(f.ctx, c.ID)
+	require.ErrorIs(t, err, db.ErrNotFound, "the logged conversation answered the follow-up")
 
 	// spec: MCP-041.created-rows-removed, MCP-041.interaction-side-effects
 	got := f.revert(t, call)
@@ -126,8 +137,11 @@ func TestRevertRemovesALoggedInteraction(t *testing.T) {
 	assert.Equal(t, before, after)
 	participation, err := f.h.InteractionRepo().ListEffectiveParticipation(f.ctx, c.ID)
 	require.NoError(t, err)
-	require.Len(t, participation, 1, "only the earlier conversation remains")
-	assert.True(t, earlier.Equal(participation[0].OccurredAt))
+	require.Len(t, participation, 2, "only the earlier conversation and message remain")
+	restored, err := tasks.FindPendingFollowUp(f.ctx, c.ID)
+	require.NoError(t, err)
+	require.NotNil(t, restored, "the follow-up awaits a reply again")
+	assert.Equal(t, followUp.Metadata["due_date"], restored.Metadata["due_date"])
 }
 
 // TestRevertRemovesAnAddedContactMethod reverts add_contact_method.
