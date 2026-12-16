@@ -111,6 +111,25 @@ func TestRevertRemovesACreatedContact(t *testing.T) {
 		assert.Contains(t, message, "notes")
 		assert.Len(t, f.contact(t, id).Methods, 1, "the method the call created stays")
 	})
+
+	t.Run("gained an interaction since", func(t *testing.T) {
+		// spec: MCP-042.created-row-holdings-refused
+		call, id := create(t)
+		f.write(t, "log_interaction", `"contact_id":"`+id.String()+`","direction":"mutual","description":"Coffee"`, &struct{}{})
+		message := f.refused(t, call)
+		assert.Contains(t, message, id.String())
+		assert.Contains(t, message, "interactions")
+	})
+
+	t.Run("its interaction reverted first", func(t *testing.T) {
+		// spec: MCP-042.created-row-holdings-refused, MCP-041.created-rows-removed
+		call, id := create(t)
+		logged := f.write(t, "log_interaction", `"contact_id":"`+id.String()+`","direction":"mutual","description":"Coffee"`, &struct{}{})
+		f.revert(t, logged)
+		f.revert(t, call)
+		_, err := f.h.ContactService().GetContact(f.ctx, id)
+		assert.ErrorIs(t, err, db.ErrNotFound)
+	})
 }
 
 // TestRevertRestoresTheNotepad reverts append_to_notepad: an append to a

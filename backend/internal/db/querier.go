@@ -302,8 +302,9 @@ type Querier interface {
 	CountActiveRiverJobsByStateBySourceForTest(ctx context.Context, source string) ([]*CountActiveRiverJobsByStateBySourceForTestRow, error)
 	CountAllUnmatchedExternalContacts(ctx context.Context, includeUnresolvedTelegram bool) (int64, error)
 	// revert_call's reads of the CRM. X-- only caller.
-	// What a contact holds beyond its own row: methods, notes, live
-	// interactions, a household membership, and accepted or proposed assertions
+	// What a contact holds beyond its own row: methods, notes, interactions it
+	// takes part in (effective participation, so an interaction a correction or
+	// a revert removed is not counted), a household membership, and accepted or proposed assertions
 	// that name it. revert_call soft-deletes a contact its call created only when
 	// every count is zero, so nothing added to it since is hidden with it.
 	CountContactHoldings(ctx context.Context, id uuid.UUID) (*CountContactHoldingsRow, error)
