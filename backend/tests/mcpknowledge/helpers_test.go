@@ -95,6 +95,21 @@ func text(subject uuid.UUID, predicate, value string, locator service.Provenance
 	}
 }
 
+// edge is an edge from subject to object, written through the assert
+// service with one locator of the given producer.
+func edge(subject uuid.UUID, predicate string, object uuid.UUID, locator service.ProvenanceLocator) service.AssertRequest {
+	return service.AssertRequest{
+		SubjectNodeID: subject, PredicateKey: predicate, ObjectNodeID: &object,
+		Confidence: 90, Locators: []service.ProvenanceLocator{locator},
+	}
+}
+
+// agentLocator is a locator of an MCP call, sourceRef naming it as
+// mcp:<call id>.
+func agentLocator(sourceRef string) service.ProvenanceLocator {
+	return service.ProvenanceLocator{SourceKind: repository.SourceKindAgentSession, SourceID: sourceRef, ProducerKind: repository.ProducerKindAgent}
+}
+
 // userLocator is a locator of the user's own edit.
 func userLocator() service.ProvenanceLocator {
 	return service.ProvenanceLocator{SourceKind: repository.SourceKindUser, SourceID: "user:" + uuid.NewString(), ProducerKind: repository.ProducerKindUser}

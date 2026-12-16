@@ -118,6 +118,22 @@ CREATE TRIGGER research_test_fail_note BEFORE INSERT ON note FOR EACH ROW EXECUT
 		require.NotNil(t, works[0].ObjectNodeID)
 	})
 
+	t.Run("an always-confirm fact", func(t *testing.T) {
+		// spec: MCP-024.facts-catalog-landing
+		t.Parallel()
+		g := f.own(t)
+		p, err := repository.NewPredicateRepository(g.h.Database().Queries).GetPredicate(g.ctx, "health_condition")
+		require.NoError(t, err)
+		require.Equal(t, repository.PredicateReviewAlwaysConfirm, p.DefaultReviewPolicy)
+		name, email := newName(), newEmail()
+		contact := g.seed(t, name, method(repository.ContactMethodEmail, email))
+		members := personWithEmail(name, email) + `,"facts":[{"predicate":"health_condition","value":"asthma"}]`
+		assert.JSONEq(t, receivedResult, g.submit(t, args(uuid.NewString(), members)))
+		conditions := withPredicate(g.assertions(t, contact), "health_condition")
+		require.Len(t, conditions, 1)
+		assert.Equal(t, repository.AssertionStatusProposed, conditions[0].Status, "a research fact lands as the catalog decides, unlike assert_fact's")
+	})
+
 	t.Run("an occurrence", func(t *testing.T) {
 		// spec: MCP-024.facts-no-displace
 		t.Parallel()

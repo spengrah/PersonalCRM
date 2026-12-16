@@ -271,7 +271,7 @@ behaviors:
   - id: MCP-017
     title: Facts are asserted through the knowledge write path with agent provenance
     type: business-logic
-    status: current
+    status: retired
     surface: api
     given: an agent with crm:write
     when: it calls assert_fact
@@ -289,7 +289,32 @@ behaviors:
       - key: long-text-refused
         text: the tool accepts a text value or a label of up to 500 characters without truncating it, and resolves a label as object-resolution states; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
     provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx]
-    notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit.
+    notes: "Retired: an agent holding crm:write may review proposals, so its facts land accepted whatever the catalog review policy. Superseded by MCP-040, which keeps every other item. The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit."
+
+  - id: MCP-040
+    title: Facts an agent asserts land accepted, with agent provenance
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls assert_fact
+    then:
+      - key: predicates-offered
+        text: curated predicates whose subject type is person and that are neither judgment nor correction predicates are accepted, except home_address
+      - key: object-resolution
+        text: a person edge takes object_contact_id; lives_in, works_at, interested_in and tagged_as take a label resolved by find-or-create on the entity's subtype and normalized name
+      - key: occurrence-day
+        text: an occurrence requires occurred_on, stored as its valid_from day and read back as the same day
+      - key: agent-provenance
+        text: the assertion carries one locator with producer kind agent, source kind agent_session and source id mcp:<call id>
+      - key: lands-accepted
+        text: the assertion lands accepted whatever the predicate's catalog review policy, always-confirm predicates such as partner_of and health_condition included, because the agent may review proposals itself (KNW-096); the result reports its status, and the tool exposes no ForceConfirm
+      - key: pending-proposal-accepted
+        text: a fact equal to a pending proposal accepts that proposal, and the call records its change from proposed to accepted (MCP-027)
+      - key: long-text-refused
+        text: a text value or a label of up to 500 characters is stored whole; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
+    provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx, AssertRequest.WriterReviews]
+    notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit. Research facts (MCP-024) do not land this way.
 
   - id: MCP-018
     title: A logged interaction follows the GUI's manual path
@@ -373,7 +398,7 @@ behaviors:
       - key: fact-cap
         text: a submission with more than 20 facts is refused
       - key: long-fact-text-refused
-        text: a submission with a fact whose text value or label is longer than 500 characters is refused, with a message that says to shorten it and put the detail in the note (MCP-017.long-text-refused)
+        text: a submission with a fact whose text value or label is longer than 500 characters is refused, with a message that says to shorten it and put the detail in the note (MCP-040.long-text-refused)
       - key: no-crm-references
         text: the input has no field naming a CRM object, and facts admit no validity ranges and no person edges
       - key: shape-only
@@ -422,6 +447,8 @@ behaviors:
         text: identifiers the contact lacks are added as methods; existing methods and the primary are unchanged
       - key: facts-no-displace
         text: facts are asserted with NoDisplace (KNW-093), so a fact that would displace lands proposed
+      - key: facts-catalog-landing
+        text: facts land as the predicate's catalog review policy decides, so an always-confirm fact such as health_condition lands proposed, unlike the same fact from assert_fact (MCP-040.lands-accepted)
       - key: note-inserted
         text: the note, when given, is inserted in category note
       - key: one-transaction

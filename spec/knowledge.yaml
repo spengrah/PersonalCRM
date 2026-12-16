@@ -49,7 +49,7 @@ behaviors:
   - id: KNW-004
     title: Landing status follows the predicate's review policy
     type: business-logic
-    status: current
+    status: retired
     surface: none
     given: a valid assert request for a predicate with a default review policy
     when: the new assertion lands
@@ -59,6 +59,7 @@ behaviors:
       - a caller may force an otherwise auto-applied write of a predicate that is not a judgment predicate to land proposed
       - a judgment predicate lands by its catalog row alone — an auto-if-confident one with a confidence threshold lands accepted only at or above it — and no request field changes that (KNW-044)
     provenance: [AssertService.AssertTx landingAccepted, predicate.default_review_policy, 066_seed_predicate_catalog.up.sql, 093_judgment_predicates.up.sql]
+    notes: 'Retired: a writer that may review proposals lands an always-confirm predicate accepted. Superseded by KNW-096.'
 
   - id: KNW-005
     title: Relationship edges are stored in one canonical form
@@ -1318,7 +1319,7 @@ behaviors:
     type: invariant
     status: current
     surface: api
-    statement: the HTTP routes that expose assertions, graph nodes, edges, predicates or provenance are the read-only timeline item assertions read, the bench's judgment routes (KNW-049, KNW-050), and the MCP tools at /mcp that read facts (MCP-010), assert them (MCP-017), and list and review proposals (MCP-020); no MCP tool returns provenance quotes; the contact payload's derived location, birthday and how-met fields remain a client-visible projection of the store.
+    statement: the HTTP routes that expose assertions, graph nodes, edges, predicates or provenance are the read-only timeline item assertions read, the bench's judgment routes (KNW-049, KNW-050), and the MCP tools at /mcp that read facts (MCP-010), assert them (MCP-040), and list and review proposals (MCP-020); no MCP tool returns provenance quotes; the contact payload's derived location, birthday and how-met fields remain a client-visible projection of the store.
     provenance: [MCP server design (2026-12-13)]
     notes: Replaces KNW-038.
 
@@ -1371,3 +1372,24 @@ behaviors:
         text: each listed assertion carries its status, confidence, trust tier, valid_from and valid_to as they were before the call
     provenance: [MCP server design (2026-12-13), AssertService.closeConflicts, AssertService.resolveAcceptConflicts, AssertService.RejectTx]
     notes: The MCP change log (MCP-027) records these.
+
+  - id: KNW-096
+    title: Landing status follows the predicate's review policy, unless the writer reviews proposals
+    type: business-logic
+    status: current
+    surface: none
+    given: a valid assert request for a predicate with a default review policy
+    when: the new assertion lands
+    then:
+      - key: auto-lands-accepted
+        text: an auto-if-confident predicate lands the assertion as accepted
+      - key: always-confirm-lands-proposed
+        text: an always-confirm predicate lands it as proposed, awaiting review, when the writer does not review proposals
+      - key: reviewing-writer-lands-accepted
+        text: a writer that may itself review proposals (WriterReviews, set for an MCP agent holding crm:write) lands an always-confirm predicate accepted
+      - key: force-confirm-proposed
+        text: a caller may force an otherwise auto-applied write of a predicate that is not a judgment predicate to land proposed, a reviewing writer's included
+      - key: judgment-by-catalog
+        text: a judgment predicate lands by its catalog row alone — an auto-if-confident one with a confidence threshold lands accepted only at or above it — and no request field changes that, WriterReviews included (KNW-044)
+    provenance: [AssertService.AssertTx landsAccepted, AssertRequest.WriterReviews, predicate.default_review_policy, 066_seed_predicate_catalog.up.sql, 093_judgment_predicates.up.sql]
+    notes: Replaces KNW-004. NoDisplace (KNW-093) still lands a displacing write proposed whoever writes it.

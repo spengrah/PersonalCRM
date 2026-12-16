@@ -67,8 +67,7 @@ func TestListFacts(t *testing.T) {
 		// spec: MCP-010.no-proposals-no-quotes
 		t.Parallel()
 		c, partner := f.seed(t), f.seed(t)
-		proposed := f.assertFact(t, c, `"predicate":"partner_of","object_contact_id":"`+partner.String()+`"`)
-		require.Equal(t, "proposed", proposed.Status)
+		proposed := f.propose(t, edge(c, "partner_of", partner, userLocator()))
 
 		assert.NotContains(t, ids(f.facts(t, c, `"limit":25,"include_history":true`).Items), proposed.ID)
 		assert.NotContains(t, ids(f.facts(t, partner, `"limit":25,"include_history":true`).Items), proposed.ID)

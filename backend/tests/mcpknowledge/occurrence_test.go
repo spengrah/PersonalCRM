@@ -30,7 +30,7 @@ func TestAssertOccurrence(t *testing.T) {
 	f := newFixture(t)
 
 	t.Run("no occurred_on", func(t *testing.T) {
-		// spec: MCP-017.occurrence-day
+		// spec: MCP-040.occurrence-day
 		t.Parallel()
 		c := f.seed(t)
 		before := f.count(t, c)
@@ -41,7 +41,7 @@ func TestAssertOccurrence(t *testing.T) {
 
 	for _, zone := range []string{"Pacific/Kiritimati", "Pacific/Pago_Pago"} {
 		t.Run("a day read back with the server's time zone "+zone, func(t *testing.T) {
-			// spec: MCP-017.occurrence-day, KNW-094.day-round-trips
+			// spec: MCP-040.occurrence-day, KNW-094.day-round-trips
 			t.Parallel()
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOccurrenceDayInZone$", "-test.count=1", "-test.v")
 			cmd.Env = append(childEnv(), "TZ="+zone, zoneEnv+"="+zone)
