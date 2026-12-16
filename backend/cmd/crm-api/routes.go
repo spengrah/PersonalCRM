@@ -100,11 +100,12 @@ func registerRoutes(deps routeDeps) {
 		Staleness:        deps.StalenessService,
 		SyncWatchdogKind: scheduler.StalenessWatchdogArgs{}.Kind(),
 		Thresholds: health.Thresholds{
-			RiverDiscardedMax:  cfg.Health.RiverDiscardedMax,
-			RiverOldestDueMax:  cfg.Health.RiverOldestDueMax,
-			SyncWatchdogMaxAge: cfg.Health.SyncWatchdogMaxAge,
-			DiskPath:           cfg.Health.DiskPath,
-			DiskMinFreePercent: cfg.Health.DiskMinFreePercent,
+			RiverDiscardedMax:    cfg.Health.RiverDiscardedMax,
+			RiverDiscardedWindow: cfg.Health.RiverDiscardedWindow,
+			RiverOldestDueMax:    cfg.Health.RiverOldestDueMax,
+			SyncWatchdogMaxAge:   cfg.Health.SyncWatchdogMaxAge,
+			DiskPath:             cfg.Health.DiskPath,
+			DiskMinFreePercent:   cfg.Health.DiskMinFreePercent,
 		},
 	})
 	router.GET("/health", healthChecker.Handler)
