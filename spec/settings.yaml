@@ -594,3 +594,22 @@ behaviors:
         text: current_time and the factor/base/is_accelerated reported alongside it always describe the same configuration, never a current_time computed under one configuration paired with settings from another
     provenance: [accelerated.ConfigureNow, accelerated.Snapshot, accelerated.SnapshotWithTime, SystemHandler.SetTimeAcceleration, SystemHandler.GetSystemTime]
     notes: 'Delta from prior behavior: before this behavior was minted, a factor above one with no usable base reported is_accelerated true (with an empty, unusable base_time) rather than false. That case is unreachable through the setter, which always anchors a base together with the factor; it is reachable only through boot configuration.'
+
+  # --- Health endpoint ---
+
+  - id: SET-039
+    title: The /health River component flags only jobs discarded within a recent window
+    type: business-logic
+    status: current
+    surface: api
+    given: River jobs in state discarded, some discarded within HEALTH_RIVER_DISCARDED_WINDOW (default 48h) and some before it
+    when: /health reports the River component
+    then:
+      - key: recent-discards-over-max-degrade
+        text: the component is degraded when more jobs were discarded within the window than HEALTH_RIVER_DISCARDED_MAX allows (default 0, so one recent discard degrades it)
+      - key: discards-before-window-do-not-degrade
+        text: a job discarded before the window does not degrade the component, so the component is healthy again once the window passes with no new discard
+      - key: details-report-recent-and-retained-counts
+        text: the details report the jobs discarded within the window and, separately, every discarded job River retains, as counts only
+    provenance: [HealthChecker.checkRiver, CountDiscardedRiverJobs, config.HealthConfig.RiverDiscardedWindow]
+    notes: 'Delta from prior behavior: before this behavior was minted, the component counted every discarded job River retains (90 days), so one discarded job kept it degraded for 90 days after its cause was fixed. The window is measured back from the accelerated current time, and its default is twice the longest periodic-job interval (24h). The oldest-due-job age check of the same component is unaffected.'

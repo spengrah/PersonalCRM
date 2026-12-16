@@ -22,7 +22,7 @@ import (
 // tests. Each field overrides one method's return; the *err fields force an
 // error from that method.
 type mockRiverStatsReader struct {
-	discarded      int64
+	discarded      repository.DiscardedRiverJobCounts
 	discardedErr   error
 	oldestDue      *time.Time
 	oldestDueErr   error
@@ -30,7 +30,7 @@ type mockRiverStatsReader struct {
 	latestErr      error
 }
 
-func (m *mockRiverStatsReader) CountDiscardedRiverJobs(ctx context.Context) (int64, error) {
+func (m *mockRiverStatsReader) CountDiscardedRiverJobs(ctx context.Context, since time.Time) (repository.DiscardedRiverJobCounts, error) {
 	return m.discarded, m.discardedErr
 }
 
@@ -71,11 +71,12 @@ func errDiskUsage(err error) health.DiskUsageFunc {
 // exercise the floor override DiskMinFreePercent.
 func defaultTestThresholds() health.Thresholds {
 	return health.Thresholds{
-		RiverDiscardedMax:  0,
-		RiverOldestDueMax:  30 * time.Minute,
-		SyncWatchdogMaxAge: 30 * time.Minute,
-		DiskPath:           "/",
-		DiskMinFreePercent: 0,
+		RiverDiscardedMax:    0,
+		RiverDiscardedWindow: 48 * time.Hour,
+		RiverOldestDueMax:    30 * time.Minute,
+		SyncWatchdogMaxAge:   30 * time.Minute,
+		DiskPath:             "/",
+		DiskMinFreePercent:   0,
 	}
 }
 
@@ -141,7 +142,7 @@ func TestHealthComponents_RiverDiscardedDegrades(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mockDB := &mockDatabaseChecker{shouldError: false}
 	river := freshWatchdogReader()
-	river.discarded = 1
+	river.discarded = repository.DiscardedRiverJobCounts{Total: 1, Recent: 1}
 	hc := health.NewHealthChecker(mockDB, 5*time.Second, health.Deps{
 		River:            river,
 		Staleness:        &mockStalenessReader{},
@@ -166,7 +167,7 @@ func TestHealthComponents_RiverDiscardedToleranceKnob(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	mockDB := &mockDatabaseChecker{shouldError: false}
 	river := freshWatchdogReader()
-	river.discarded = 1
+	river.discarded = repository.DiscardedRiverJobCounts{Total: 1, Recent: 1}
 	thresholds := defaultTestThresholds()
 	thresholds.RiverDiscardedMax = 1 // tolerate exactly one (strictly-greater)
 	hc := health.NewHealthChecker(mockDB, 5*time.Second, health.Deps{

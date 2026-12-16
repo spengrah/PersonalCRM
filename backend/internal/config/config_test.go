@@ -1438,6 +1438,9 @@ func TestConfig_Health_Defaults(t *testing.T) {
 	if cfg.Health.RiverDiscardedMax != DefaultHealthRiverDiscardedMax {
 		t.Errorf("RiverDiscardedMax = %d, want %d", cfg.Health.RiverDiscardedMax, DefaultHealthRiverDiscardedMax)
 	}
+	if cfg.Health.RiverDiscardedWindow != DefaultHealthRiverDiscardedWindow {
+		t.Errorf("RiverDiscardedWindow = %s, want %s", cfg.Health.RiverDiscardedWindow, DefaultHealthRiverDiscardedWindow)
+	}
 	if cfg.Health.RiverOldestDueMax != DefaultHealthRiverOldestDueMax {
 		t.Errorf("RiverOldestDueMax = %s, want %s", cfg.Health.RiverOldestDueMax, DefaultHealthRiverOldestDueMax)
 	}
@@ -1456,6 +1459,7 @@ func TestConfig_Health_FromEnv(t *testing.T) {
 	WithEnv(t, "DATABASE_URL", "postgres://localhost/test")
 	WithEnv(t, "NODE_ENV", "development")
 	WithEnv(t, "HEALTH_RIVER_DISCARDED_MAX", "5")
+	WithEnv(t, "HEALTH_RIVER_DISCARDED_WINDOW", "72h")
 	WithEnv(t, "HEALTH_RIVER_OLDEST_DUE_MAX", "15m")
 	WithEnv(t, "HEALTH_SYNC_WATCHDOG_MAX_AGE", "20m")
 	WithEnv(t, "HEALTH_DISK_PATH", "/data")
@@ -1468,6 +1472,9 @@ func TestConfig_Health_FromEnv(t *testing.T) {
 
 	if cfg.Health.RiverDiscardedMax != 5 {
 		t.Errorf("RiverDiscardedMax = %d, want 5", cfg.Health.RiverDiscardedMax)
+	}
+	if cfg.Health.RiverDiscardedWindow != 72*time.Hour {
+		t.Errorf("RiverDiscardedWindow = %s, want 72h", cfg.Health.RiverDiscardedWindow)
 	}
 	if cfg.Health.RiverOldestDueMax != 15*time.Minute {
 		t.Errorf("RiverOldestDueMax = %s, want 15m", cfg.Health.RiverOldestDueMax)
@@ -1493,6 +1500,16 @@ func TestConfig_Health_ValidateRejectsInvalid(t *testing.T) {
 			name:  "negative_river_discarded_max",
 			mutfn: func(c *Config) { c.Health.RiverDiscardedMax = -1 },
 			field: "HEALTH_RIVER_DISCARDED_MAX",
+		},
+		{
+			name:  "zero_river_discarded_window",
+			mutfn: func(c *Config) { c.Health.RiverDiscardedWindow = 0 },
+			field: "HEALTH_RIVER_DISCARDED_WINDOW",
+		},
+		{
+			name:  "negative_river_discarded_window",
+			mutfn: func(c *Config) { c.Health.RiverDiscardedWindow = -1 * time.Hour },
+			field: "HEALTH_RIVER_DISCARDED_WINDOW",
 		},
 		{
 			name:  "negative_river_oldest_due",

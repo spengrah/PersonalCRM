@@ -40,7 +40,7 @@ type DatabaseChecker interface {
 // components. Satisfied by *repository.HealthRepository. A nil reader makes the
 // river component report "unknown"/"not configured".
 type RiverStatsReader interface {
-	CountDiscardedRiverJobs(ctx context.Context) (int64, error)
+	CountDiscardedRiverJobs(ctx context.Context, since time.Time) (repository.DiscardedRiverJobCounts, error)
 	OldestDueRiverJobScheduledAt(ctx context.Context, now time.Time) (*time.Time, error)
 	LatestCompletedRiverJobByKind(ctx context.Context, kind string) (*time.Time, error)
 }
@@ -55,11 +55,12 @@ type StalenessReader interface {
 // Thresholds holds the component thresholds the health package evaluates, so it
 // never imports internal/config. Populated from config.HealthConfig in main.go.
 type Thresholds struct {
-	RiverDiscardedMax  int
-	RiverOldestDueMax  time.Duration
-	SyncWatchdogMaxAge time.Duration
-	DiskPath           string
-	DiskMinFreePercent int
+	RiverDiscardedMax    int
+	RiverDiscardedWindow time.Duration
+	RiverOldestDueMax    time.Duration
+	SyncWatchdogMaxAge   time.Duration
+	DiskPath             string
+	DiskMinFreePercent   int
 }
 
 // Deps carries the optional collaborators for the river/sync/disk components.
@@ -106,14 +107,17 @@ type ComponentStatus struct {
 	Details      any     `json:"details,omitempty"`
 }
 
-// RiverDetails is the river component's payload. OldestDueAgeSeconds is a
+// RiverDetails is the river component's payload. DiscardedCount is every
+// retained discarded job; RecentDiscardedCount is those discarded within
+// RiverDiscardedWindow, the count the status reads. OldestDueAgeSeconds is a
 // pointer so "no due jobs" (field absent) is distinguishable from "a job due
 // exactly now" (0). Counts and ages only — nothing from job args ever
 // serializes (args can reference contact UUIDs), keeping the unauthenticated
 // payload PII-free by construction.
 type RiverDetails struct {
-	DiscardedCount      int64  `json:"discarded_count"`
-	OldestDueAgeSeconds *int64 `json:"oldest_due_age_seconds,omitempty"`
+	DiscardedCount       int64  `json:"discarded_count"`
+	RecentDiscardedCount int64  `json:"recent_discarded_count"`
+	OldestDueAgeSeconds  *int64 `json:"oldest_due_age_seconds,omitempty"`
 }
 
 // SyncDetails is the sync component's payload. Only a count and a max age — the
@@ -284,10 +288,13 @@ func (h *HealthChecker) checkDatabase(ctx context.Context) ComponentStatus {
 	}
 }
 
-// checkRiver reports on the River worker queue: degraded when discarded jobs
-// exceed the tolerance OR the oldest due-but-unpicked job is older than the
-// age threshold. Catches permanently-failed jobs (discarded; remediation is
-// crm-admin --retry-job) and a stalled/starved worker pool.
+// checkRiver reports on the River worker queue: degraded when the jobs
+// discarded within RiverDiscardedWindow exceed the tolerance OR the oldest
+// due-but-unpicked job is older than the age threshold. Catches recently
+// permanently-failed jobs (discarded; remediation is crm-admin --retry-job) and
+// a stalled/starved worker pool. A discard older than the window still counts in
+// the details' total but no longer degrades the component, so a fixed cause
+// stops flagging instead of flagging for the 90 days River retains the row.
 //
 // Accelerated-time caveat (dev only): the age compares accelerated time against
 // the wall-clock river_job.scheduled_at, so under TIME_ACCELERATION the age
@@ -299,7 +306,7 @@ func (h *HealthChecker) checkRiver(ctx context.Context, now time.Time) Component
 		return ComponentStatus{Status: statusUnknown, Error: &msg}
 	}
 
-	discarded, err := h.deps.River.CountDiscardedRiverJobs(ctx)
+	discarded, err := h.deps.River.CountDiscardedRiverJobs(ctx, now.Add(-h.deps.Thresholds.RiverDiscardedWindow))
 	if err != nil {
 		return unhealthyComponent(err)
 	}
@@ -308,9 +315,9 @@ func (h *HealthChecker) checkRiver(ctx context.Context, now time.Time) Component
 		return unhealthyComponent(err)
 	}
 
-	details := RiverDetails{DiscardedCount: discarded}
+	details := RiverDetails{DiscardedCount: discarded.Total, RecentDiscardedCount: discarded.Recent}
 	status := statusHealthy
-	if discarded > int64(h.deps.Thresholds.RiverDiscardedMax) {
+	if discarded.Recent > int64(h.deps.Thresholds.RiverDiscardedMax) {
 		status = statusDegraded
 	}
 	if oldestDue != nil {

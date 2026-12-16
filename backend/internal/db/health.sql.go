@@ -12,8 +12,17 @@ import (
 
 const CountDiscardedRiverJobs = `-- name: CountDiscardedRiverJobs :one
 
-SELECT COUNT(*) FROM river_job WHERE state = 'discarded'
+SELECT
+  COUNT(*) AS total,
+  COUNT(*) FILTER (WHERE finalized_at > $1::timestamptz) AS recent
+FROM river_job
+WHERE state = 'discarded'
 `
+
+type CountDiscardedRiverJobsRow struct {
+	Total  int64 `json:"total"`
+	Recent int64 `json:"recent"`
+}
 
 // /health component queries over river_job.
 //
@@ -21,14 +30,17 @@ SELECT COUNT(*) FROM river_job WHERE state = 'discarded'
 // components. All timestamps are supplied by the handler from
 // accelerated time — these queries never call NOW() (mirroring the
 // sync_staleness.sql convention).
-// Count jobs that exhausted their retries and landed in 'discarded'. Discarded
-// rows are finalized and retained 90d; any non-zero count is an operator
-// signal (remediation: crm-admin --retry-job).
-func (q *Queries) CountDiscardedRiverJobs(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, CountDiscardedRiverJobs)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+// Count jobs that exhausted their retries and landed in 'discarded': every
+// retained row (River keeps a discarded row 90d), and those discarded after
+// @since. River sets finalized_at when it discards a job, so finalized_at is the
+// discard time. Only the recent count drives the health status: a discard whose
+// cause is fixed stops flagging once it leaves the window, while the total still
+// shows it (remediation: crm-admin --list-jobs / --retry-job).
+func (q *Queries) CountDiscardedRiverJobs(ctx context.Context, since time.Time) (*CountDiscardedRiverJobsRow, error) {
+	row := q.db.QueryRow(ctx, CountDiscardedRiverJobs, since)
+	var i CountDiscardedRiverJobsRow
+	err := row.Scan(&i.Total, &i.Recent)
+	return &i, err
 }
 
 const LatestCompletedRiverJobByKind = `-- name: LatestCompletedRiverJobByKind :one
