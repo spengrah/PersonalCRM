@@ -54,7 +54,7 @@ func InteractionTools(deps InteractionToolDeps) []mcp.Tool {
 			"List a contact's interactions, newest first: when, direction, and each source that recorded it. Descriptions are left out for message channels ("+messageChannelList+").",
 			mcp.RequiresPermission(mcp.PermissionCRMRead), listInteractions(deps.Contacts, deps.Content)),
 		mcp.Write("log_interaction",
-			"Record an interaction with a contact that no synced channel captured, such as a call or a meeting in person. Cadence and follow-up react as when Spencer logs it: inbound and mutual update last contacted; outbound updates only last outreach.",
+			"Record an interaction with a contact that no synced channel captured, such as a call or a meeting in person. Cadence and follow-up react as when Spencer logs it: inbound and mutual update last contacted; outbound updates only last outreach. "+mcp.UnknownDay,
 			mcp.RequiresPermission(mcp.PermissionCRMWrite), false, logInteraction(deps.Log)),
 	}
 }

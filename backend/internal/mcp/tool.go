@@ -43,6 +43,10 @@ type readInput interface{ callInput() }
 type writeInput interface{ writeInput() }
 
 // The bounds on intent and request_id (spec "Common input").
+// UnknownDay is the tool text every tool taking a date gives for a date
+// whose day the agent does not know: one convention, stated once.
+const UnknownDay = "If you know only the week, month or year of a date, give its first day: the Monday, the 1st, or January 1. Never guess a birthday's day; put a partial birthday in a note."
+
 const (
 	maxIntent    = 500
 	maxRequestID = 100
