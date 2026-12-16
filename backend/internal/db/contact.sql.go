@@ -967,21 +967,21 @@ UPDATE contact SET
     contact_by = CASE
         WHEN $9::boolean
           AND $10::date IS NOT NULL
-          AND (contact_by IS NULL OR $10::date > contact_by)
+          AND ($11::boolean OR contact_by IS NULL OR $10::date > contact_by)
         THEN $10::date
         ELSE contact_by
     END,
     awaiting_reply_until = CASE
-        WHEN $11::boolean
-          AND (awaiting_reply_until IS NULL OR $12::date > awaiting_reply_until)
-        THEN $12::date
+        WHEN $12::boolean
+          AND (awaiting_reply_until IS NULL OR $13::date > awaiting_reply_until)
+        THEN $13::date
         ELSE awaiting_reply_until
     END,
-    last_skipped_at = CASE WHEN $13::boolean THEN NULL ELSE last_skipped_at END,
-    last_skipped_contact_by = CASE WHEN $13::boolean THEN NULL ELSE last_skipped_contact_by END,
-    last_skip_reason = CASE WHEN $13::boolean THEN NULL ELSE last_skip_reason END,
+    last_skipped_at = CASE WHEN $14::boolean THEN NULL ELSE last_skipped_at END,
+    last_skipped_contact_by = CASE WHEN $14::boolean THEN NULL ELSE last_skipped_contact_by END,
+    last_skip_reason = CASE WHEN $14::boolean THEN NULL ELSE last_skip_reason END,
     updated_at = NOW()
-WHERE id = $14 AND deleted_at IS NULL
+WHERE id = $15 AND deleted_at IS NULL
 `
 
 type UpdateContactCadenceForwardParams struct {
@@ -995,6 +995,7 @@ type UpdateContactCadenceForwardParams struct {
 	LastResponseAt          *time.Time `json:"last_response_at"`
 	ApplyContactBy          bool       `json:"apply_contact_by"`
 	ContactBy               *time.Time `json:"contact_by"`
+	ReplaceContactBy        bool       `json:"replace_contact_by"`
 	ApplyAwaitingReplyUntil bool       `json:"apply_awaiting_reply_until"`
 	AwaitingReplyUntil      *time.Time `json:"awaiting_reply_until"`
 	ApplyClearSkipState     bool       `json:"apply_clear_skip_state"`
@@ -1004,6 +1005,10 @@ type UpdateContactCadenceForwardParams struct {
 // Forward-only cadence write (CAD-063). The cadence timestamps, dates,
 // contact_by and awaiting_reply_until update only when their apply-flag is
 // true AND the new value strictly exceeds the existing value (or it is NULL).
+// replace_contact_by writes contact_by even when the new date is earlier: the
+// recording of an interaction sets it when the stored contact_by is derived
+// from the previous base (CAD-008), so a contact_by derived from created_at
+// follows a first backdated interaction (CON-001).
 //
 // last_interaction_at is gated by its OWN apply flag
 // (apply_last_interaction_at), independent of apply_last_contacted.
@@ -1027,6 +1032,7 @@ func (q *Queries) UpdateContactCadenceForward(ctx context.Context, arg UpdateCon
 		arg.LastResponseAt,
 		arg.ApplyContactBy,
 		arg.ContactBy,
+		arg.ReplaceContactBy,
 		arg.ApplyAwaitingReplyUntil,
 		arg.AwaitingReplyUntil,
 		arg.ApplyClearSkipState,

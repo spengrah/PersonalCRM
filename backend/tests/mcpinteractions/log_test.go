@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
+	"personal-crm/backend/internal/cadence"
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
@@ -167,7 +168,7 @@ func TestLogInteractionBackdatedMovesNothingBack(t *testing.T) {
 	}
 	for _, path := range paths {
 		t.Run(path.name, func(t *testing.T) {
-			// spec: CAD-063.column-advances-only-when-later, CAD-063.contact-by-not-moved-back, CAD-063.awaiting-reply-not-moved-back
+			// spec: CAD-063.column-advances-only-when-later, CAD-063.earlier-interaction-keeps-contact-by, CAD-063.earlier-outbound-keeps-awaiting-reply
 			// spec: MCP-018.cadence-and-follow-up
 			c, spec := f.seed(t, factory.WithEmail(), factory.WithCadence("monthly"))
 			gen := f.h.Generator()
@@ -192,6 +193,65 @@ func TestLogInteractionBackdatedMovesNothingBack(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, repository.ContactCadenceFieldsFromContact(before), repository.ContactCadenceFieldsFromContact(after))
 			assert.Equal(t, before.LastInteractionAt, after.LastInteractionAt)
+		})
+	}
+}
+
+// TestLogInteractionBackdatedFirstEntryReschedules observes a newly added
+// contact getting its first, backdated manual entry through the Log
+// Interaction modal's path and through log_interaction: contact_by, derived
+// from the contact's creation, is rescheduled from the entry, earlier than it
+// was. A contact whose skip is in effect keeps the later date the skip set.
+func TestLogInteractionBackdatedFirstEntryReschedules(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	paths := []struct {
+		name string
+		log  func(t *testing.T, contactID uuid.UUID, at time.Time)
+	}{
+		{"the Log Interaction modal's path", func(t *testing.T, contactID uuid.UUID, at time.Time) {
+			_, err := f.h.ManualInteractionHandler().Run(f.ctx, contactID, repository.InteractionDirectionMutual, at, "lunch")
+			require.NoError(t, err)
+		}},
+		{"log_interaction", func(t *testing.T, contactID uuid.UUID, at time.Time) {
+			f.OK(t, "log_interaction", logArgs(contactID, uuid.NewString(), `"direction":"mutual","occurred_at":"`+at.Format(time.RFC3339)+`","description":"lunch"`), &struct{}{})
+		}},
+	}
+	backdated := accelerated.GetCurrentTime().Add(-20 * 24 * time.Hour).Truncate(time.Second)
+	for _, path := range paths {
+		t.Run(path.name+", derived from creation", func(t *testing.T) {
+			// spec: CAD-008.derived-contact-by-follows
+			c, _ := f.seed(t, factory.WithCadence("monthly"))
+			before, err := f.h.ContactService().GetContact(f.ctx, c.ID)
+			require.NoError(t, err)
+			require.Nil(t, before.LastContacted)
+			require.NotNil(t, before.ContactBy)
+
+			path.log(t, c.ID, backdated)
+
+			after, err := f.h.ContactService().GetContact(f.ctx, c.ID)
+			require.NoError(t, err)
+			require.NotNil(t, after.LastContacted)
+			assert.True(t, backdated.Equal(*after.LastContacted))
+			require.NotNil(t, after.ContactBy)
+			assert.Equal(t, cadence.CalendarDate(cadence.CalculateContactBy(backdated, cadence.CadenceMonthly)), cadence.CalendarDate(*after.ContactBy),
+				"contact_by is rescheduled from the entry")
+			assert.True(t, after.ContactBy.Before(*before.ContactBy))
+		})
+		t.Run(path.name+", skip in effect", func(t *testing.T) {
+			// spec: CAD-008.user-set-contact-by-stands
+			c, _ := f.seed(t, factory.WithCadence("monthly"))
+			skipped, err := f.h.ContactService().SkipCycle(f.ctx, c.ID)
+			require.NoError(t, err)
+			require.NotNil(t, skipped.ContactBy)
+
+			path.log(t, c.ID, backdated)
+
+			after, err := f.h.ContactService().GetContact(f.ctx, c.ID)
+			require.NoError(t, err)
+			require.NotNil(t, after.ContactBy)
+			assert.Equal(t, cadence.CalendarDate(*skipped.ContactBy), cadence.CalendarDate(*after.ContactBy),
+				"a contact_by the skip set, later than the entry derives, stands")
 		})
 	}
 }

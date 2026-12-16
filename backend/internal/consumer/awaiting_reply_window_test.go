@@ -35,7 +35,7 @@ func TestAwaitingReplyWindow_BuildInteractionWrite(t *testing.T) {
 		{name: "outbound without cadence", direction: repository.InteractionDirectionOutbound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := h.buildInteractionWrite(uuid.New(), tc.direction, occurredAt, repository.ContactCadenceFields{}, tc.cadence)
+			req := h.buildInteractionWrite(unitContact(tc.cadence, repository.Contact{}), tc.direction, occurredAt)
 			require.Equal(t, tc.wantApply, req.ApplyAwaitingReplyUntil)
 			if tc.wantUntil == nil {
 				require.Nil(t, req.AwaitingReplyUntil)

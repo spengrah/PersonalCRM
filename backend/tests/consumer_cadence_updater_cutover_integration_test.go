@@ -310,15 +310,12 @@ func TestIntegration_CadenceUpdater_HandleEvent_DuplicateClaim_NoOp(t *testing.T
 		ObservedAt: firstOccurred,
 	}
 	payload := events.InteractionRecordedPayload{
-		Version:       2,
-		ContactID:     contact.ID,
-		InteractionID: uuid.New(),
-		Direction:     repository.InteractionDirectionMutual,
-		OccurredAt:    firstOccurred,
-		Source:        repository.InteractionSourceTelegram,
-		PrevCadenceSnapshot: &events.CadenceFieldsSnapshot{
-			LastContacted: &initialLast,
-		},
+		Version:          2,
+		ContactID:        contact.ID,
+		InteractionID:    uuid.New(),
+		Direction:        repository.InteractionDirectionMutual,
+		OccurredAt:       firstOccurred,
+		Source:           repository.InteractionSourceTelegram,
 		PrevCadenceValue: &cad,
 	}
 	env.Payload, err = events.Marshal(events.KindInteractionRecorded, payload)

@@ -85,12 +85,6 @@ type RecordInteractionResult struct {
 	// existing row; false on fresh insert. Consumers branch on this to
 	// skip interaction.recorded emit on replay (spec §3.4.1).
 	IsReplay bool
-	// PrevCadence is the pre-cadence snapshot captured in-memory from
-	// the contact row BEFORE the authoritative UPDATE. Non-nil on fresh
-	// writes when the caller passes publishesEvent=true (event-bus path,
-	// so the snapshot can populate the V2 payload); nil on replay and
-	// on the non-bus wrapper path.
-	PrevCadence *ContactCadenceFields
 	// CadenceAtEmit is the value of contact.cadence at capture time
 	// (may be nil if the contact has no cadence). Non-nil only when
 	// publishesEvent=true and cadence is set.

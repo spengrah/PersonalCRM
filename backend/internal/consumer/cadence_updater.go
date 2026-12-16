@@ -163,6 +163,7 @@ type cadenceWriteRequest struct {
 	LastResponseAt          *time.Time
 	ApplyContactBy          bool
 	ContactBy               *time.Time // nil means "clear contact_by" on the unconditional branch
+	ReplaceContactBy        bool       // forward branch: write ContactBy even when it is earlier
 	ApplyAwaitingReplyUntil bool
 	AwaitingReplyUntil      *time.Time
 	ClearSkipState          bool
@@ -204,13 +205,6 @@ func (h *CadenceUpdater) HandleEvent(ctx context.Context, tx pgx.Tx, env *events
 			Msg("cadence_updater: rejecting interaction.recorded payload with Version not in {2, 3}")
 		return nil
 	}
-	if p.PrevCadenceSnapshot == nil {
-		logger.Error().
-			Str("event_id", env.ID.String()).
-			Msg("cadence_updater: V2 payload missing PrevCadenceSnapshot; skipping")
-		return nil
-	}
-
 	// Durable dedupe. Whoever wins the claim (inline recorder call or
 	// queued worker) runs the write; the loser returns nil. Claim +
 	// write commit atomically in the caller's tx — a pre-commit crash
@@ -226,33 +220,16 @@ func (h *CadenceUpdater) HandleEvent(ctx context.Context, tx pgx.Tx, env *events
 		return nil
 	}
 
-	prev := repository.ContactCadenceFields{
-		LastContacted:  p.PrevCadenceSnapshot.LastContacted,
-		LastOutreachAt: p.PrevCadenceSnapshot.LastOutreachAt,
-		LastResponseAt: p.PrevCadenceSnapshot.LastResponseAt,
-		ContactBy:      p.PrevCadenceSnapshot.ContactBy,
-	}
-	var cadenceStr string
-	if p.PrevCadenceValue != nil {
-		cadenceStr = *p.PrevCadenceValue
-	}
-
-	req := h.buildInteractionWrite(p.ContactID, p.Direction, p.OccurredAt, prev, cadenceStr)
-	if err := h.applyTx(ctx, tx, req); err != nil {
-		return err
-	}
-	return h.closeAnsweredTx(ctx, tx, p.ContactID)
+	return h.recordTx(ctx, tx, p.ContactID, p.Direction, p.OccurredAt)
 }
 
 // ApplyInteraction is the direct-invoke entry point for
-// ExtendInteraction + PromoteInteractionToMutual. Reads the current
-// contact row (for prev-cadence + cadence string) under its cadence row
-// lock inside the caller's tx (lockedContactTx), then dispatches through
-// applyTx. No claim is taken because these
-// paths do NOT emit interaction.recorded and therefore cannot collide
-// with a queued worker. The request type is defined in repository
-// (alongside RecordInteractionRequest) so ContactService can reference
-// it without importing this package.
+// ExtendInteraction + PromoteInteractionToMutual and recordings that publish
+// no event. No claim is taken because these paths do NOT emit
+// interaction.recorded and therefore cannot collide with a queued worker.
+// The request type is defined in repository (alongside
+// RecordInteractionRequest) so ContactService can reference it without
+// importing this package.
 func (h *CadenceUpdater) ApplyInteraction(ctx context.Context, tx pgx.Tx, req repository.ApplyInteractionRequest) error {
 	if tx == nil {
 		return errors.New("cadence_updater: nil tx")
@@ -260,20 +237,23 @@ func (h *CadenceUpdater) ApplyInteraction(ctx context.Context, tx pgx.Tx, req re
 	if h.mode == CadenceModeOff {
 		return nil
 	}
-	contact, err := h.lockedContactTx(ctx, tx, req.ContactID)
+	return h.recordTx(ctx, tx, req.ContactID, req.Direction, req.OccurredAt)
+}
+
+// recordTx applies the recording of an interaction, the write HandleEvent and
+// ApplyInteraction share. It reads the contact's current state under its
+// cadence row lock (lockedContactTx), so the decisions buildInteractionWrite
+// makes from that state (whether the interaction advances a column, whether
+// contact_by is derived) hold for the write, then runs the obligation closer.
+func (h *CadenceUpdater) recordTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, direction string, occurredAt time.Time) error {
+	contact, err := h.lockedContactTx(ctx, tx, contactID)
 	if err != nil {
-		return fmt.Errorf("get contact for apply interaction: %w", err)
+		return fmt.Errorf("get contact for interaction: %w", err)
 	}
-	prev := repository.ContactCadenceFieldsFromContact(contact)
-	var cadenceStr string
-	if contact.Cadence != nil {
-		cadenceStr = *contact.Cadence
-	}
-	writeReq := h.buildInteractionWrite(req.ContactID, req.Direction, req.OccurredAt, prev, cadenceStr)
-	if err := h.applyTx(ctx, tx, writeReq); err != nil {
+	if err := h.applyTx(ctx, tx, h.buildInteractionWrite(contact, direction, occurredAt)); err != nil {
 		return err
 	}
-	return h.closeAnsweredTx(ctx, tx, req.ContactID)
+	return h.closeAnsweredTx(ctx, tx, contactID)
 }
 
 // BulkApply is the direct-invoke entry point for MergeContacts. The
@@ -540,8 +520,7 @@ func (h *CadenceUpdater) replayTx(ctx context.Context, tx pgx.Tx, contact *repos
 		if err != nil {
 			return nil, fmt.Errorf("read replayed contact: %w", err)
 		}
-		req := h.buildInteractionWrite(contact.ID, p.Direction, p.OccurredAt, repository.ContactCadenceFieldsFromContact(row), cadenceStr)
-		if err := h.applyTx(ctx, sp, req); err != nil {
+		if err := h.applyTx(ctx, sp, h.buildInteractionWrite(row, p.Direction, p.OccurredAt)); err != nil {
 			return nil, fmt.Errorf("replay participation: %w", err)
 		}
 	}
@@ -571,36 +550,38 @@ func sameInstant(a, b *time.Time) bool {
 // Shared write engine.
 // --------------------------------------------------------------------------
 
-// buildInteractionWrite builds the cadenceWriteRequest for an
-// interaction-driven path (HandleEvent + ApplyInteraction). It derives the
-// direction-rule apply flags and the contact_by value. Every source, a manual
-// entry included, takes the forward-only branch (CAD-063): an interaction
-// earlier than a column leaves it as it is. contact_by is rescheduled, and
-// skip state cleared, only when the interaction advances last_contacted past
-// prev (CAD-008, CAD-045).
-func (h *CadenceUpdater) buildInteractionWrite(
-	contactID uuid.UUID, direction string, occurredAt time.Time,
-	prev repository.ContactCadenceFields, cadenceStr string,
-) cadenceWriteRequest {
+// buildInteractionWrite builds the cadenceWriteRequest that records an
+// interaction of direction at occurredAt on contact, its current state. Every
+// source, a manual entry included, takes the forward-only branch (CAD-063):
+// an interaction earlier than a column leaves it as it is.
+//
+// When the interaction advances last_contacted, it clears skip state
+// (CAD-045) and, for a contact with a cadence, reschedules contact_by from
+// it (CAD-008): a contact_by derived from the previous base (last_contacted,
+// else created_at) is replaced, even by an earlier date, and one the user set
+// moves only to a later date (repository.ContactByIsDerived decides which).
+// An outbound sets awaiting_reply_until only when it advances
+// last_outreach_at (CAD-063).
+func (h *CadenceUpdater) buildInteractionWrite(contact *repository.Contact, direction string, occurredAt time.Time) cadenceWriteRequest {
 	applyLastContacted, applyLastOutreachAt, applyLastResponseAt := repository.CadenceApplyFlagsByDirection(direction)
-	advancesLastContacted := applyLastContacted && (prev.LastContacted == nil || occurredAt.After(*prev.LastContacted))
-	applyContactBy := advancesLastContacted && cadenceStr != ""
+	advancesLastContacted := applyLastContacted && advances(contact.LastContacted, occurredAt)
+	var cadenceStr string
+	if contact.Cadence != nil {
+		cadenceStr = *contact.Cadence
+	}
 	days := h.watchdog.DaysForCadence(cadenceStr)
-	applyAwaitingReplyUntil := direction == repository.InteractionDirectionOutbound && days > 0
 
 	// Interaction-driven paths bump last_interaction_at whenever they
 	// bump last_contacted (inbound + mutual). Outbound-only writes touch
 	// neither field.
 	req := cadenceWriteRequest{
-		ContactID:               contactID,
-		Branch:                  repository.CadenceBranchForward,
-		ApplyLastContacted:      applyLastContacted,
-		ApplyLastInteractionAt:  applyLastContacted,
-		ApplyLastOutreachAt:     applyLastOutreachAt,
-		ApplyLastResponseAt:     applyLastResponseAt,
-		ApplyContactBy:          applyContactBy,
-		ApplyAwaitingReplyUntil: applyAwaitingReplyUntil,
-		ClearSkipState:          advancesLastContacted,
+		ContactID:              contact.ID,
+		Branch:                 repository.CadenceBranchForward,
+		ApplyLastContacted:     applyLastContacted,
+		ApplyLastInteractionAt: applyLastContacted,
+		ApplyLastOutreachAt:    applyLastOutreachAt,
+		ApplyLastResponseAt:    applyLastResponseAt,
+		ClearSkipState:         advancesLastContacted,
 	}
 	if applyLastContacted {
 		t := occurredAt
@@ -615,20 +596,40 @@ func (h *CadenceUpdater) buildInteractionWrite(
 		t := occurredAt
 		req.LastResponseAt = &t
 	}
-	if applyContactBy {
-		cadenceType, err := cadence.ParseCadence(cadenceStr)
-		if err != nil {
-			req.ApplyContactBy = false
-		} else {
-			t := cadence.CalculateContactBy(occurredAt, cadenceType)
-			req.ContactBy = &t
-		}
+	if cadenceType, err := cadence.ParseCadence(cadenceStr); advancesLastContacted && cadenceStr != "" && err == nil {
+		t := cadence.CalculateContactBy(occurredAt, cadenceType)
+		req.ApplyContactBy = true
+		req.ContactBy = &t
+		req.ReplaceContactBy = contactByIsDerived(contact, cadenceType)
 	}
-	if applyAwaitingReplyUntil {
+	if direction == repository.InteractionDirectionOutbound && days > 0 && advances(contact.LastOutreachAt, occurredAt) {
 		deadline := cadence.AwaitingReplyUntil(occurredAt, days)
+		req.ApplyAwaitingReplyUntil = true
 		req.AwaitingReplyUntil = &deadline
 	}
 	return req
+}
+
+// advances reports whether occurredAt is later than the column's value, or
+// the column is empty.
+func advances(column *time.Time, occurredAt time.Time) bool {
+	return column == nil || occurredAt.After(*column)
+}
+
+// contactByIsDerived reports whether contact's contact_by is the date its
+// cadence gives for its base, last_contacted or else created_at, so a
+// recording that advances last_contacted replaces it. An empty contact_by
+// counts as derived.
+func contactByIsDerived(contact *repository.Contact, cadenceType cadence.CadenceType) bool {
+	if contact.ContactBy == nil {
+		return true
+	}
+	base := contact.CreatedAt
+	if contact.LastContacted != nil {
+		base = *contact.LastContacted
+	}
+	return repository.ContactByIsDerived(*contact.ContactBy, base.Add(cadence.GetCadenceDuration(cadenceType)),
+		contact.LastSkippedAt != nil, contact.ContactByDirectSetValue)
 }
 
 // applyTx is the shared write engine. Routes to UpdateContactCadenceForward
@@ -656,6 +657,7 @@ func (h *CadenceUpdater) applyTx(ctx context.Context, tx pgx.Tx, req cadenceWrit
 			LastResponseAt:          req.LastResponseAt,
 			ApplyContactBy:          req.ApplyContactBy,
 			ContactBy:               req.ContactBy,
+			ReplaceContactBy:        req.ReplaceContactBy,
 			ApplyAwaitingReplyUntil: req.ApplyAwaitingReplyUntil,
 			AwaitingReplyUntil:      req.AwaitingReplyUntil,
 			ApplyClearSkipState:     req.ClearSkipState,

@@ -39,7 +39,7 @@ func TestSkipStateClear_BuildInteractionWrite(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := h.buildInteractionWrite(uuid.New(), tc.direction, now, repository.ContactCadenceFields{LastContacted: tc.prev}, "monthly")
+			req := h.buildInteractionWrite(unitContact("monthly", repository.Contact{LastContacted: tc.prev}), tc.direction, now)
 			require.Equal(t, tc.want, req.ClearSkipState)
 		})
 	}

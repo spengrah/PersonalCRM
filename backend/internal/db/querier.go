@@ -3623,6 +3623,10 @@ type Querier interface {
 	// Forward-only cadence write (CAD-063). The cadence timestamps, dates,
 	// contact_by and awaiting_reply_until update only when their apply-flag is
 	// true AND the new value strictly exceeds the existing value (or it is NULL).
+	// replace_contact_by writes contact_by even when the new date is earlier: the
+	// recording of an interaction sets it when the stored contact_by is derived
+	// from the previous base (CAD-008), so a contact_by derived from created_at
+	// follows a first backdated interaction (CON-001).
 	//
 	// last_interaction_at is gated by its OWN apply flag
 	// (apply_last_interaction_at), independent of apply_last_contacted.

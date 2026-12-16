@@ -298,7 +298,7 @@ func (s *IngestService) handleCall(
 
 	// Fresh write: build the V3 InteractionRecordedPayload + envelope
 	// and publish in the same tx.
-	recordedPayload, err := buildCallRecordedPayload(res.Interaction, res.Verdict.Entry, recReq, res.PrevCadence, res.CadenceAtEmit)
+	recordedPayload, err := buildCallRecordedPayload(res.Interaction, res.Verdict.Entry, recReq, res.CadenceAtEmit)
 	if err != nil {
 		return nil, &IngestPerEventRejection{
 			Code:    ingestRejectStagingUpsertFailed,
@@ -416,11 +416,11 @@ func callServiceLabel(service string) string {
 // the call observation's verdict entry. Mirrors the recorder's
 // marshalRecordedPayload but lives here so the service package doesn't
 // import consumer. CadenceUpdater and FollowUpManager both consume the
-// V3 shape; PrevCadenceSnapshot + PrevCadenceValue come from
+// V3 shape; PrevCadenceValue comes from
 // ContactService.RecordInteractionTx's publishesEvent=true output.
 func buildCallRecordedPayload(
 	interaction *repository.Interaction, effect *repository.EffectiveParticipation, req repository.RecordInteractionRequest,
-	prev *repository.ContactCadenceFields, cadenceAtEmit *string,
+	cadenceAtEmit *string,
 ) (json.RawMessage, error) {
 	if interaction == nil {
 		return nil, errors.New("buildCallRecordedPayload: nil interaction")
@@ -436,14 +436,6 @@ func buildCallRecordedPayload(
 		PrevCadenceValue: cadenceAtEmit,
 		// SuppressFollowUp not set: only task.completed (V2+) sets this
 		// for kind=send. Phone calls never set it.
-	}
-	if prev != nil {
-		payload.PrevCadenceSnapshot = &events.CadenceFieldsSnapshot{
-			LastContacted:  prev.LastContacted,
-			LastOutreachAt: prev.LastOutreachAt,
-			LastResponseAt: prev.LastResponseAt,
-			ContactBy:      prev.ContactBy,
-		}
 	}
 	return events.Marshal(events.KindInteractionRecorded, payload)
 }

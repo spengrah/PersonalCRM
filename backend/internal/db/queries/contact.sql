@@ -77,6 +77,10 @@ UPDATE contact SET how_met = $2 WHERE id = $1 AND deleted_at IS NULL;
 -- Forward-only cadence write (CAD-063). The cadence timestamps, dates,
 -- contact_by and awaiting_reply_until update only when their apply-flag is
 -- true AND the new value strictly exceeds the existing value (or it is NULL).
+-- replace_contact_by writes contact_by even when the new date is earlier: the
+-- recording of an interaction sets it when the stored contact_by is derived
+-- from the previous base (CAD-008), so a contact_by derived from created_at
+-- follows a first backdated interaction (CON-001).
 --
 -- last_interaction_at is gated by its OWN apply flag
 -- (apply_last_interaction_at), independent of apply_last_contacted.
@@ -116,7 +120,7 @@ UPDATE contact SET
     contact_by = CASE
         WHEN sqlc.arg(apply_contact_by)::boolean
           AND sqlc.narg('contact_by')::date IS NOT NULL
-          AND (contact_by IS NULL OR sqlc.narg('contact_by')::date > contact_by)
+          AND (sqlc.arg(replace_contact_by)::boolean OR contact_by IS NULL OR sqlc.narg('contact_by')::date > contact_by)
         THEN sqlc.narg('contact_by')::date
         ELSE contact_by
     END,

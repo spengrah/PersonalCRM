@@ -40,9 +40,8 @@ type stubWriter struct {
 	returnErr error
 	// lastCreated records the fabricated row on fresh writes (nil on replay).
 	lastCreated *repository.Interaction
-	// prev + cadenceAtEmit are the pre-cadence snapshot returns. Tests
-	// set these to exercise V2 payload construction in HandleEvent.
-	prev          *repository.ContactCadenceFields
+	// cadenceAtEmit is the cadence-at-emit return. Tests set it to
+	// exercise payload construction in HandleEvent.
 	cadenceAtEmit *string
 }
 
@@ -73,7 +72,6 @@ func (s *stubWriter) RecordInteractionTx(
 	return &repository.RecordInteractionResult{
 		Interaction:   inter,
 		IsReplay:      false,
-		PrevCadence:   s.prev,
 		CadenceAtEmit: s.cadenceAtEmit,
 		Verdict:       uncorrectedVerdict(inter),
 	}, nil

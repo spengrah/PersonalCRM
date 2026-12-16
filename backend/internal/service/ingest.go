@@ -251,8 +251,8 @@ type PhoneCallWriter interface {
 
 // ContactRecorder is the narrow surface IngestService needs for the
 // inline interaction.recorded path. Concrete is *ContactService.
-// publishesEvent=true populates res.PrevCadence + res.CadenceAtEmit on
-// the returned result so the caller can attach them to the
+// publishesEvent=true populates res.CadenceAtEmit on
+// the returned result so the caller can attach it to the
 // interaction.recorded event it publishes itself; the service does NOT
 // publish the event (mirrors consumer/interaction_recorder.go).
 type ContactRecorder interface {

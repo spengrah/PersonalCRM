@@ -17,7 +17,7 @@
 --
 --   - contact_by becomes the date the cadence derives from the new
 --     last_contacted when it is the date the cadence gave for the old one
---     (created_at when that was empty), as contactByIsDerived reads it: in
+--     (created_at when that was empty), as ContactByIsDerived reads it: in
 --     the CRM's timezone, or in UTC for a date written before the backend
 --     image set TZ unless a skip is in effect or it is the date the user set
 --     directly (CAD-010). Any other date is an override and stays.

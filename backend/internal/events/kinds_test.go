@@ -382,29 +382,18 @@ func TestMarshalUnmarshal_InteractionRecorded(t *testing.T) {
 }
 
 // TestMarshalUnmarshal_InteractionRecorded_V2 asserts the V2 payload shape:
-// PrevCadenceSnapshot and PrevCadenceValue round-trip through JSON and reach
-// the consumer intact.
+// PrevCadenceValue round-trips through JSON and reaches the consumer intact.
 func TestMarshalUnmarshal_InteractionRecorded_V2(t *testing.T) {
 	ref := "tg:123:456"
 	cadenceStr := "weekly"
-	lastContacted := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
-	lastOutreach := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
-	lastResponse := time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC)
-	contactBy := time.Date(2026, 4, 8, 0, 0, 0, 0, time.UTC)
 	original := InteractionRecordedPayload{
-		Version:       2,
-		ContactID:     uuid.New(),
-		InteractionID: uuid.New(),
-		Direction:     "mutual",
-		OccurredAt:    time.Date(2026, 4, 10, 20, 0, 0, 0, time.UTC),
-		Source:        "telegram",
-		SourceRef:     &ref,
-		PrevCadenceSnapshot: &CadenceFieldsSnapshot{
-			LastContacted:  &lastContacted,
-			LastOutreachAt: &lastOutreach,
-			LastResponseAt: &lastResponse,
-			ContactBy:      &contactBy,
-		},
+		Version:          2,
+		ContactID:        uuid.New(),
+		InteractionID:    uuid.New(),
+		Direction:        "mutual",
+		OccurredAt:       time.Date(2026, 4, 10, 20, 0, 0, 0, time.UTC),
+		Source:           "telegram",
+		SourceRef:        &ref,
 		PrevCadenceValue: &cadenceStr,
 	}
 	raw, err := Marshal(KindInteractionRecorded, original)
@@ -413,11 +402,6 @@ func TestMarshalUnmarshal_InteractionRecorded_V2(t *testing.T) {
 	var decoded InteractionRecordedPayload
 	require.NoError(t, Unmarshal(env, &decoded))
 	require.Equal(t, 2, decoded.Version)
-	require.NotNil(t, decoded.PrevCadenceSnapshot)
-	require.Equal(t, original.PrevCadenceSnapshot.LastContacted.Unix(), decoded.PrevCadenceSnapshot.LastContacted.Unix())
-	require.Equal(t, original.PrevCadenceSnapshot.LastOutreachAt.Unix(), decoded.PrevCadenceSnapshot.LastOutreachAt.Unix())
-	require.Equal(t, original.PrevCadenceSnapshot.LastResponseAt.Unix(), decoded.PrevCadenceSnapshot.LastResponseAt.Unix())
-	require.NotNil(t, decoded.PrevCadenceSnapshot.ContactBy)
 	require.NotNil(t, decoded.PrevCadenceValue)
 	require.Equal(t, "weekly", *decoded.PrevCadenceValue)
 }
@@ -490,8 +474,8 @@ func TestTaskCompletedPayload_V1Decode_DefaultsSuppressFollowUpFalse(t *testing.
 }
 
 // TestMarshalUnmarshal_InteractionRecorded_V1BackCompat asserts that a
-// Version=1 payload (no PrevCadenceSnapshot / PrevCadenceValue)
-// still unmarshals cleanly — the new fields are nil. CadenceUpdater
+// Version=1 payload (no PrevCadenceValue) still unmarshals cleanly — the
+// new field is nil. CadenceUpdater
 // logs ERROR and skips when it sees V1, but the unmarshal itself must
 // succeed so the ERROR path can fire with the envelope context.
 func TestMarshalUnmarshal_InteractionRecorded_V1BackCompat(t *testing.T) {
@@ -507,7 +491,6 @@ func TestMarshalUnmarshal_InteractionRecorded_V1BackCompat(t *testing.T) {
 	var decoded InteractionRecordedPayload
 	require.NoError(t, Unmarshal(env, &decoded))
 	require.Equal(t, 1, decoded.Version)
-	require.Nil(t, decoded.PrevCadenceSnapshot)
 	require.Nil(t, decoded.PrevCadenceValue)
 }
 

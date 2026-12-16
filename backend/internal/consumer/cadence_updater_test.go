@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"personal-crm/backend/internal/cadence"
 	"personal-crm/backend/internal/config"
 	"personal-crm/backend/internal/events"
 	"personal-crm/backend/internal/repository"
@@ -61,6 +62,19 @@ func (s *stubContactReader) GetContactTx(_ context.Context, _ pgx.Tx, _ uuid.UUI
 // applyTx end-to-end live in the integration suite; these tests verify
 // the pre-applyTx branching (mode gates, claim dedupe, build-request
 // math) which never reaches the SQL layer.
+// unitContact returns c with an ID, a creation time and the given cadence
+// ("" for none), as buildInteractionWrite reads a contact row.
+func unitContact(cadenceStr string, c repository.Contact) *repository.Contact {
+	c.ID = uuid.New()
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	}
+	if cadenceStr != "" {
+		c.Cadence = &cadenceStr
+	}
+	return &c
+}
+
 func newUnitUpdater(mode string) (*CadenceUpdater, *stubClaimer, *stubContactReader) {
 	claims := &stubClaimer{claimedResult: true}
 	contacts := &stubContactReader{}
@@ -79,13 +93,7 @@ func TestBuildInteractionWrite_Outbound_WritesOnlyLastOutreachAt(t *testing.T) {
 	h, _, _ := newUnitUpdater(CadenceModeCutover)
 	occ := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
 
-	req := h.buildInteractionWrite(
-		uuid.New(),
-		repository.InteractionDirectionOutbound,
-		occ,
-		repository.ContactCadenceFields{},
-		"weekly",
-	)
+	req := h.buildInteractionWrite(unitContact("weekly", repository.Contact{}), repository.InteractionDirectionOutbound, occ)
 
 	require.Equal(t, repository.CadenceBranchForward, req.Branch)
 	require.False(t, req.ApplyLastContacted)
@@ -101,13 +109,7 @@ func TestBuildInteractionWrite_Inbound_WritesThreeFields(t *testing.T) {
 	h, _, _ := newUnitUpdater(CadenceModeCutover)
 	occ := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
 
-	req := h.buildInteractionWrite(
-		uuid.New(),
-		repository.InteractionDirectionInbound,
-		occ,
-		repository.ContactCadenceFields{},
-		"weekly",
-	)
+	req := h.buildInteractionWrite(unitContact("weekly", repository.Contact{}), repository.InteractionDirectionInbound, occ)
 
 	require.Equal(t, repository.CadenceBranchForward, req.Branch)
 	require.True(t, req.ApplyLastContacted)
@@ -124,13 +126,7 @@ func TestBuildInteractionWrite_Mutual_WritesAllFour(t *testing.T) {
 	h, _, _ := newUnitUpdater(CadenceModeCutover)
 	occ := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
 
-	req := h.buildInteractionWrite(
-		uuid.New(),
-		repository.InteractionDirectionMutual,
-		occ,
-		repository.ContactCadenceFields{},
-		"weekly",
-	)
+	req := h.buildInteractionWrite(unitContact("weekly", repository.Contact{}), repository.InteractionDirectionMutual, occ)
 
 	require.Equal(t, repository.CadenceBranchForward, req.Branch)
 	require.True(t, req.ApplyLastContacted)
@@ -144,13 +140,7 @@ func TestBuildInteractionWrite_NoCadence_SkipsContactBy(t *testing.T) {
 	h, _, _ := newUnitUpdater(CadenceModeCutover)
 	occ := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
 
-	req := h.buildInteractionWrite(
-		uuid.New(),
-		repository.InteractionDirectionMutual,
-		occ,
-		repository.ContactCadenceFields{},
-		"",
-	)
+	req := h.buildInteractionWrite(unitContact("", repository.Contact{}), repository.InteractionDirectionMutual, occ)
 
 	require.True(t, req.ApplyLastContacted)
 	require.False(t, req.ApplyContactBy, "contact_by gate requires cadence to be set")
@@ -162,13 +152,7 @@ func TestBuildInteractionWrite_ForwardGate_OlderIncoming(t *testing.T) {
 	tPrev := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
 	tOlder := tPrev.Add(-7 * 24 * time.Hour)
 
-	req := h.buildInteractionWrite(
-		uuid.New(),
-		repository.InteractionDirectionMutual,
-		tOlder,
-		repository.ContactCadenceFields{LastContacted: &tPrev},
-		"weekly",
-	)
+	req := h.buildInteractionWrite(unitContact("weekly", repository.Contact{LastContacted: &tPrev}), repository.InteractionDirectionMutual, tOlder)
 
 	require.Equal(t, repository.CadenceBranchForward, req.Branch)
 	// Apply flags stay true — the SQL's forward guard is what refuses the
@@ -189,16 +173,56 @@ func TestBuildInteractionWrite_NilPrev_BackdatedApplies(t *testing.T) {
 	h, _, _ := newUnitUpdater(CadenceModeCutover)
 	past := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC).Add(-60 * 24 * time.Hour)
 
-	req := h.buildInteractionWrite(
-		uuid.New(),
-		repository.InteractionDirectionInbound,
-		past,
-		repository.ContactCadenceFields{},
-		"weekly",
-	)
+	req := h.buildInteractionWrite(unitContact("weekly", repository.Contact{}), repository.InteractionDirectionInbound, past)
 
 	require.True(t, req.ApplyContactBy)
 	require.True(t, req.ClearSkipState)
+}
+
+// TestBuildInteractionWrite_ContactByReplacedOnlyWhenDerived pins CAD-008's
+// rule for the stored contact_by when an interaction advances last_contacted:
+// a contact_by derived from the previous base is replaced, even by an earlier
+// date, and one the user set moves only forward.
+func TestBuildInteractionWrite_ContactByReplacedOnlyWhenDerived(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newUnitUpdater(CadenceModeCutover)
+	created := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
+	past := created.Add(-20 * 24 * time.Hour)
+	derived := cadence.CalculateContactBy(created, cadence.CadenceMonthly)
+	directSet := created.AddDate(0, 0, 3)
+
+	for _, tc := range []struct {
+		name        string
+		contact     repository.Contact
+		wantReplace bool
+	}{
+		{name: "creation-derived", contact: repository.Contact{CreatedAt: created, ContactBy: &derived}, wantReplace: true},
+		{name: "empty", contact: repository.Contact{CreatedAt: created}, wantReplace: true},
+		{name: "direct set", contact: repository.Contact{CreatedAt: created, ContactBy: &directSet, ContactByDirectSetValue: &directSet}, wantReplace: false},
+		{name: "skip in effect", contact: repository.Contact{CreatedAt: created, ContactBy: &directSet, LastSkippedAt: &created}, wantReplace: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := h.buildInteractionWrite(unitContact("monthly", tc.contact), repository.InteractionDirectionMutual, past)
+			require.True(t, req.ApplyContactBy)
+			require.Equal(t, tc.wantReplace, req.ReplaceContactBy)
+		})
+	}
+}
+
+// TestBuildInteractionWrite_AwaitingReplyOnlyFromAdvancingOutbound pins
+// CAD-063's awaiting-reply rule: an outbound sets awaiting_reply_until only
+// when it advances last_outreach_at.
+func TestBuildInteractionWrite_AwaitingReplyOnlyFromAdvancingOutbound(t *testing.T) {
+	t.Parallel()
+	h, _, _ := newUnitUpdater(CadenceModeCutover)
+	latest := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
+
+	older := h.buildInteractionWrite(unitContact("monthly", repository.Contact{LastOutreachAt: &latest}), repository.InteractionDirectionOutbound, latest.Add(-24*time.Hour))
+	require.False(t, older.ApplyAwaitingReplyUntil, "an older outbound must not set the wait")
+
+	later := h.buildInteractionWrite(unitContact("monthly", repository.Contact{LastOutreachAt: &latest}), repository.InteractionDirectionOutbound, latest.Add(time.Hour))
+	require.True(t, later.ApplyAwaitingReplyUntil)
 }
 
 // -----------------------------------------------------------------------------
@@ -208,12 +232,11 @@ func TestBuildInteractionWrite_NilPrev_BackdatedApplies(t *testing.T) {
 func TestHandleEvent_ModeOff_NoClaimNoWrite(t *testing.T) {
 	h, claims, _ := newUnitUpdater(CadenceModeOff)
 	env := mustRecordedEnv(t, events.InteractionRecordedPayload{
-		Version:             2,
-		ContactID:           uuid.New(),
-		Direction:           repository.InteractionDirectionMutual,
-		OccurredAt:          time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC),
-		Source:              repository.InteractionSourceTelegram,
-		PrevCadenceSnapshot: &events.CadenceFieldsSnapshot{},
+		Version:    2,
+		ContactID:  uuid.New(),
+		Direction:  repository.InteractionDirectionMutual,
+		OccurredAt: time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC),
+		Source:     repository.InteractionSourceTelegram,
 	})
 	require.NoError(t, h.HandleEvent(t.Context(), nonNilTx(), env))
 	require.Zero(t, claims.calls, "off-mode must not attempt a claim")
@@ -231,17 +254,6 @@ func TestHandleEvent_V1Payload_Rejected(t *testing.T) {
 	require.Zero(t, claims.calls, "V1 rejection fires before claim attempt")
 }
 
-func TestHandleEvent_V2MissingSnapshot_Rejected(t *testing.T) {
-	h, claims, _ := newUnitUpdater(CadenceModeCutover)
-	env := mustRecordedEnv(t, events.InteractionRecordedPayload{
-		Version:   2,
-		ContactID: uuid.New(),
-		Direction: repository.InteractionDirectionMutual,
-	})
-	require.NoError(t, h.HandleEvent(t.Context(), nonNilTx(), env))
-	require.Zero(t, claims.calls)
-}
-
 // TestHandleEvent_AcceptsV2AndV3 confirms both the existing V2 payload
 // and the V3 payload (which carries SuppressFollowUp) are accepted by
 // the cadence dispatcher. CadenceUpdater ignores SuppressFollowUp
@@ -257,12 +269,11 @@ func TestHandleEvent_AcceptsV2AndV3(t *testing.T) {
 			h, claims, _ := newUnitUpdater(CadenceModeCutover)
 			claims.claimedResult = false // short-circuit: no write attempt
 			env := mustRecordedEnv(t, events.InteractionRecordedPayload{
-				Version:             version,
-				ContactID:           uuid.New(),
-				Direction:           repository.InteractionDirectionMutual,
-				OccurredAt:          time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC),
-				Source:              repository.InteractionSourceTelegram,
-				PrevCadenceSnapshot: &events.CadenceFieldsSnapshot{},
+				Version:    version,
+				ContactID:  uuid.New(),
+				Direction:  repository.InteractionDirectionMutual,
+				OccurredAt: time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC),
+				Source:     repository.InteractionSourceTelegram,
 			})
 			require.NoError(t, h.HandleEvent(t.Context(), nonNilTx(), env))
 			require.Equal(t, 1, claims.calls,
@@ -276,12 +287,11 @@ func TestHandleEvent_AlreadyClaimed_NoOp(t *testing.T) {
 	claims.claimedResult = false
 
 	env := mustRecordedEnv(t, events.InteractionRecordedPayload{
-		Version:             2,
-		ContactID:           uuid.New(),
-		Direction:           repository.InteractionDirectionMutual,
-		OccurredAt:          time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC),
-		Source:              repository.InteractionSourceTelegram,
-		PrevCadenceSnapshot: &events.CadenceFieldsSnapshot{},
+		Version:    2,
+		ContactID:  uuid.New(),
+		Direction:  repository.InteractionDirectionMutual,
+		OccurredAt: time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC),
+		Source:     repository.InteractionSourceTelegram,
 	})
 	require.NoError(t, h.HandleEvent(t.Context(), nonNilTx(), env))
 	require.Equal(t, 1, claims.calls)

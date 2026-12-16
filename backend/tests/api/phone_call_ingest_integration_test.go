@@ -439,7 +439,6 @@ func TestIngestCall_Inbound_RecordsInteractionAndBumpsLastContacted(t *testing.T
 	require.Equal(t, 3, recorded.Version)
 	require.Equal(t, env.seededContact, recorded.ContactID)
 	require.Equal(t, "inbound", recorded.Direction)
-	require.NotNil(t, recorded.PrevCadenceSnapshot, "V3 payload must carry prev_cadence_snapshot")
 
 	// (d) contact's last_contacted bumped; last_outreach_at NOT touched
 	// (inbound never bumps last_outreach_at).

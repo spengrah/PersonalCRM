@@ -326,7 +326,7 @@ func (c *EmailInteractionConsumer) emitRecorded(
 	res *repository.RecordInteractionResult, req repository.RecordInteractionRequest,
 ) error {
 	// Email never suppresses follow-ups (only kind=send task completions do).
-	recordedPayload, err := marshalRecordedPayload(res.Interaction, res.Verdict.Entry, req, res.PrevCadence, res.CadenceAtEmit, false)
+	recordedPayload, err := marshalRecordedPayload(res.Interaction, res.Verdict.Entry, req, res.CadenceAtEmit, false)
 	if err != nil {
 		return fmt.Errorf("marshal interaction.recorded: %w", err)
 	}

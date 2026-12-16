@@ -231,7 +231,6 @@ var droppedErrorBaseline = map[string]int{
 	"internal/config/config.go:getEnvAsDuration":                                                                          1,
 	"internal/config/config.go:getEnvAsInt":                                                                               1,
 	"internal/consumer/aggregator_reenqueuer.go:parseTelegramPeerRef":                                                     3,
-	"internal/consumer/cadence_updater.go:CadenceUpdater.buildInteractionWrite":                                           1,
 	"internal/consumer/comms_aggregator_reenqueuer.go:parseCommsPeerRef":                                                  2,
 	"internal/consumer/interaction_recorder.go:InteractionRecorder.resolveVenue":                                          1,
 	"internal/consumer/messages_aggregator_reenqueuer.go:parseMessagesPeerRef":                                            2,

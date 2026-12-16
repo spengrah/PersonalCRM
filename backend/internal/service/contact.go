@@ -970,8 +970,7 @@ type RecordInteractionResult = repository.RecordInteractionResult
 //
 // The `publishesEvent` flag tells the service whether the caller intends to
 // publish an interaction.recorded event after commit and therefore
-// needs the pre-cadence snapshot populated on the result (for the V2
-// payload). Event-bus consumer callers pass true; the non-tx
+// needs CadenceAtEmit populated on the result (for the payload). Event-bus consumer callers pass true; the non-tx
 // RecordInteraction wrapper passes false and takes the direct-invoke
 // cadence path instead.
 //
@@ -1043,13 +1042,12 @@ func (s *ContactService) RecordInteractionTx(
 		return nil, fmt.Errorf("observe interaction: %w", err)
 	}
 
-	// 5. Capture pre-cadence snapshot + cadence-at-emit BEFORE the write,
-	// under the contact's cadence row lock, taken after the correction lock
-	// as a correction takes them. This is the pre-image the
-	// interaction.recorded V2 payload carries so CadenceUpdater can replay
-	// against a deterministic prev snapshot; the lock keeps it current until
-	// this tx commits, so no correction recompute lands between the snapshot
-	// and the cadence write decided from it.
+	// 5. Take the contact's cadence row lock, after the correction lock as a
+	// correction takes them, and capture cadence-at-emit, which the
+	// interaction.recorded payload carries for FollowUpManager. The lock
+	// holds until this tx commits, so no correction recompute lands between
+	// this recording and the cadence write CadenceUpdater decides from the
+	// row.
 	if err := repository.LockContactCadenceTx(ctx, tx, req.ContactID); err != nil {
 		return nil, err
 	}
@@ -1057,7 +1055,6 @@ func (s *ContactService) RecordInteractionTx(
 	if err != nil {
 		return nil, err
 	}
-	prevSnap := repository.ContactCadenceFieldsFromContact(contact)
 	var cadenceAtEmit *string
 	if contact.Cadence != nil && *contact.Cadence != "" {
 		c := *contact.Cadence
@@ -1111,9 +1108,7 @@ func (s *ContactService) RecordInteractionTx(
 	}
 	if publishesEvent {
 		// The caller will publish interaction.recorded after this returns;
-		// populate the V2 payload snapshot + cadence-at-emit fields so
-		// the bus event carries the pre-image for downstream consumers.
-		res.PrevCadence = &prevSnap
+		// populate cadence-at-emit so the bus event carries it.
 		res.CadenceAtEmit = cadenceAtEmit
 	}
 	return res, nil
