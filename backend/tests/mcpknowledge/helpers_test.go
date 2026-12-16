@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/mcpagent"
 	"personal-crm/backend/internal/mcpknowledge"
 	"personal-crm/backend/internal/repository"
@@ -93,6 +94,11 @@ func text(subject uuid.UUID, predicate, value string, locator service.Provenance
 		SubjectNodeID: subject, PredicateKey: predicate, ValueText: &value,
 		Confidence: 90, Locators: []service.ProvenanceLocator{locator},
 	}
+}
+
+// agentLocator is the locator an MCP call's fact carries (MCP-040.agent-provenance).
+func agentLocator(callID uuid.UUID) service.ProvenanceLocator {
+	return service.ProvenanceLocator{SourceKind: repository.SourceKindAgentSession, SourceID: mcp.SourceRef(callID), ProducerKind: repository.ProducerKindAgent}
 }
 
 // userLocator is a locator of the user's own edit.
@@ -312,6 +318,19 @@ func (f *fixture) propose(t *testing.T, req service.AssertRequest) *repository.A
 	a := f.direct(t, req)
 	require.Equal(t, repository.AssertionStatusProposed, a.Status)
 	return a
+}
+
+// proposeEdge stores the user's always-confirm edge of predicate from
+// subject to object through the harness, and requires it to land proposed.
+func (f *fixture) proposeEdge(t *testing.T, subject uuid.UUID, predicate string, object uuid.UUID) uuid.UUID {
+	t.Helper()
+	f.generating.Lock()
+	spec := f.h.Generator().EdgeAssertion(predicate, object)
+	f.generating.Unlock()
+	res, err := f.h.ReplayAssertion(f.ctx, subject, spec)
+	require.NoError(t, err)
+	require.Equal(t, repository.AssertionStatusProposed, f.status(t, res.AssertionID))
+	return res.AssertionID
 }
 
 // status reads an assertion's stored status.

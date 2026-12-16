@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"personal-crm/backend/internal/mcpknowledge"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
@@ -23,7 +24,7 @@ func TestAssertFactPredicates(t *testing.T) {
 	f := newFixture(t)
 
 	t.Run("an offered fact predicate", func(t *testing.T) {
-		// spec: MCP-017.predicates-offered
+		// spec: MCP-040.predicates-offered
 		t.Parallel()
 		c := f.seed(t)
 		got := f.assertFact(t, c, `"predicate":"job_title","value":"Engineer"`)
@@ -62,7 +63,7 @@ func TestAssertFactPredicates(t *testing.T) {
 		{"a predicate whose subject is not a person", "within"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// spec: MCP-017.predicates-offered
+			// spec: MCP-040.predicates-offered
 			t.Parallel()
 			c := f.seed(t)
 			before := f.count(t, c)
@@ -82,7 +83,7 @@ func TestAssertFactPredicates(t *testing.T) {
 		{"a value where a contact belongs", `"predicate":"knows","value":"Bob"`, "object_contact_id"},
 	} {
 		t.Run("a value of the wrong type: "+tc.name, func(t *testing.T) {
-			// spec: MCP-017.predicates-offered
+			// spec: MCP-040.predicates-offered
 			t.Parallel()
 			c := f.seed(t)
 			before := f.count(t, c)
@@ -107,7 +108,7 @@ func TestAssertFactPredicates(t *testing.T) {
 			func(_ *testing.T, listed listedFact) string { return listed.Object.Label.Text }},
 	} {
 		t.Run(tc.name+" of 500 characters is stored, and of 501 refused", func(t *testing.T) {
-			// spec: MCP-017.long-text-refused, MCP-007.is-error-result
+			// spec: MCP-040.long-text-refused, MCP-007.is-error-result
 			t.Parallel()
 			c := f.seed(t)
 			got := f.assertFact(t, c, tc.fields+jsonString(longest))
@@ -121,7 +122,7 @@ func TestAssertFactPredicates(t *testing.T) {
 	}
 
 	t.Run("a soft-deleted subject contact", func(t *testing.T) {
-		// spec: MCP-017.predicates-offered
+		// spec: MCP-040.predicates-offered
 		t.Parallel()
 		message := f.refused(t, "assert_fact", factArgs(f.deleted(t), `"predicate":"job_title","value":"Engineer"`))
 		assert.Contains(t, message, "search_contacts")
@@ -148,7 +149,7 @@ func TestAssertFactObjects(t *testing.T) {
 	}
 
 	t.Run("a person edge to a live contact", func(t *testing.T) {
-		// spec: MCP-017.object-resolution
+		// spec: MCP-040.object-resolution
 		t.Parallel()
 		c, introducer := f.seed(t), f.seed(t)
 		got := f.assertFact(t, c, `"predicate":"introduced_by","object_contact_id":"`+introducer.String()+`"`)
@@ -157,7 +158,7 @@ func TestAssertFactObjects(t *testing.T) {
 	})
 
 	t.Run("a person edge to a soft-deleted contact", func(t *testing.T) {
-		// spec: MCP-017.object-resolution
+		// spec: MCP-040.object-resolution
 		t.Parallel()
 		c := f.seed(t)
 		before := f.count(t, c)
@@ -175,7 +176,7 @@ func TestAssertFactObjects(t *testing.T) {
 		{"tagged_as", repository.EntitySubtypeTag},
 	} {
 		t.Run("a label for "+tc.predicate, func(t *testing.T) {
-			// spec: MCP-017.object-resolution
+			// spec: MCP-040.object-resolution
 			t.Parallel()
 			c := f.seed(t)
 			label := "Label " + uuid.NewString()[:8]
@@ -189,7 +190,7 @@ func TestAssertFactObjects(t *testing.T) {
 	}
 
 	t.Run("one label asserted twice resolves to one entity", func(t *testing.T) {
-		// spec: MCP-017.object-resolution
+		// spec: MCP-040.object-resolution
 		t.Parallel()
 		label := "Climber " + uuid.NewString()[:8]
 		first := f.assertFact(t, f.seed(t), `"predicate":"tagged_as","label":`+jsonString(label))
@@ -200,7 +201,7 @@ func TestAssertFactObjects(t *testing.T) {
 
 // TestAssertFactProvenance observes each assertion assert_fact writes
 // carrying one agent locator naming its call, at confidence 80, and landing
-// as the predicate's catalog review policy decides.
+// accepted whatever the predicate's catalog review policy.
 func TestAssertFactProvenance(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -222,7 +223,7 @@ func TestAssertFactProvenance(t *testing.T) {
 	}
 
 	t.Run("a single call", func(t *testing.T) {
-		// spec: MCP-017.agent-provenance
+		// spec: MCP-040.agent-provenance
 		t.Parallel()
 		f := f.own(t)
 		got := f.assertFact(t, f.seed(t), `"predicate":"job_title","value":"Engineer"`)
@@ -232,7 +233,7 @@ func TestAssertFactProvenance(t *testing.T) {
 	})
 
 	t.Run("an operation in a batch", func(t *testing.T) {
-		// spec: MCP-017.agent-provenance
+		// spec: MCP-040.agent-provenance
 		t.Parallel()
 		f := f.own(t)
 		c := f.seed(t)
@@ -251,22 +252,96 @@ func TestAssertFactProvenance(t *testing.T) {
 		}
 	})
 
-	t.Run("an auto-apply predicate lands accepted", func(t *testing.T) {
-		// spec: MCP-017.catalog-decides-landing
-		t.Parallel()
-		got := f.assertFact(t, f.seed(t), `"predicate":"preference","value":"tea"`)
+	curated, err := repository.NewPredicateRepository(f.h.Database().Queries).ListCurated(f.ctx)
+	require.NoError(t, err)
+	// landsAccepted requires the result and the stored assertion to be
+	// accepted, and list_facts to list it from contact's side as the fact
+	// the call stated: predicate p, with object as its other end or value
+	// as its text.
+	landsAccepted := func(t *testing.T, contact uuid.UUID, got asserted, p *repository.Predicate, object *uuid.UUID, value string) {
+		t.Helper()
 		assert.Equal(t, repository.AssertionStatusAccepted, got.Status)
+		assert.Equal(t, repository.AssertionStatusAccepted, f.status(t, got.ID))
+		listed := byID(t, f.facts(t, contact, `"limit":25`).Items, got.ID)
+		assert.Equal(t, p.Key, listed.Predicate)
+		if object == nil {
+			assert.Equal(t, value, listed.textValue(t))
+			return
+		}
+		require.NotNil(t, listed.Object)
+		assert.Equal(t, object, listed.Object.ContactID)
+	}
+	// stated is a fact of predicate p about a new contact, as assert_fact's
+	// fields: a person edge to another new contact, or a text value.
+	stated := func(t *testing.T, p *repository.Predicate) (fields string, object *uuid.UUID, value string) {
+		t.Helper()
+		switch {
+		case p.Kind == repository.PredicateKindEdge && *p.ObjectType == repository.NodeTypePerson:
+			other := f.seed(t)
+			return `"predicate":"` + p.Key + `","object_contact_id":"` + other.String() + `"`, &other, ""
+		case p.Kind == repository.PredicateKindFact && *p.ValueType == repository.PredicateValueTypeText:
+			value = "stated " + p.Key
+			return `"predicate":"` + p.Key + `","value":"` + value + `"`, nil, value
+		}
+		t.Fatalf("no fields for %s, a %s", p.Key, p.Kind)
+		return "", nil, ""
+	}
+
+	t.Run("an auto-apply predicate lands accepted", func(t *testing.T) {
+		// spec: MCP-040.lands-accepted
+		t.Parallel()
+		c := f.seed(t)
+		landsAccepted(t, c, f.assertFact(t, c, `"predicate":"preference","value":"tea"`), &repository.Predicate{Key: "preference"}, nil, "tea")
 	})
 
-	t.Run("partner_of lands proposed", func(t *testing.T) {
-		// spec: MCP-017.catalog-decides-landing
+	// Every predicate assert_fact offers whose catalog review policy is
+	// always-confirm lands accepted, so these subtests fail if assert_fact
+	// lands by the catalog's policy.
+	var alwaysConfirm []repository.Predicate
+	for _, p := range curated {
+		if mcpknowledge.Offered(&p) && p.DefaultReviewPolicy == repository.PredicateReviewAlwaysConfirm {
+			alwaysConfirm = append(alwaysConfirm, p)
+		}
+	}
+	var keys []string
+	for _, p := range alwaysConfirm {
+		keys = append(keys, p.Key)
+	}
+	require.Subset(t, keys, []string{"partner_of", "parent_of", "child_of", "sibling_of", "health_condition"})
+	for _, p := range alwaysConfirm {
+		t.Run(p.Key+" lands accepted", func(t *testing.T) {
+			// spec: MCP-040.lands-accepted
+			t.Parallel()
+			c := f.seed(t)
+			fields, object, value := stated(t, &p)
+			landsAccepted(t, c, f.assertFact(t, c, fields), &p, object, value)
+		})
+	}
+
+	t.Run("always-confirm predicates in a batch land accepted", func(t *testing.T) {
+		// spec: MCP-040.lands-accepted
 		t.Parallel()
-		got := f.assertFact(t, f.seed(t), `"predicate":"partner_of","object_contact_id":"`+f.seed(t).String()+`"`)
-		assert.Equal(t, repository.AssertionStatusProposed, got.Status)
+		c := f.seed(t)
+		operations := make([]string, len(alwaysConfirm))
+		objects := make([]*uuid.UUID, len(alwaysConfirm))
+		values := make([]string, len(alwaysConfirm))
+		for i := range alwaysConfirm {
+			var fields string
+			fields, objects[i], values[i] = stated(t, &alwaysConfirm[i])
+			operations[i] = `{"tool":"assert_fact","arguments":{"contact_id":"` + c.String() + `",` + fields + `}}`
+		}
+		var out struct {
+			Results []asserted `json:"results"`
+		}
+		f.ok(t, "batch", `{"intent":"record facts","request_id":"`+uuid.NewString()+`","operations":[`+strings.Join(operations, ",")+`]}`, &out)
+		require.Len(t, out.Results, len(alwaysConfirm))
+		for i, got := range out.Results {
+			landsAccepted(t, c, got, &alwaysConfirm[i], objects[i], values[i])
+		}
 	})
 
 	t.Run("an argument named force_confirm is refused by schema", func(t *testing.T) {
-		// spec: MCP-017.catalog-decides-landing
+		// spec: MCP-040.lands-accepted
 		t.Parallel()
 		c := f.seed(t)
 		before := f.count(t, c)

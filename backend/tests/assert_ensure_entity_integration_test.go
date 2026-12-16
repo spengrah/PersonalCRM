@@ -32,7 +32,7 @@ func (h *assertHarness) ensureEntity(t *testing.T, ctx context.Context, prefix, 
 // TestAssertService_EnsureEntityTx observes that a label resolves by
 // find-or-create on the entity's subtype and normalized name.
 //
-// spec: MCP-017.object-resolution
+// spec: MCP-040.object-resolution
 func TestAssertService_EnsureEntityTx(t *testing.T) {
 	testsupport.RequireDatabase(t)
 	t.Parallel()

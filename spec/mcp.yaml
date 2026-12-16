@@ -232,7 +232,7 @@ behaviors:
       - key: change
         text: update_contact_method changes a method's value or makes it primary
       - key: no-removal
-        text: no tool removes a method or clears a primary without setting another, except revert_call reversing its agent's own write (MCP-040)
+        text: no tool removes a method or clears a primary without setting another, except revert_call reversing its agent's own write (MCP-041)
     provenance: [MCP server design (2026-12-13), ContactMethodService.ApplyOperations]
 
   - id: MCP-016
@@ -265,13 +265,13 @@ behaviors:
       - key: refuses-empty-and-oversize
         text: empty text, and an append that would take the notepad past 50,000 characters, are refused and change nothing
       - key: never-replaces-or-deletes
-        text: no tool replaces the notepad's body or deletes it (NTS-002's empty-body delete is not reachable through MCP), except revert_call restoring the body its agent's own append changed or deleting a notepad that append created (MCP-040)
+        text: no tool replaces the notepad's body or deletes it (NTS-002's empty-body delete is not reachable through MCP), except revert_call restoring the body its agent's own append changed or deleting a notepad that append created (MCP-041)
     provenance: [MCP server design (2026-12-13), UpsertContactNoteByCategory]
 
   - id: MCP-017
     title: Facts are asserted through the knowledge write path with agent provenance
     type: business-logic
-    status: current
+    status: retired
     surface: api
     given: an agent with crm:write
     when: it calls assert_fact
@@ -287,9 +287,34 @@ behaviors:
       - key: catalog-decides-landing
         text: the predicate's catalog review policy decides whether a new assertion lands accepted or proposed; the tool exposes no ForceConfirm
       - key: long-text-refused
-        text: a text value or a label of up to 500 characters is stored whole; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
+        text: the tool accepts a text value or a label of up to 500 characters without truncating it, and resolves a label as object-resolution states; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
     provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx]
-    notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit.
+    notes: "Retired: an agent holding crm:write may review proposals, so its facts land accepted whatever the catalog review policy. Superseded by MCP-040, which keeps every other item. The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit."
+
+  - id: MCP-040
+    title: Facts an agent asserts land accepted, with agent provenance
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls assert_fact
+    then:
+      - key: predicates-offered
+        text: curated predicates whose subject type is person and that are neither judgment nor correction predicates are accepted, except home_address
+      - key: object-resolution
+        text: a person edge takes object_contact_id; lives_in, works_at, interested_in and tagged_as take a label resolved by find-or-create on the entity's subtype and normalized name
+      - key: occurrence-day
+        text: an occurrence requires occurred_on, stored as its valid_from day and read back as the same day
+      - key: agent-provenance
+        text: the assertion carries one locator with producer kind agent, source kind agent_session and source id mcp:<call id>
+      - key: lands-accepted
+        text: the assertion lands accepted whatever the predicate's catalog review policy, always-confirm predicates such as partner_of and health_condition included, because the agent may review proposals itself (KNW-096); the result reports its status, and the tool exposes no ForceConfirm
+      - key: pending-proposal-accepted
+        text: a fact equal to a pending proposal lands accepted through it, accepting the proposal or, when an accepted assertion already holds the same value, absorbing the proposal into it (KNW-014); the call records each assertion it changed, the proposal included (MCP-027)
+      - key: long-text-refused
+        text: the tool accepts a text value or a label of up to 500 characters without truncating it, and resolves a label as object-resolution states; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
+    provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx, AssertRequest.WriterReviews]
+    notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit. Research facts (MCP-024) do not land this way.
 
   - id: MCP-018
     title: A logged interaction follows the GUI's manual path
@@ -350,7 +375,7 @@ behaviors:
     type: invariant
     status: current
     surface: api
-    statement: no MCP tool soft-deletes or hard-deletes a row, merges contacts, retracts an assertion, removes a contact method or a household member, replaces the notepad, or clears a field, except revert_call, which does so only to reverse a write of the calling agent's own (MCP-040); the change log's previous values guide any other correction, made as a new write
+    statement: no MCP tool soft-deletes or hard-deletes a row, merges contacts, retracts an assertion, removes a contact method or a household member, replaces the notepad, or clears a field, except revert_call, which does so only to reverse a write of the calling agent's own (MCP-041); the change log's previous values guide any other correction, made as a new write
     waivers:
       - then: statement
         reason: an absence of every such act across every tool, which no route test proves whole; the registry-wide route tests TestNoToolRemovesAMethod, TestNoToolRemovesAHouseholdMember and TestNoToolReplacesOrDeletesTheNotepad (backend/tests/mcpserver) prove its parts, and the rest is accepted by reading each tool group's inputs and handlers
@@ -373,7 +398,7 @@ behaviors:
       - key: fact-cap
         text: a submission with more than 20 facts is refused
       - key: long-fact-text-refused
-        text: a submission with a fact whose text value or label is longer than 500 characters is refused, with a message that says to shorten it and put the detail in the note (MCP-017.long-text-refused)
+        text: a submission with a fact whose text value or label is longer than 500 characters is refused, with a message that says to shorten it and put the detail in the note (MCP-040.long-text-refused)
       - key: no-crm-references
         text: the input has no field naming a CRM object, and facts admit no validity ranges and no person edges
       - key: shape-only
@@ -422,6 +447,8 @@ behaviors:
         text: identifiers the contact lacks are added as methods; existing methods and the primary are unchanged
       - key: facts-no-displace
         text: facts are asserted with NoDisplace (KNW-093), so a fact that would displace lands proposed
+      - key: facts-catalog-landing
+        text: a fact that displaces nothing lands as the predicate's catalog review policy decides, so a new always-confirm fact such as health_condition lands proposed, unlike the same fact from assert_fact (MCP-040.lands-accepted)
       - key: note-inserted
         text: the note, when given, is inserted in category note
       - key: one-transaction
@@ -591,7 +618,7 @@ behaviors:
       - key: update-patch
         text: update_household changes only the envelope name and address fields present in the call; no field is cleared
       - key: members-added-only
-        text: update_household adds the contacts it names and never removes a member; no tool replaces a household's whole membership, and only revert_call takes a member out, one its agent's own write put in (MCP-040)
+        text: update_household adds the contacts it names and never removes a member; no tool replaces a household's whole membership, and only revert_call takes a member out, one its agent's own write put in (MCP-041)
       - key: adding-moves
         text: adding a contact that belongs to another household moves it, since a contact belongs to at most one household (OCC-003)
       - key: no-interaction
@@ -614,6 +641,8 @@ behaviors:
         text: an operation naming a read tool, batch, send_feedback or revert_call is refused
       - key: checked-before-running
         text: an operation naming an unknown or forbidden tool denies the whole batch, and one failing its schema makes the whole batch malformed; either error gives the operation's index, and nothing runs
+      - key: denial-names-batchable
+        text: a denial lists the tools the agent may batch, and no tool its permissions forbid
       - key: all-or-nothing
         text: operations run in order in one transaction; if any fails, nothing applies and the result names the failing index and its error
       - key: failure-claims-nothing
@@ -631,7 +660,7 @@ behaviors:
 
   # --- Reverting a write ---
 
-  - id: MCP-040
+  - id: MCP-041
     title: An agent reverts one of its own writes whole
     type: business-logic
     status: current
@@ -656,7 +685,7 @@ behaviors:
     provenance: [revert_call plan (2026-12-15), mcp.RevertCall, mcprevert.Reverser]
     notes: Spencer chose a general reversal over a clear argument on the address tools (decision 20261216T030535Z-27cc8d6d6035). The revert learns what to reverse from the call's change rows alone, the only input mcp.Reverser takes, never by re-deriving what a tool did. A retry of the reverted write with its old request id replays its stored result without writing; the agent sends the write again with a new request id.
 
-  - id: MCP-041
+  - id: MCP-042
     title: A revert changes nothing unless the whole write can be reverted
     type: api
     status: current

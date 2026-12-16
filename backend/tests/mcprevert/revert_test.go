@@ -34,7 +34,7 @@ func TestRevertRestoresAMailingAddressField(t *testing.T) {
 	mistake := f.write(t, "set_mailing_address", `"contact_id":"`+c.ID.String()+`","state":"Springfield"`, &struct{}{})
 	require.Equal(t, "Springfield", f.household(t, h.ID).Address.State)
 
-	// spec: MCP-040.values-restored, MCP-040.result-names-changes
+	// spec: MCP-041.values-restored, MCP-041.result-names-changes
 	got := f.revert(t, mistake)
 	assert.Equal(t, "set_mailing_address", got.Tool)
 	require.Len(t, got.Changes, 1)
@@ -45,7 +45,7 @@ func TestRevertRestoresAMailingAddressField(t *testing.T) {
 	assert.Empty(t, stored.Address.State, "the state line is empty again")
 	assert.Equal(t, "Springfield", stored.Address.City, "a value the write left alone stays")
 
-	// spec: MCP-040.recorded-as-a-call
+	// spec: MCP-041.recorded-as-a-call
 	call := f.LastCall(t)
 	assert.Equal(t, "revert_call", call.Tool)
 	assert.Equal(t, "ok", call.Outcome)
@@ -84,7 +84,7 @@ func TestRevertRemovesAnAddedNote(t *testing.T) {
 	}
 	added := f.write(t, "add_note", `"contact_id":"`+c.ID.String()+`","text":"Met at the conference"`, &note)
 
-	// spec: MCP-040.created-rows-removed, MCP-040.result-names-changes
+	// spec: MCP-041.created-rows-removed, MCP-041.result-names-changes
 	got := f.revert(t, added)
 	require.Len(t, got.Changes, 1)
 	assert.Equal(t, "note", got.Changes[0].Entity)
@@ -114,7 +114,7 @@ func TestRevertRemovesALoggedInteraction(t *testing.T) {
 	call := f.write(t, "log_interaction", `"contact_id":"`+c.ID.String()+`","direction":"mutual","description":"Coffee"`, &logged)
 	require.NotNil(t, f.contact(t, c.ID).LastContacted, "the logged interaction set last contacted")
 
-	// spec: MCP-040.created-rows-removed, MCP-040.interaction-side-effects
+	// spec: MCP-041.created-rows-removed, MCP-041.interaction-side-effects
 	got := f.revert(t, call)
 	require.Len(t, got.Changes, 1)
 	assert.Equal(t, "interaction", got.Changes[0].Entity)
@@ -145,7 +145,7 @@ func TestRevertRemovesAnAddedContactMethod(t *testing.T) {
 	call := f.write(t, "add_contact_method", `"contact_id":"`+c.ID.String()+`","type":"email","value":"revert-`+uuid.NewString()[:8]+`@example.com"`, &added)
 	require.Equal(t, service.MethodOutcomeCreated, added.Outcome)
 
-	// spec: MCP-040.created-rows-removed
+	// spec: MCP-041.created-rows-removed
 	got := f.revert(t, call)
 	require.NotEmpty(t, got.Changes)
 	assert.Equal(t, "contact_method", got.Changes[0].Entity)
@@ -171,7 +171,7 @@ func TestRevertEndsAnAssertedFact(t *testing.T) {
 	call := f.write(t, "assert_fact", `"contact_id":"`+c.ID.String()+`","predicate":"interested_in","label":"Sailing"`, &fact)
 	require.Equal(t, repository.AssertionStatusAccepted, fact.Status)
 
-	// spec: MCP-040.facts-ended
+	// spec: MCP-041.facts-ended
 	got := f.revert(t, call)
 	require.Len(t, got.Changes, 1)
 	assert.Equal(t, "assertion", got.Changes[0].Entity)
@@ -205,7 +205,7 @@ func TestRevertRefusesAFactWriteThatChangedAnExistingFact(t *testing.T) {
 	}
 
 	t.Run("a supersession", func(t *testing.T) {
-		// spec: MCP-041.existing-facts-refused
+		// spec: MCP-042.existing-facts-refused
 		c := f.seed(t)
 		var first, second fact
 		f.write(t, "assert_fact", jobTitle(c.ID, "Engineer"), &first)
@@ -218,7 +218,7 @@ func TestRevertRefusesAFactWriteThatChangedAnExistingFact(t *testing.T) {
 	})
 
 	t.Run("a corroboration retracts nothing", func(t *testing.T) {
-		// spec: MCP-041.nothing-to-revert-refused
+		// spec: MCP-042.nothing-to-revert-refused
 		c := f.seed(t)
 		var first, again fact
 		f.write(t, "assert_fact", jobTitle(c.ID, "Engineer"), &first)
@@ -229,7 +229,7 @@ func TestRevertRefusesAFactWriteThatChangedAnExistingFact(t *testing.T) {
 	})
 
 	t.Run("a proposal an assert_fact promoted", func(t *testing.T) {
-		// spec: MCP-041.existing-facts-refused
+		// spec: MCP-042.existing-facts-refused
 		c := f.seed(t)
 		value := "Engineer"
 		proposal, err := f.deps.Assert.Assert(f.ctx, service.AssertRequest{
@@ -248,7 +248,7 @@ func TestRevertRefusesAFactWriteThatChangedAnExistingFact(t *testing.T) {
 	})
 
 	t.Run("a fact a merge moved to another contact", func(t *testing.T) {
-		// spec: MCP-041.changed-since-refused
+		// spec: MCP-042.changed-since-refused
 		source, target := f.seed(t), f.seed(t)
 		var got fact
 		call := f.write(t, "assert_fact", `"contact_id":"`+source.ID.String()+`","predicate":"interested_in","label":"Sailing"`, &got)
@@ -286,7 +286,7 @@ func TestRevertRevertsABatchWhole(t *testing.T) {
 	require.Len(t, out.Results, 3)
 	require.Equal(t, "A Wrong Name", f.contact(t, c.ID).FullName)
 
-	// spec: MCP-040.batch-whole, MCP-040.values-restored
+	// spec: MCP-041.batch-whole, MCP-041.values-restored
 	got := f.revert(t, call)
 	assert.Equal(t, "batch", got.Tool)
 	stored := f.contact(t, c.ID)
@@ -329,7 +329,7 @@ func TestRevertRefusesWhenARowChangedSince(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// spec: MCP-041.changed-since-refused
+	// spec: MCP-042.changed-since-refused
 	message := f.refused(t, call)
 	assert.Contains(t, message, h.ID.String())
 	assert.Contains(t, message, "state")
@@ -354,7 +354,7 @@ func TestRevertRefusesAnotherAgentsCall(t *testing.T) {
 	}
 	write(t, other, "add_note", requestID, `"contact_id":"`+c.ID.String()+`","text":"The other agent's note"`, &note)
 
-	// spec: MCP-041.unknown-or-other-agent-refused
+	// spec: MCP-042.unknown-or-other-agent-refused
 	message := f.refused(t, requestID)
 	assert.Contains(t, message, "No write of yours")
 	_, err := f.deps.Notes.GetNote(f.ctx, note.ID)
@@ -374,7 +374,7 @@ func TestRevertRefusesAReadCall(t *testing.T) {
 	_, _ = f.Do(f.ctx, "get_contact", `{"intent":"look","request_id":"`+requestID+`","contact_id":"`+c.ID.String()+`"}`)
 	require.Equal(t, "get_contact", f.LastCall(t).Tool)
 
-	// spec: MCP-041.read-refused
+	// spec: MCP-042.read-refused
 	message := f.refused(t, requestID)
 	assert.Contains(t, message, "a read")
 	assert.Contains(t, message, "Give the request_id of the write")
@@ -388,7 +388,7 @@ func TestRevertRefusesAFailedCall(t *testing.T) {
 	requestID := uuid.NewString()
 	f.Refused(t, "add_note", `{"intent":"note","request_id":"`+requestID+`","contact_id":"`+uuid.NewString()+`","text":"lost"}`)
 
-	// spec: MCP-041.failed-refused
+	// spec: MCP-042.failed-refused
 	message := f.refused(t, requestID)
 	assert.Contains(t, message, "failed")
 	assert.Contains(t, message, "Give the request_id of a write of yours that succeeded")
@@ -405,13 +405,13 @@ func TestRevertRefusesASecondRevert(t *testing.T) {
 	f.OK(t, "revert_call", `{"intent":"undo","request_id":"`+revertID+`","target_request_id":"`+added+`"}`, &reverted{})
 
 	t.Run("a second revert", func(t *testing.T) {
-		// spec: MCP-041.already-reverted-refused
+		// spec: MCP-042.already-reverted-refused
 		message := f.refused(t, added)
 		assert.Contains(t, message, "already reverted")
 	})
 
 	t.Run("a revert of the revert", func(t *testing.T) {
-		// spec: MCP-041.not-revertible-refused
+		// spec: MCP-042.not-revertible-refused
 		message := f.refused(t, revertID)
 		assert.Contains(t, message, "revert_call calls cannot be reverted")
 	})
@@ -440,13 +440,13 @@ func TestRevertRefusesResearch(t *testing.T) {
 	assert.Equal(t, "contact_method", detail.Changes[1].Entity)
 
 	t.Run("alone", func(t *testing.T) {
-		// spec: MCP-041.not-revertible-refused
+		// spec: MCP-042.not-revertible-refused
 		message := session.Refused(t, "revert_call", revertArgs(requestID))
 		assert.Contains(t, message, "submit_research calls cannot be reverted")
 	})
 
 	t.Run("in a batch", func(t *testing.T) {
-		// spec: MCP-041.not-revertible-refused
+		// spec: MCP-042.not-revertible-refused
 		batchID := uuid.NewString()
 		require.NoError(t, f.srv.Calls().SetGrants(f.ctx, researcher.ID, []string{"research:submit"}))
 		session.OK(t, "batch", `{"intent":"research","request_id":"`+batchID+`","operations":[{"tool":"submit_research","arguments":{"person":{"name":"Batch Person","emails":["batch-`+uuid.NewString()[:8]+`@example.com"]}}}]}`, &struct{}{})
@@ -473,7 +473,7 @@ func TestRevertRefusesACallMadeBeforeCreationsWereRecorded(t *testing.T) {
 	assert.True(t, written.Call.RecordsCreations, "a call written now says its change rows record what it created")
 	require.NoError(t, db.New(f.h.Database().Pool).TestMarkMCPCallBeforeCreationsRecorded(f.ctx, f.originalCall(t, added)))
 
-	// spec: MCP-041.before-recording-refused, MCP-027.creations-recorded-flag
+	// spec: MCP-042.before-recording-refused, MCP-027.creations-recorded-flag
 	message := f.refused(t, added)
 	assert.Contains(t, message, "before revert_call existed")
 	_, err = f.deps.Notes.GetNote(f.ctx, note.ID)
@@ -515,7 +515,7 @@ func TestRevertOfAProposalReview(t *testing.T) {
 	}
 
 	t.Run("an acceptance that replaced nothing", func(t *testing.T) {
-		// spec: MCP-040.facts-ended
+		// spec: MCP-041.facts-ended
 		id := propose(t, "Engineer")
 		call := f.write(t, "review_proposal", `"proposal_id":"`+id.String()+`","accept":true,"replaces":[]`, &struct{}{})
 		require.Equal(t, repository.AssertionStatusAccepted, status(t, id))
@@ -535,7 +535,7 @@ func TestRevertOfAProposalReview(t *testing.T) {
 	})
 
 	t.Run("a rejection", func(t *testing.T) {
-		// spec: MCP-041.existing-facts-refused
+		// spec: MCP-042.existing-facts-refused
 		id := propose(t, "Manager")
 		call := f.write(t, "review_proposal", `"proposal_id":"`+id.String()+`","accept":false`, &struct{}{})
 		f.refused(t, call)

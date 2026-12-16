@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
+	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
@@ -76,26 +77,25 @@ func TestListProposals(t *testing.T) {
 		// spec: MCP-020.list-evidence, MCP-020.accept-checks-seen-current
 		t.Parallel()
 		a, deleted, c := f.seed(t), f.seed(t), f.seed(t)
-		edge := f.assertFact(t, a, `"predicate":"partner_of","object_contact_id":"`+deleted.String()+`"`)
-		f.ok(t, "review_proposal", reviewArgs(edge.ID, `"accept":true,`+replaces()), &asserted{})
+		current := f.assertFact(t, a, `"predicate":"partner_of","object_contact_id":"`+deleted.String()+`"`)
+		require.Equal(t, repository.AssertionStatusAccepted, current.Status)
 		gone, err := f.h.ContactService().GetContact(f.ctx, deleted)
 		require.NoError(t, err)
 		require.NoError(t, f.h.ContactService().DeleteContact(f.ctx, deleted))
-		proposal := f.assertFact(t, a, `"predicate":"partner_of","object_contact_id":"`+c.String()+`"`)
-		require.Equal(t, repository.AssertionStatusProposed, proposal.Status)
+		proposal := f.proposeEdge(t, a, "partner_of", c)
 
 		result, isError := f.call(t, "list_proposals", `{"intent":"review what is pending","limit":25,"contact_id":"`+a.String()+`"}`)
 		require.False(t, isError, result)
 		assertNotNamed(t, result, deleted, gone.FullName)
-		got := f.proposalAbout(t, a, proposal.ID)
+		got := f.proposalAbout(t, a, proposal)
 		require.Len(t, got.Replaces, 1, "the edge an acceptance supersedes is listed")
-		assert.Equal(t, edge.ID, got.Replaces[0].ID)
+		assert.Equal(t, current.ID, got.Replaces[0].ID)
 		assert.Nil(t, got.Replaces[0].Object)
 
 		var accepted asserted
-		f.ok(t, "review_proposal", reviewArgs(proposal.ID, `"accept":true,`+replaces(edge.ID)), &accepted)
+		f.ok(t, "review_proposal", reviewArgs(proposal, `"accept":true,`+replaces(current.ID)), &accepted)
 		assert.Equal(t, repository.AssertionStatusAccepted, accepted.Status)
-		assert.Equal(t, repository.AssertionStatusSuperseded, f.status(t, edge.ID))
+		assert.Equal(t, repository.AssertionStatusSuperseded, f.status(t, current.ID))
 	})
 
 	t.Run("a deleted contact is not found; a live contact with no proposals lists none", func(t *testing.T) {
@@ -111,10 +111,10 @@ func TestListProposals(t *testing.T) {
 		t.Parallel()
 		c, partner, partnersPartner := f.seed(t), f.seed(t), f.seed(t)
 		current := f.assertFact(t, partner, `"predicate":"partner_of","object_contact_id":"`+partnersPartner.String()+`"`)
-		f.ok(t, "review_proposal", reviewArgs(current.ID, `"accept":true,`+replaces()), &asserted{})
-		proposal := f.assertFact(t, c, `"predicate":"partner_of","object_contact_id":"`+partner.String()+`"`)
+		require.Equal(t, repository.AssertionStatusAccepted, current.Status)
+		proposal := f.proposeEdge(t, c, "partner_of", partner)
 
-		got := f.proposalAbout(t, c, proposal.ID)
+		got := f.proposalAbout(t, c, proposal)
 		assert.Equal(t, c, got.ContactID)
 		assert.Equal(t, "partner_of", got.Predicate)
 		assert.Equal(t, &partner, got.Object.ContactID, "the proposal names the other end as its object")
@@ -138,21 +138,21 @@ func TestListProposals(t *testing.T) {
 			if (bytes.Compare(deleted[:], partner[:]) < 0) != order.deletedFirst {
 				partner, deleted = deleted, partner
 			}
-			edge := f.assertFact(t, partner, `"predicate":"partner_of","object_contact_id":"`+deleted.String()+`"`)
-			f.ok(t, "review_proposal", reviewArgs(edge.ID, `"accept":true,`+replaces()), &asserted{})
+			current := f.assertFact(t, partner, `"predicate":"partner_of","object_contact_id":"`+deleted.String()+`"`)
+			require.Equal(t, repository.AssertionStatusAccepted, current.Status)
 			gone, err := f.h.ContactService().GetContact(f.ctx, deleted)
 			require.NoError(t, err)
 			require.NoError(t, f.h.ContactService().DeleteContact(f.ctx, deleted))
-			proposal := f.assertFact(t, c, `"predicate":"partner_of","object_contact_id":"`+partner.String()+`"`)
+			proposal := f.proposeEdge(t, c, "partner_of", partner)
 
 			result, isError := f.call(t, "list_proposals", `{"intent":"review what is pending","limit":25,"contact_id":"`+c.String()+`"}`)
 			require.False(t, isError, result)
 			assertNotNamed(t, result, deleted, gone.FullName)
-			got := f.proposalAbout(t, c, proposal.ID)
+			got := f.proposalAbout(t, c, proposal)
 			assert.Equal(t, &partner, got.Object.ContactID, "the proposal names the proposed partner as its object")
 			require.Len(t, got.Replaces, 1)
 			replaced := got.Replaces[0]
-			assert.Equal(t, edge.ID, replaced.ID)
+			assert.Equal(t, current.ID, replaced.ID)
 			require.NotNil(t, replaced.Subject, "an omitted subject would read as the contact, making the replaced edge the proposed one")
 			assert.Equal(t, &partner, replaced.Subject.ContactID)
 			assert.Nil(t, replaced.Object)
@@ -174,12 +174,12 @@ func TestListProposals(t *testing.T) {
 	t.Run("a proposal backed by a call that wrote four notes", func(t *testing.T) {
 		// spec: MCP-020.list-evidence
 		t.Parallel()
-		f := f.own(t)
-		c, partner := f.seed(t), f.seed(t)
-		proposal := f.assertFact(t, c, `"predicate":"partner_of","object_contact_id":"`+partner.String()+`"`)
-		require.Equal(t, repository.AssertionStatusProposed, proposal.Status)
-		call := f.lastCall(t)
-		require.Equal(t, "assert_fact", call.Tool)
+		c := f.seed(t)
+		// A research call's fact that awaits review names its call (MCP-024).
+		// Only the call's id joins the proposal to the notes, so the call
+		// itself is not stored.
+		call := uuid.New()
+		proposal := f.propose(t, text(c, "health_condition", "asthma", agentLocator(call)))
 
 		// The call wrote four notes, a minute apart; the newest three are
 		// listed, newest first.
@@ -187,7 +187,7 @@ func TestListProposals(t *testing.T) {
 		notes := make([]uuid.UUID, 4)
 		for i := range notes {
 			// A note an MCP call writes names it as mcp:<call id> (MCP-016).
-			id, err := f.reads.TestInsertCallNote(f.ctx, c, fmt.Sprintf("evidence %d", i), "mcp:"+call.ID.String(), start.Add(time.Duration(i)*time.Minute))
+			id, err := f.reads.TestInsertCallNote(f.ctx, c, fmt.Sprintf("evidence %d", i), mcp.SourceRef(call), start.Add(time.Duration(i)*time.Minute))
 			require.NoError(t, err)
 			notes[i] = id
 		}
@@ -199,7 +199,7 @@ func TestListProposals(t *testing.T) {
 			assert.Equal(t, notes[want], got.Notes[i].ID)
 			assert.Equal(t, fmt.Sprintf("evidence %d", want), got.Notes[i].Body.Text)
 		}
-		assert.Equal(t, &partner, got.Object.ContactID)
+		assert.Equal(t, "asthma", got.textValue(t))
 	})
 
 	t.Run("a proposal from the extractor", func(t *testing.T) {

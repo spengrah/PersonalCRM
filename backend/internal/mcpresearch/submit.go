@@ -53,7 +53,7 @@ type handle struct {
 // contact, so it cannot state a person edge or a range of time (MCP-022).
 type fact struct {
 	Predicate  string  `json:"predicate" jsonschema:"A predicate key such as job_title, birthday, lives_in, works_at, interested_in or occurrence."`
-	Value      any     `json:"value,omitempty" jsonschema:"The fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. An occurrence's value says briefly what happened; put the detail in note."`
+	Value      any     `json:"value,omitempty" jsonschema:"The fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. Leave it out for a predicate that takes label. An occurrence's value says briefly what happened; put the detail in note."`
 	Label      *string `json:"label,omitempty" jsonschema:"The place, organization or topic, for a predicate the tool description gives a label."`
 	OccurredOn *string `json:"occurred_on,omitempty" jsonschema:"The day an occurrence happened, YYYY-MM-DD."`
 }

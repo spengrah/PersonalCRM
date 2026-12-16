@@ -79,7 +79,7 @@ func TestRevertRemovesACreatedContact(t *testing.T) {
 	}
 
 	t.Run("untouched", func(t *testing.T) {
-		// spec: MCP-040.created-rows-removed
+		// spec: MCP-041.created-rows-removed
 		call, id := create(t)
 		got := f.revert(t, call)
 		require.Len(t, got.Changes, 2)
@@ -90,7 +90,7 @@ func TestRevertRemovesACreatedContact(t *testing.T) {
 	})
 
 	t.Run("its profile edited since", func(t *testing.T) {
-		// spec: MCP-041.changed-since-refused
+		// spec: MCP-042.changed-since-refused
 		call, id := create(t)
 		photo := "https://example.com/photo.jpg"
 		_, err := f.h.ContactService().UpdateContact(f.ctx, id, repository.UpdateContactRequest{FullName: "Created Person", ProfilePhoto: &photo})
@@ -101,7 +101,7 @@ func TestRevertRemovesACreatedContact(t *testing.T) {
 	})
 
 	t.Run("gained a note since", func(t *testing.T) {
-		// spec: MCP-041.created-row-holdings-refused
+		// spec: MCP-042.created-row-holdings-refused
 		call, id := create(t)
 		_, err := f.deps.Notes.SaveContactNotepad(f.ctx, id, "Spencer's note")
 		require.NoError(t, err)
@@ -122,16 +122,16 @@ func TestRevertRestoresTheNotepad(t *testing.T) {
 	created := f.write(t, "append_to_notepad", `"contact_id":"`+c.ID.String()+`","text":"First"`, &struct{}{})
 	appended := f.write(t, "append_to_notepad", `"contact_id":"`+c.ID.String()+`","text":"Second"`, &struct{}{})
 
-	// spec: MCP-041.changed-since-refused
+	// spec: MCP-042.changed-since-refused
 	f.refused(t, created)
 
-	// spec: MCP-040.values-restored
+	// spec: MCP-041.values-restored
 	f.revert(t, appended)
 	notepad, err := f.deps.Notes.GetContactNotepad(f.ctx, c.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "First", notepad.Body)
 
-	// spec: MCP-040.created-rows-removed
+	// spec: MCP-041.created-rows-removed
 	f.revert(t, created)
 	notepad, err = f.deps.Notes.GetContactNotepad(f.ctx, c.ID)
 	require.NoError(t, err)
@@ -152,7 +152,7 @@ func TestRevertRemovesAHouseholdACardWriteCreated(t *testing.T) {
 	call := f.write(t, "set_holiday_card", `"contact_id":"`+c.ID.String()+`","year":`+strconv.Itoa(year)+`,"received":true`, &card)
 	require.NotEqual(t, uuid.Nil, card.HouseholdID)
 
-	// spec: MCP-040.created-rows-removed, MCP-040.values-restored
+	// spec: MCP-041.created-rows-removed, MCP-041.values-restored
 	f.revert(t, call)
 	ch, err := f.deps.Contacts.Households.GetContactHousehold(f.ctx, c.ID)
 	require.NoError(t, err)
@@ -182,7 +182,7 @@ func TestRevertRestoresAPrimaryMethod(t *testing.T) {
 	f.write(t, "add_contact_method", `"contact_id":"`+c.ID.String()+`","type":"email","value":"second-`+uuid.NewString()[:8]+`@example.com"`, &added)
 	call := f.write(t, "update_contact_method", `"contact_id":"`+c.ID.String()+`","method_id":"`+added.Method.ID.String()+`","make_primary":true`, &struct{}{})
 
-	// spec: MCP-040.values-restored
+	// spec: MCP-041.values-restored
 	f.revert(t, call)
 	for _, m := range f.contact(t, c.ID).Methods {
 		assert.Equal(t, m.ID == primary, m.IsPrimary, "method %s", m.ID)
@@ -203,7 +203,7 @@ func TestRevertKeepsAContactAMoveTookFromAnotherHousehold(t *testing.T) {
 	require.NoError(t, err)
 	call := f.write(t, "update_household", `"household_id":"`+to.ID.String()+`","add_contact_ids":["`+c.ID.String()+`"]`, &struct{}{})
 
-	// spec: MCP-040.values-restored
+	// spec: MCP-041.values-restored
 	f.revert(t, call)
 	assert.Len(t, f.household(t, from.ID).Members, 1)
 	assert.Empty(t, f.household(t, to.ID).Members)
@@ -236,7 +236,7 @@ func TestRevertTakesAHouseholdOffAYearsList(t *testing.T) {
 	call := f.write(t, "set_holiday_card", `"household_id":"`+h.ID.String()+`","year":`+strconv.Itoa(year)+`,"sending":true`, &struct{}{})
 	require.True(t, onList(t))
 
-	// spec: MCP-040.values-restored, MCP-040.created-rows-removed, MCP-040.result-names-changes
+	// spec: MCP-041.values-restored, MCP-041.created-rows-removed, MCP-041.result-names-changes
 	got := f.revert(t, call)
 	assert.False(t, onList(t), "the household left the year's list")
 	require.Len(t, got.Changes, 2)
@@ -254,7 +254,7 @@ func TestRevertOfABatchThatChangedWhatItCreated(t *testing.T) {
 	f := newFixture(t)
 
 	t.Run("a household created, then its state line set", func(t *testing.T) {
-		// spec: MCP-040.batch-whole, MCP-040.created-rows-removed
+		// spec: MCP-041.batch-whole, MCP-041.created-rows-removed
 		c := f.seed(t)
 		contactID := `"contact_id":"` + c.ID.String() + `"`
 		call := f.write(t, "batch", `"operations":[
@@ -268,7 +268,7 @@ func TestRevertOfABatchThatChangedWhatItCreated(t *testing.T) {
 	})
 
 	t.Run("a fact created, then widened", func(t *testing.T) {
-		// spec: MCP-040.batch-whole, MCP-040.facts-ended
+		// spec: MCP-041.batch-whole, MCP-041.facts-ended
 		c := f.seed(t)
 		contactID := `"contact_id":"` + c.ID.String() + `"`
 		var out struct {
@@ -305,7 +305,7 @@ func TestRevertKeepsAHouseholdWithACardRowAddedSince(t *testing.T) {
 	_, err = households.SetCard(f.ctx, created.ID, year, service.CardPatch{Received: ptr(false)})
 	require.NoError(t, err)
 
-	// spec: MCP-041.created-row-holdings-refused
+	// spec: MCP-042.created-row-holdings-refused
 	message := f.refused(t, call)
 	assert.Contains(t, message, created.ID.String())
 	_, err = households.GetHousehold(f.ctx, created.ID)

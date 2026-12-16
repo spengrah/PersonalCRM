@@ -31,7 +31,7 @@ const agentConfidence = 80
 const MaxFactText = 500
 
 // PredicateOccurrence is the one predicate whose day an agent gives as
-// occurred_on, stored as the assertion's valid_from (MCP-017.occurrence-day).
+// occurred_on, stored as the assertion's valid_from (MCP-040.occurrence-day).
 const PredicateOccurrence = "occurrence"
 
 // FactInput is one fact or edge about a contact, as an agent states it.
@@ -40,7 +40,7 @@ const PredicateOccurrence = "occurrence"
 // kind of entity, and occurred_on for an occurrence.
 type FactInput struct {
 	Predicate       string     `json:"predicate" jsonschema:"The predicate key, from the tool description."`
-	Value           any        `json:"value,omitempty" jsonschema:"A fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. An occurrence's value says briefly what happened; put the detail in a note."`
+	Value           any        `json:"value,omitempty" jsonschema:"A fact's value: text, a number, true or false, or a YYYY-MM-DD date, as the predicate takes. Leave it out for a relationship, which takes object_contact_id or label. An occurrence's value says briefly what happened; put the detail in a note."`
 	ObjectContactID *uuid.UUID `json:"object_contact_id,omitempty" jsonschema:"The other contact's id, for a relationship to a contact."`
 	Label           *string    `json:"label,omitempty" jsonschema:"The place, organization, topic or tag, for lives_in, works_at, interested_in and tagged_as."`
 	OccurredOn      *string    `json:"occurred_on,omitempty" jsonschema:"The day an occurrence happened, YYYY-MM-DD."`
@@ -53,6 +53,14 @@ type FactInput struct {
 // (KNW-093); only research sets it.
 type AssertFactOptions struct {
 	NoDisplace bool
+
+	// reviewer marks a writer that may review proposals, so its fact lands
+	// accepted whatever the predicate's review policy
+	// (service.AssertRequest.WriterReviews). Only assert_fact, whose callers
+	// hold crm:write and so may call review_proposal, sets it; the field is
+	// unexported so that no caller outside this package, research included,
+	// can.
+	reviewer bool
 }
 
 // Facts is the one fact-resolution entry point (arc seam S3): every fact an
@@ -74,7 +82,7 @@ func NewFacts(assert *service.AssertService, predicates *repository.PredicateRep
 
 // Offered reports whether an agent may assert the predicate: a curated
 // predicate about a person that is neither a judgment nor a correction
-// predicate (MCP-017.predicates-offered). home_address, which the spec also
+// predicate (MCP-040.predicates-offered). home_address, which the spec also
 // names, left the catalog with migration 109. A tool that takes a narrower
 // fact set than assert_fact narrows this one.
 func Offered(p *repository.Predicate) bool {
@@ -105,7 +113,8 @@ func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContact
 			SourceID:     mcp.SourceRef(env.CallID),
 			ProducerKind: repository.ProducerKindAgent,
 		}},
-		NoDisplace: opts.NoDisplace,
+		NoDisplace:    opts.NoDisplace,
+		WriterReviews: opts.reviewer,
 	}
 	predicate, err := check(ctx, repository.NewPredicateRepository(db.New(env.Tx)), in, &req)
 	if err != nil {
