@@ -696,31 +696,26 @@ const (
 	ContactFieldClock    = "clock"
 )
 
-// ContactClock is a contact's clock as a cadence change rewrites it: the
-// due date and the skip state (CAD-045), which every writer of the clock but
-// a skip clears.
+// ContactClock is a contact's clock as a cadence change or a logged
+// interaction rewrites it: the due date, the skip state (CAD-045), which
+// every writer of the clock but a skip clears, and the awaiting-reply
+// window. revert_call compares all of it and restores the due date and the
+// skip state, which are what a cadence change replaces.
 type ContactClock struct {
 	ContactBy            *time.Time `json:"contact_by"`
 	LastSkippedAt        *time.Time `json:"last_skipped_at"`
 	LastSkippedContactBy *time.Time `json:"last_skipped_contact_by"`
 	LastSkipReason       *string    `json:"last_skip_reason"`
+	AwaitingReplyUntil   *time.Time `json:"awaiting_reply_until"`
 }
 
 // ContactClockOf is c's clock, each time in UTC.
 func ContactClockOf(c *repository.Contact) ContactClock {
 	return ContactClock{
-		ContactBy: utcTime(c.ContactBy), LastSkippedAt: utcTime(c.LastSkippedAt),
-		LastSkippedContactBy: utcTime(c.LastSkippedContactBy), LastSkipReason: c.LastSkipReason,
+		ContactBy: UTCPtr(c.ContactBy), LastSkippedAt: UTCPtr(c.LastSkippedAt),
+		LastSkippedContactBy: UTCPtr(c.LastSkippedContactBy), LastSkipReason: c.LastSkipReason,
+		AwaitingReplyUntil: UTCPtr(c.AwaitingReplyUntil),
 	}
-}
-
-// utcTime is t in UTC, or nil.
-func utcTime(t *time.Time) *time.Time {
-	if t == nil {
-		return nil
-	}
-	u := t.UTC()
-	return &u
 }
 
 // RestoreClockTx sets the contact's clock back to clock inside tx through
@@ -742,6 +737,11 @@ func (s *ContactService) RestoreClockTx(ctx context.Context, tx pgx.Tx, id uuid.
 	}
 	if clock.ContactBy == nil || clock.LastSkipReason == nil {
 		return ContactClock{}, errors.New("restore clock: a skip records its skipped-to date and reason")
+	}
+	// A skip ends the awaiting-reply window (ApplyContactSkip), and a clock
+	// with a skip in effect has none, so the skip below restores it too.
+	if clock.AwaitingReplyUntil != nil {
+		return ContactClock{}, errors.New("restore clock: a skip in effect leaves no awaiting-reply window")
 	}
 	if err := s.cadence.ApplyContactByOverride(ctx, tx, id, clock.LastSkippedContactBy); err != nil {
 		return ContactClock{}, err
@@ -825,7 +825,11 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 	if err != nil {
 		return nil, nil, fmt.Errorf("refetch contact after patch: %w", err)
 	}
-	if previous, current := ContactClockOf(existing), ContactClockOf(contact); setsCadence && !reflect.DeepEqual(previous, current) {
+	// The clock is recorded whenever the cadence writer ran and changed it, or
+	// the cadence changed, since setting the cadence back rewrites the clock
+	// even when the two cadences gave the same date.
+	cadenceChanged := len(overwrites) > 0 && overwrites[len(overwrites)-1].Field == ContactFieldCadence
+	if previous, current := ContactClockOf(existing), ContactClockOf(contact); setsCadence && (cadenceChanged || !reflect.DeepEqual(previous, current)) {
 		clock := ContactOverwrite{Field: ContactFieldClock, Previous: previous, Current: current}
 		at := len(overwrites)
 		if at > 0 && overwrites[at-1].Field == ContactFieldCadence {

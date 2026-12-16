@@ -31,17 +31,8 @@ type ContactRow struct {
 func ContactRowOf(c *repository.Contact) ContactRow {
 	return ContactRow{
 		FullName: c.FullName, Cadence: c.Cadence, ProfilePhoto: c.ProfilePhoto,
-		Location: c.Location, Birthday: utc(c.Birthday), HowMet: c.HowMet,
+		Location: c.Location, Birthday: service.UTCPtr(c.Birthday), HowMet: c.HowMet,
 	}
-}
-
-// utc is t in UTC, or nil.
-func utc(t *time.Time) *time.Time {
-	if t == nil {
-		return nil
-	}
-	u := t.UTC()
-	return &u
 }
 
 // MethodRow is a contact method as a change row records it.

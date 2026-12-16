@@ -401,3 +401,23 @@ func TestFactWritesRecordTheEntitiesTheyCreate(t *testing.T) {
 	_, err := repository.NewNodeRepository(f.h.Database().Queries).GetNode(f.ctx, entities[0].EntityID)
 	assert.NoError(t, err, "the entity stays")
 }
+
+// TestRevertKeepsAnEmptyNotepad reverts an append to an empty notepad, which
+// an earlier contact merge can leave: the notepad stays, empty, rather than
+// being deleted as the GUI deletes one saved empty.
+func TestRevertKeepsAnEmptyNotepad(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+	empty, err := repository.NewNoteRepository(f.h.Database().Queries).UpsertNotepad(f.ctx, c.ID, "")
+	require.NoError(t, err)
+	call := f.write(t, "append_to_notepad", `"contact_id":"`+c.ID.String()+`","text":"A paragraph."`, &struct{}{})
+
+	// spec: MCP-041.values-restored
+	f.revert(t, call)
+	notepad, err := f.deps.Notes.GetContactNotepad(f.ctx, c.ID)
+	require.NoError(t, err)
+	require.NotNil(t, notepad)
+	assert.Equal(t, empty.ID, notepad.ID)
+	assert.Equal(t, "", notepad.Body)
+}

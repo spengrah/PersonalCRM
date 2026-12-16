@@ -117,8 +117,8 @@ func AssertionStateOf(a *repository.Assertion) AssertionState {
 		Status:     a.Status,
 		Confidence: a.Confidence,
 		TrustTier:  a.TrustTier,
-		ValidFrom:  utcPtr(a.ValidFrom),
-		ValidTo:    utcPtr(a.ValidTo),
+		ValidFrom:  UTCPtr(a.ValidFrom),
+		ValidTo:    UTCPtr(a.ValidTo),
 	}
 }
 
@@ -1140,7 +1140,7 @@ func reaffirmedWindow(stints []*repository.Assertion, from, to *time.Time) (wide
 			continue
 		}
 		if widenedTo == nil || st.ValidTo.Before(*widenedTo) {
-			widenedTo = utcPtr(st.ValidTo)
+			widenedTo = UTCPtr(st.ValidTo)
 			capSource = st
 		}
 	}
@@ -1186,9 +1186,9 @@ func (s *AssertService) insertNewAndEmit(ctx context.Context, tx pgx.Tx, predica
 // now)); newValidTo is the new row's valid_to (nil = open).
 func (s *AssertService) findOverlappingAccepted(ctx context.Context, tx pgx.Tx, predicate *repository.Predicate, canonKey string, canonSubject uuid.UUID, canonObject *uuid.UUID, effectiveFrom time.Time, newValidTo *time.Time) ([]repository.Assertion, error) {
 	if predicate.Symmetric && canonObject != nil {
-		return s.assertionRepo.FindAcceptedForSlotSymmetricTx(ctx, tx, canonKey, canonSubject, *canonObject, effectiveFrom, utcPtr(newValidTo))
+		return s.assertionRepo.FindAcceptedForSlotSymmetricTx(ctx, tx, canonKey, canonSubject, *canonObject, effectiveFrom, UTCPtr(newValidTo))
 	}
-	return s.assertionRepo.FindAcceptedForSlotTx(ctx, tx, canonSubject, canonKey, effectiveFrom, utcPtr(newValidTo))
+	return s.assertionRepo.FindAcceptedForSlotTx(ctx, tx, canonSubject, canonKey, effectiveFrom, UTCPtr(newValidTo))
 }
 
 // normalizedPayload returns the normalized value form for the new request: the
@@ -1530,7 +1530,7 @@ func (s *AssertService) closeConflicts(ctx context.Context, tx pgx.Tx, conflicts
 // zero-length window — both violate the valid_range CHECK. It is terminal regardless.
 func closeBoundary(prior *repository.Assertion, effectiveFrom time.Time) *time.Time {
 	if prior.ValidFrom != nil && !effectiveFrom.After(*prior.ValidFrom) {
-		return utcPtr(prior.ValidTo)
+		return UTCPtr(prior.ValidTo)
 	}
 	ef := effectiveFrom
 	return &ef
@@ -1719,8 +1719,8 @@ func (s *AssertService) insertAssertionWithRecover(ctx context.Context, tx pgx.T
 		params.ValueBool = req.ValueBool
 	}
 	// valid_from is set ONLY from content evidence (never defaulted to now).
-	params.ValidFrom = utcPtr(req.ValidFrom)
-	params.ValidTo = utcPtr(req.ValidTo)
+	params.ValidFrom = UTCPtr(req.ValidFrom)
+	params.ValidTo = UTCPtr(req.ValidTo)
 
 	sp, err := tx.Begin(ctx) // nested savepoint
 	if err != nil {
@@ -2484,7 +2484,7 @@ func (s *AssertService) widenMergedSurvivor(ctx context.Context, tx pgx.Tx, plan
 		widenedTo = maxEnd(widenedTo, other.ValidTo)
 		if other.SupersededBy != nil && other.ValidTo != nil {
 			if pendingBound == nil || other.ValidTo.Before(*pendingBound) {
-				pendingBound = utcPtr(other.ValidTo)
+				pendingBound = UTCPtr(other.ValidTo)
 				pendingSuccessor = other.SupersededBy
 			}
 		}
@@ -2651,7 +2651,7 @@ func (s *AssertService) closeSelfLoop(ctx context.Context, tx pgx.Tx, row *repos
 	// open-at-now (valid_to nil or > now) is closed AT now.
 	openAtNow := (row.ValidFrom == nil || row.ValidFrom.Before(now)) &&
 		(row.ValidTo == nil || row.ValidTo.After(now))
-	validTo := utcPtr(row.ValidTo)
+	validTo := UTCPtr(row.ValidTo)
 	if openAtNow {
 		validTo = &now
 	}
@@ -3002,8 +3002,9 @@ func now() time.Time { return accelerated.GetCurrentTime().UTC() }
 // Small value helpers.
 // --------------------------------------------------------------------------
 
-// utcPtr normalizes a nullable time to UTC (nil stays nil).
-func utcPtr(t *time.Time) *time.Time {
+// UTCPtr normalizes a nullable time to UTC (nil stays nil): the one
+// conversion every projection of a stored time a change row compares uses.
+func UTCPtr(t *time.Time) *time.Time {
 	if t == nil {
 		return nil
 	}
@@ -3018,24 +3019,24 @@ func minStart(a, b *time.Time) *time.Time {
 		return nil
 	}
 	if a.Before(*b) {
-		return utcPtr(a)
+		return UTCPtr(a)
 	}
-	return utcPtr(b)
+	return UTCPtr(b)
 }
 
 // minEnd returns the EARLIER of two valid_to bounds; nil = open (+inf), which is
 // the maximum, so a nil side loses (the other, finite side wins). Two nils → nil.
 func minEnd(a, b *time.Time) *time.Time {
 	if a == nil {
-		return utcPtr(b)
+		return UTCPtr(b)
 	}
 	if b == nil {
-		return utcPtr(a)
+		return UTCPtr(a)
 	}
 	if a.Before(*b) {
-		return utcPtr(a)
+		return UTCPtr(a)
 	}
-	return utcPtr(b)
+	return UTCPtr(b)
 }
 
 // maxEnd returns the later of two valid_to bounds; nil = open (+inf), which is the
@@ -3045,9 +3046,9 @@ func maxEnd(a, b *time.Time) *time.Time {
 		return nil
 	}
 	if a.After(*b) {
-		return utcPtr(a)
+		return UTCPtr(a)
 	}
-	return utcPtr(b)
+	return UTCPtr(b)
 }
 
 // producerRank ranks producer kinds for trust_tier (user strongest). The

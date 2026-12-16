@@ -7,6 +7,7 @@ package mcpinteractions
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -175,12 +176,31 @@ func logInteraction(log Logger) func(context.Context, mcp.WriteEnv, logInput) (l
 		case err != nil:
 			return logged{}, err
 		}
+		contacts := repository.NewContactRepository(db.New(env.Tx))
+		before, err := contacts.GetContact(ctx, in.ContactID)
+		if errors.Is(err, db.ErrNotFound) {
+			return logged{}, mcpcontacts.ErrContactNotFound
+		}
+		if err != nil {
+			return logged{}, err
+		}
 		row, err := log.RunTx(ctx, env.Tx, in.ContactID, entry.Direction, entry.OccurredAt, entry.Description, mcp.SourceRef(env.CallID))
 		if errors.Is(err, db.ErrNotFound) {
 			return logged{}, mcpcontacts.ErrContactNotFound
 		}
 		if err != nil {
 			return logged{}, err
+		}
+		after, err := contacts.GetContact(ctx, in.ContactID)
+		if err != nil {
+			return logged{}, err
+		}
+		// The clock the interaction moved is recorded before the interaction,
+		// so a revert removes the interaction first and then sets the clock
+		// back, and a later operation of the same batch is compared with the
+		// clock this one left.
+		if previous, current := service.ContactClockOf(before), service.ContactClockOf(after); !reflect.DeepEqual(previous, current) {
+			env.Record(mcp.Change{Entity: mcp.EntityContact, EntityID: in.ContactID, Field: mcp.FieldContactClock, Previous: previous, Current: current})
 		}
 		env.Record(mcp.Change{Entity: mcp.EntityInteraction, EntityID: row.ID, Field: mcp.FieldRow, Current: mcp.InteractionRowOf(row)})
 		return logged{ID: row.ID, ContactID: row.ContactID, OccurredAt: row.OccurredAt, Direction: row.Direction, Description: row.Description}, nil

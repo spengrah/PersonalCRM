@@ -512,7 +512,7 @@ behaviors:
       - key: reviewed
         text: an acceptance through review_proposal also records the accepted proposal, whom it is about and its state, before and after, with field reviewed
       - key: clock
-        text: a cadence change also records the contact's clock — the due date and the skip state — before and after, with field clock, when the cadence writer changed it
+        text: a cadence change, and a logged interaction that moved the contact's clock, also record the clock — the due date, the skip state and the awaiting-reply window — before and after, with field clock, before the cadence or interaction row; a cadence change records it whenever the cadence changed, even when the due date did not
       - key: creations-recorded-flag
         text: each call row says whether its change rows record the rows the call created; a row written before they did says they do not
     provenance: [MCP server design (2026-12-13), revert_call plan (2026-12-15)]
@@ -673,9 +673,9 @@ behaviors:
       - key: values-restored
         text: each value the call changed returns to its value before the call, an empty or unset value included
       - key: clock-restored
-        text: a cadence change's clock returns to its due date and skip state before the call through the cadence writer, after the cadence is set back, so a restored skip can be undone as the GUI's own can
+        text: a clock the call moved returns to its due date and skip state before the call through the cadence writer, after the cadence is set back or the interaction removed, so a restored skip can be undone as the GUI's own can
       - key: created-rows-removed
-        text: each row the call created is removed as the GUI removes it, through the services the GUI's routes use — a contact soft-deleted, a contact method removed, a household deleted, an added note deleted, a notepad the call created deleted as an empty save deletes it, a holiday card row the call created deleted once its values are back, so the household leaves that year's list, and an interaction's participation removed as did not happen
+        text: each row the call created is removed as the GUI removes it, through the services the GUI's routes use — a contact soft-deleted, a contact method removed, a household deleted, an added note deleted, a notepad the call created deleted as an empty save deletes it, while an empty notepad that existed before the call is kept, a holiday card row the call created deleted once its values are back, so the household leaves that year's list, and an interaction's participation removed as did not happen
       - key: facts-ended
         text: an assertion the call created is retracted when accepted and rejected when proposed, and a proposal the call accepted is retracted; one the call itself ended, as when a later operation of one batch superseded it, is left ended; no assertion is deleted, and a knowledge entity the call created is left in place
       - key: batch-whole
@@ -698,7 +698,7 @@ behaviors:
     when: it calls revert_call
     then:
       - key: changed-since-refused
-        text: if any row or value the call changed or created holds something other than what the call left there, whoever changed it, the revert is refused as a tool error naming each such row, and nothing changes
+        text: if any row or value the call changed or created holds something other than what the call left there, whoever changed it, the revert is refused as a tool error naming each such row, and nothing changes; so is a value that can no longer be restored, such as a method's earlier value that its type no longer admits or that another method of the contact holds since
       - key: created-row-holdings-refused
         text: a contact the call created that has since gained methods, notes, interactions, a household or facts, or a household the call created that has since gained members or any holiday card row, is not removed, and the revert is refused
       - key: unknown-or-other-agent-refused

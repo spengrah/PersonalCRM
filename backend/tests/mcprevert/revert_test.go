@@ -647,6 +647,41 @@ func TestRevertOfAProposalReview(t *testing.T) {
 		assert.Equal(t, repository.AssertionStatusAccepted, status(t, proposal.ID), "nothing was reverted")
 	})
 
+	t.Run("an acceptance the store merged into an existing fact", func(t *testing.T) {
+		// spec: MCP-042.existing-facts-refused
+		other := f.seed(t)
+		value := "Architect"
+		locator := func() []service.ProvenanceLocator {
+			return []service.ProvenanceLocator{{SourceKind: repository.SourceKindUser, SourceID: "user:" + uuid.NewString(), ProducerKind: repository.ProducerKindUser}}
+		}
+		since2020 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		survivor, err := f.deps.Assert.Assert(f.ctx, service.AssertRequest{
+			SubjectNodeID: other.ID, PredicateKey: "job_title", ValueText: &value, ValidFrom: &since2020, Confidence: 90, Locators: locator(),
+		})
+		require.NoError(t, err)
+		require.Equal(t, repository.AssertionStatusAccepted, survivor.Status)
+		since2021 := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
+		proposal, err := f.deps.Assert.Assert(f.ctx, service.AssertRequest{
+			SubjectNodeID: other.ID, PredicateKey: "job_title", ValueText: &value, ValidFrom: &since2021, Confidence: 90, ForceConfirm: true, Locators: locator(),
+		})
+		require.NoError(t, err)
+		require.Equal(t, repository.AssertionStatusProposed, proposal.Status)
+		var out struct {
+			Results []struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"results"`
+		}
+		call := f.write(t, "batch", `"operations":[
+			{"tool":"review_proposal","arguments":{"proposal_id":"`+proposal.ID.String()+`","accept":true,"replaces":[]}},
+			{"tool":"add_note","arguments":{"contact_id":"`+other.ID.String()+`","text":"Promoted."}}
+		]`, &out)
+		require.Equal(t, repository.AssertionStatusSuperseded, status(t, proposal.ID), "the acceptance merged the proposal into the existing fact")
+		message := f.refused(t, call)
+		assert.Contains(t, message, "existed before it")
+		_, err = f.deps.Notes.GetNote(f.ctx, out.Results[1].ID)
+		assert.NoError(t, err, "nothing was reverted")
+	})
+
 	t.Run("a proposal the call created", func(t *testing.T) {
 		// An agent with crm:write lands its facts accepted (MCP-040), so the
 		// reverser is given a creation change row for a real proposal.
@@ -670,5 +705,54 @@ func TestRevertOfAProposalReview(t *testing.T) {
 		assert.Equal(t, repository.AssertionStatusRejected, status(t, id))
 		require.Len(t, recorded, 1)
 		assert.Equal(t, mcp.FieldAssertionState, recorded[0].Field)
+	})
+}
+
+// TestRevertOfAMethodChangedSince observes that a method value change is not
+// restored onto a method that changed since in a way the earlier value no
+// longer fits, and that the refusal names the method.
+func TestRevertOfAMethodChangedSince(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	add := func(t *testing.T, contactID uuid.UUID, kind, value string) uuid.UUID {
+		t.Helper()
+		var out struct {
+			Method struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"method"`
+		}
+		f.write(t, "add_contact_method", `"contact_id":"`+contactID.String()+`","type":"`+kind+`","value":"`+value+`"`, &out)
+		return out.Method.ID
+	}
+	unique := func() string { return uuid.NewString()[:8] }
+
+	t.Run("its type changed", func(t *testing.T) {
+		// spec: MCP-042.changed-since-refused
+		c := f.seed(t)
+		handle := "@handle" + unique()
+		id := add(t, c.ID, "telegram", handle)
+		email := "handle-" + unique() + "@example.com"
+		call := f.write(t, "update_contact_method", `"contact_id":"`+c.ID.String()+`","method_id":"`+id.String()+`","value":"`+email+`"`, &struct{}{})
+		_, err := f.deps.Contacts.Methods.ApplyOperations(f.ctx, c.ID, []service.ContactMethodOperation{
+			{Op: service.MethodOpUpdate, MethodID: &id, Type: "email", Value: email},
+		})
+		require.NoError(t, err)
+		message := f.refused(t, call)
+		assert.Contains(t, message, "contact method "+id.String()+" is now of type email")
+	})
+
+	t.Run("another method holds its earlier value", func(t *testing.T) {
+		// spec: MCP-042.changed-since-refused
+		c := f.seed(t)
+		first := "first-" + unique() + "@example.com"
+		id := add(t, c.ID, "email", first)
+		call := f.write(t, "update_contact_method", `"contact_id":"`+c.ID.String()+`","method_id":"`+id.String()+`","value":"second-`+unique()+`@example.com"`, &struct{}{})
+		_, err := f.deps.Contacts.Methods.ApplyOperations(f.ctx, c.ID, []service.ContactMethodOperation{
+			{Op: service.MethodOpAdd, Type: "email", Value: first},
+		})
+		require.NoError(t, err)
+		message := f.refused(t, call)
+		assert.Contains(t, message, "contact method "+id.String()+" cannot be restored")
+		assert.Contains(t, message, "duplicate")
 	})
 }

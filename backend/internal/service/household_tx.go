@@ -443,31 +443,49 @@ func patchCardTx(ctx context.Context, repo *repository.HouseholdRepository, hous
 		CardCreated: cardCreated,
 		Card:        CardState{Year: year, SendingChoice: after.Sending, Sending: card.Sending, Sent: card.Sent, Received: card.Received},
 	}
-	for _, field := range cardFieldNames {
-		previous, current := cardFieldValues(before)[field], cardFieldValues(after)[field]
-		if !equalBool(previous, current) {
-			w.Changes = append(w.Changes, CardChange{Field: field, Previous: previous, Current: current})
+	for _, field := range cardFields {
+		if previous, current := field.get(before), field.get(after); !equalBool(previous, current) {
+			w.Changes = append(w.Changes, CardChange{Field: field.name, Previous: previous, Current: current})
 		}
 	}
 	return w, nil
 }
 
-// cardFieldNames are the card fields a CardChange names, in the order a
-// write reports them.
-var cardFieldNames = []string{CardFieldSending, CardFieldSent, CardFieldReceived}
-
-// cardFieldValues maps each card field a CardChange names to its value in
-// card: the one mapping from card field names to columns. Sending is nil
-// when no Sending choice is stored.
-func cardFieldValues(card *db.HolidayCard) map[string]*bool {
-	return map[string]*bool{CardFieldSending: card.Sending, CardFieldSent: &card.Sent, CardFieldReceived: &card.Received}
+// cardFields are the card fields a CardChange names, in the order a write
+// reports them, each with how it is read from and written to a card row: the
+// one definition of the card's fields, which recording, reading, restoring
+// and the empty-card test all use. Sending is nil when no Sending choice is
+// stored.
+var cardFields = []struct {
+	name string
+	get  func(*db.HolidayCard) *bool
+	set  func(*db.HolidayCard, *bool)
+}{
+	{CardFieldSending, func(c *db.HolidayCard) *bool { return c.Sending }, func(c *db.HolidayCard, v *bool) { c.Sending = v }},
+	{CardFieldSent, func(c *db.HolidayCard) *bool { return &c.Sent }, func(c *db.HolidayCard, v *bool) { c.Sent = v != nil && *v }},
+	{CardFieldReceived, func(c *db.HolidayCard) *bool { return &c.Received }, func(c *db.HolidayCard, v *bool) { c.Received = v != nil && *v }},
 }
 
 // CardFieldValue is the value card stores in the named card field, and
 // whether the name is a card field.
 func CardFieldValue(card *db.HolidayCard, field string) (*bool, bool) {
-	v, ok := cardFieldValues(card)[field]
-	return v, ok
+	for _, f := range cardFields {
+		if f.name == field {
+			return f.get(card), true
+		}
+	}
+	return nil, false
+}
+
+// CardStoresNothing reports whether card stores no value: no Sending choice,
+// and neither I sent nor They sent.
+func CardStoresNothing(card *db.HolidayCard) bool {
+	for _, f := range cardFields {
+		if v := f.get(card); v != nil && *v {
+			return false
+		}
+	}
+	return card.Sending == nil
 }
 
 // RestoreCardFieldTx sets one field of the household's existing card row
@@ -481,30 +499,26 @@ func (s *HouseholdService) RestoreCardFieldTx(ctx context.Context, tx pgx.Tx, ho
 	if err != nil {
 		return nil, err
 	}
-	stored, ok := CardFieldValue(card, field)
-	if !ok {
-		return nil, fmt.Errorf("unknown holiday card field %q", field)
-	}
-	if equalBool(stored, value) {
+	for _, f := range cardFields {
+		if f.name != field {
+			continue
+		}
+		stored := f.get(card)
+		if equalBool(stored, value) {
+			return stored, nil
+		}
+		if stored != nil {
+			v := *stored
+			stored = &v
+		}
+		restored := *card
+		f.set(&restored, value)
+		if err := repo.SetCardStored(ctx, householdID, int32(year), restored.Sending, restored.Sent, restored.Received); err != nil {
+			return nil, err
+		}
 		return stored, nil
 	}
-	if stored != nil {
-		v := *stored
-		stored = &v
-	}
-	restored := *card
-	switch field {
-	case CardFieldSending:
-		restored.Sending = value
-	case CardFieldSent:
-		restored.Sent = value != nil && *value
-	case CardFieldReceived:
-		restored.Received = value != nil && *value
-	}
-	if err := repo.SetCardStored(ctx, householdID, int32(year), restored.Sending, restored.Sent, restored.Received); err != nil {
-		return nil, err
-	}
-	return stored, nil
+	return nil, fmt.Errorf("unknown holiday card field %q", field)
 }
 
 func equalBool(a, b *bool) bool {

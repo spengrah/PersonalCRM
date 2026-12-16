@@ -168,7 +168,12 @@ func refuseExistingAssertions(changes []change) error {
 			if err := json.Unmarshal(c.Current, &after); err != nil {
 				return fmt.Errorf("decode reviewed proposal %s: %w", c.EntityID, err)
 			}
-			accepted[c.EntityID] = [2]service.AssertionState{before.AssertionState, after.AssertionState}
+			// Only an acceptance that left the proposal accepted is the call's
+			// to end: one the store merged into an existing fact superseded the
+			// proposal, and its state change is refused below.
+			if before.Status == repository.AssertionStatusProposed && after.Status == repository.AssertionStatusAccepted {
+				accepted[c.EntityID] = [2]service.AssertionState{before.AssertionState, after.AssertionState}
+			}
 		}
 	}
 	for _, c := range changes {
@@ -577,6 +582,11 @@ func (r *Reverser) reverseMethod(ctx context.Context, env mcp.WriteEnv, c change
 		if err != nil || value == m.Value {
 			return err
 		}
+		// A method whose type changed since may not hold its old value: the
+		// value is checked as every caller of the method operations checks it.
+		if err := service.ValidateContactMethodValueFormat(m.Type, value); err != nil {
+			return mcp.RevertConflict([]string{fmt.Sprintf("contact method %s is now of type %s, which cannot hold its earlier value %q", m.ID, m.Type, value)})
+		}
 		op = service.ContactMethodOperation{Op: service.MethodOpUpdate, MethodID: &m.ID, Type: m.Type, Value: value}
 	case mcp.FieldMethodIsPrimary:
 		primary, err := decode[bool](c.Previous)
@@ -591,6 +601,11 @@ func (r *Reverser) reverseMethod(ctx context.Context, env mcp.WriteEnv, c change
 		return fmt.Errorf("unknown contact method field %q", c.Field)
 	}
 	_, overwrites, err := r.d.Methods.ApplyOperationsTx(ctx, env.Tx, m.ContactID, []service.ContactMethodOperation{op})
+	if errors.Is(err, service.ErrInvalidOperations) {
+		// Such as a value the call replaced that another method of the
+		// contact holds since.
+		return mcp.RevertConflict([]string{fmt.Sprintf("contact method %s cannot be restored: %s", m.ID, strings.TrimPrefix(err.Error(), service.ErrInvalidOperations.Error()+": "))})
+	}
 	if err != nil {
 		return err
 	}
@@ -744,7 +759,7 @@ func (r *Reverser) reverseCard(ctx context.Context, env mcp.WriteEnv, c change) 
 		return err
 	}
 	if c.Field == mcp.FieldRow {
-		if row.Sending != nil || row.Sent || row.Received {
+		if !service.CardStoresNothing(row) {
 			return mcp.RevertConflict([]string{fmt.Sprintf("the %d holiday card of household %s, which your write created, was set since", year, c.EntityID)})
 		}
 		if err := repository.NewHouseholdRepository(c.q).DeleteCard(ctx, c.EntityID, int32(year)); err != nil {
