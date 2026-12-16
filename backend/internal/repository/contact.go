@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
@@ -214,8 +215,8 @@ type UpdateContactRequest struct {
 }
 
 // ListContactsParams represents parameters for listing contacts. Query is an
-// optional full-text search over full_name + contact-method values; empty
-// means no search.
+// optional search over full_name + contact-method values (CON-023, CON-068);
+// blank means no search.
 type ListContactsParams struct {
 	Query          string    `json:"query,omitempty"`
 	AsOfDate       time.Time `json:"as_of_date,omitempty"`
@@ -302,7 +303,7 @@ func (r *ContactRepository) ListContacts(ctx context.Context, params ListContact
 	dbContacts, err := r.queries.ListContacts(ctx, db.ListContactsParams{
 		CadenceFilter:  params.CadenceFilter,
 		FollowupFilter: params.FollowupFilter,
-		SearchQuery:    nilIfEmpty(params.Query),
+		SearchQuery:    searchQuery(params.Query),
 		SortField:      params.Sort,
 		SortOrder:      params.Order,
 		PageOffset:     params.Offset,
@@ -515,9 +516,17 @@ func (r *ContactRepository) CountContacts(ctx context.Context, params ListContac
 	return r.queries.CountContacts(ctx, db.CountContactsParams{
 		CadenceFilter:  params.CadenceFilter,
 		FollowupFilter: params.FollowupFilter,
-		SearchQuery:    nilIfEmpty(params.Query),
+		SearchQuery:    searchQuery(params.Query),
 		AsOfDate:       asOfDate(params.AsOfDate),
 	})
+}
+
+// searchQuery is the contact-list queries' search_query: the term without
+// surrounding whitespace, or nil (no search) when nothing else remains. The
+// substring match takes the term whole, so a blank term would match every
+// contact whose name or method value holds a space.
+func searchQuery(term string) *string {
+	return nilIfEmpty(strings.TrimSpace(term))
 }
 
 func asOfDate(t time.Time) time.Time {
@@ -543,7 +552,7 @@ func (r *ContactRepository) ListContactIDs(ctx context.Context, params ListConta
 	dbIDs, err := r.queries.ListContactIDs(ctx, db.ListContactIDsParams{
 		CadenceFilter:  params.CadenceFilter,
 		FollowupFilter: params.FollowupFilter,
-		SearchQuery:    nilIfEmpty(params.Search),
+		SearchQuery:    searchQuery(params.Search),
 		SortField:      params.Sort,
 		SortOrder:      params.Order,
 		AsOfDate:       asOfDate(params.AsOfDate),

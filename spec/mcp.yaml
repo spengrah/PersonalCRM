@@ -130,7 +130,7 @@ behaviors:
     when: it calls search_contacts or get_contact
     then:
       - key: search-ranked
-        text: search_contacts matches names and method values with the GUI's ranking (CON-023) and returns, per contact, its id, name, primary method, location and last-contacted date
+        text: search_contacts matches names and method values with the GUI's matching and ranking (CON-023, CON-068) and returns, per contact, its id, name, primary method, location and last-contacted date
       - key: profile-fields
         text: get_contact returns name, methods, cadence, contact-by, last contacted, location, birthday, how met, and household with mailing address
       - key: profile-only

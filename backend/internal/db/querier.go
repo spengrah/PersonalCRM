@@ -1547,7 +1547,12 @@ type Querier interface {
 	// Regenerate with `make contact-queries`; CI fails on drift.
 	// Unified contact listing (one WHERE + ORDER BY shape shared by the rows,
 	// IDs, and count queries below — keep the three in lockstep):
-	//   search_query: NULL = no search; else full-text over full_name + method values
+	//   search_query: NULL = no search; else a contact matches by full-text or by
+	//     case-insensitive substring of its full name or a method value; only when
+	//     no contact that is not deleted matches either way, it matches by typo
+	//     (typo_distance).
+	//     The cadence and followup filters narrow the result but do not choose
+	//     the tier.
 	//   cadence_filter: '' = no filter, 'has_cadence' = non-empty cadence,
 	//     'no_cadence' = NULL or empty string (defensive; CHECK constraint prevents empty strings)
 	//   followup_filter: '' = no filter, 'has_followup' = awaiting reply as of as_of_date, 'no_followup' = not awaiting reply
