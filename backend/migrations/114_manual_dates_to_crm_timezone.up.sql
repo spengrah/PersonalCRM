@@ -26,13 +26,14 @@
 -- writer only moves a column forward. A column the move can change is one at
 -- or after a moved interaction's old time and before its new time. A task's
 -- synced_last_contacted and synced_last_outreach_at that held a changed
--- column's old value take its new value, so the Todoist sync does not read
--- the move as a new contact. contact_by, awaiting_reply_until and follow-up
--- due dates are kept: they are dates, the moved time has the same date in the
--- new zone that the old time had in UTC, and the delete recompute's override
--- guard reads a contact_by written in UTC as derived (CAD-010). A later
--- recompute adds the cadence's hours to the new time, so an interval that
--- spans the autumn clock change then gives a date one day earlier (CAD-002).
+-- column's old value, to the second, take its new value, so the Todoist sync
+-- does not read the move as a new contact. contact_by, awaiting_reply_until
+-- and follow-up due dates are kept: they are dates, the moved time has the
+-- same date in the new zone that the old time had in UTC, and the delete
+-- recompute's override guard reads a contact_by written in UTC as derived
+-- (CAD-010). A later recompute adds the cadence's hours to the new time, so
+-- an interval that spans the autumn clock change then gives a date one day
+-- earlier (CAD-002).
 --
 -- Every conversion names its zone, so the result does not depend on the
 -- session TimeZone.
@@ -134,8 +135,10 @@ SET
     updated_at = NOW()
 WHERE c.id IN (SELECT contact_id FROM manual_date_column);
 
--- The sync writes these keys in RFC 3339; a value that does not parse is left
--- alone, as the sync itself ignores it.
+-- The sync writes these keys in RFC 3339, whole seconds (Format(time.RFC3339)
+-- of the column), and compares the column truncated to the second, so a key
+-- matches a column's old value at whole seconds. A value that does not parse
+-- is left alone, as the sync itself ignores it.
 WITH synced AS (
     SELECT
         t.id,
@@ -155,9 +158,11 @@ WITH synced AS (
         )) AS keys
     FROM synced y
     LEFT JOIN manual_date_column lc
-      ON lc.contact_id = y.contact_id AND lc.name = 'last_contacted' AND lc.old_value = y.last_contacted
+      ON lc.contact_id = y.contact_id AND lc.name = 'last_contacted'
+     AND lc.old_value >= y.last_contacted AND lc.old_value < y.last_contacted + interval '1 second'
     LEFT JOIN manual_date_column lo
-      ON lo.contact_id = y.contact_id AND lo.name = 'last_outreach_at' AND lo.old_value = y.last_outreach_at
+      ON lo.contact_id = y.contact_id AND lo.name = 'last_outreach_at'
+     AND lo.old_value >= y.last_outreach_at AND lo.old_value < y.last_outreach_at + interval '1 second'
     WHERE lc.new_value IS NOT NULL OR lo.new_value IS NOT NULL
 )
 UPDATE contact_task t
