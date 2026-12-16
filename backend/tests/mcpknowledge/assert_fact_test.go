@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"personal-crm/backend/internal/mcpknowledge"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
@@ -251,57 +252,100 @@ func TestAssertFactProvenance(t *testing.T) {
 		}
 	})
 
+	curated, err := repository.NewPredicateRepository(f.h.Database().Queries).ListCurated(f.ctx)
+	require.NoError(t, err)
 	// landsAccepted requires the result and the stored assertion to be
-	// accepted, and list_facts to list it.
-	landsAccepted := func(t *testing.T, contact uuid.UUID, got asserted) {
+	// accepted, list_facts to list it, and the stored assertion to be the
+	// fact the call stated: about contact, of predicate or its inverse, with
+	// object as its other end or value as its text.
+	landsAccepted := func(t *testing.T, contact uuid.UUID, got asserted, p *repository.Predicate, object *uuid.UUID, value string) {
 		t.Helper()
 		assert.Equal(t, repository.AssertionStatusAccepted, got.Status)
-		assert.Equal(t, repository.AssertionStatusAccepted, f.status(t, got.ID))
 		assert.Contains(t, ids(f.facts(t, contact, `"limit":25`).Items), got.ID)
+		a, err := assertions.GetAssertion(f.ctx, got.ID)
+		require.NoError(t, err)
+		assert.Equal(t, repository.AssertionStatusAccepted, a.Status)
+		if object == nil {
+			assert.Equal(t, p.Key, a.PredicateKey)
+			assert.Equal(t, contact, a.SubjectNodeID)
+			require.NotNil(t, a.ValueText)
+			assert.Equal(t, value, *a.ValueText)
+			return
+		}
+		keys := []string{p.Key}
+		if p.InversePredicate != nil {
+			keys = append(keys, *p.InversePredicate)
+		}
+		assert.Contains(t, keys, a.PredicateKey)
+		require.NotNil(t, a.ObjectNodeID)
+		assert.ElementsMatch(t, []uuid.UUID{contact, *object}, []uuid.UUID{a.SubjectNodeID, *a.ObjectNodeID})
+	}
+	// stated is a fact of predicate p about a new contact, as assert_fact's
+	// fields: a person edge to another new contact, or a text value.
+	stated := func(t *testing.T, p *repository.Predicate) (fields string, object *uuid.UUID, value string) {
+		t.Helper()
+		switch {
+		case p.Kind == repository.PredicateKindEdge && *p.ObjectType == repository.NodeTypePerson:
+			other := f.seed(t)
+			return `"predicate":"` + p.Key + `","object_contact_id":"` + other.String() + `"`, &other, ""
+		case p.Kind == repository.PredicateKindFact && *p.ValueType == repository.PredicateValueTypeText:
+			value = "stated " + p.Key
+			return `"predicate":"` + p.Key + `","value":"` + value + `"`, nil, value
+		}
+		t.Fatalf("no fields for %s, a %s", p.Key, p.Kind)
+		return "", nil, ""
 	}
 
 	t.Run("an auto-apply predicate lands accepted", func(t *testing.T) {
 		// spec: MCP-040.lands-accepted
 		t.Parallel()
 		c := f.seed(t)
-		landsAccepted(t, c, f.assertFact(t, c, `"predicate":"preference","value":"tea"`))
+		landsAccepted(t, c, f.assertFact(t, c, `"predicate":"preference","value":"tea"`), &repository.Predicate{Key: "preference"}, nil, "tea")
 	})
 
-	// partner_of and health_condition are always-confirm in the catalog, so
-	// these subtests fail if assert_fact lands by the catalog's policy.
-	for _, predicate := range []string{"partner_of", "health_condition"} {
-		p, err := repository.NewPredicateRepository(f.h.Database().Queries).GetPredicate(f.ctx, predicate)
-		require.NoError(t, err)
-		require.Equal(t, repository.PredicateReviewAlwaysConfirm, p.DefaultReviewPolicy, predicate)
+	// Every predicate assert_fact offers whose catalog review policy is
+	// always-confirm lands accepted, so these subtests fail if assert_fact
+	// lands by the catalog's policy.
+	var alwaysConfirm []repository.Predicate
+	for _, p := range curated {
+		if mcpknowledge.Offered(&p) && p.DefaultReviewPolicy == repository.PredicateReviewAlwaysConfirm {
+			alwaysConfirm = append(alwaysConfirm, p)
+		}
+	}
+	var keys []string
+	for _, p := range alwaysConfirm {
+		keys = append(keys, p.Key)
+	}
+	require.Subset(t, keys, []string{"partner_of", "parent_of", "child_of", "sibling_of", "health_condition"})
+	for _, p := range alwaysConfirm {
+		t.Run(p.Key+" lands accepted", func(t *testing.T) {
+			// spec: MCP-040.lands-accepted
+			t.Parallel()
+			c := f.seed(t)
+			fields, object, value := stated(t, &p)
+			landsAccepted(t, c, f.assertFact(t, c, fields), &p, object, value)
+		})
 	}
 
-	t.Run("partner_of lands accepted", func(t *testing.T) {
+	t.Run("always-confirm predicates in a batch land accepted", func(t *testing.T) {
 		// spec: MCP-040.lands-accepted
 		t.Parallel()
 		c := f.seed(t)
-		landsAccepted(t, c, f.assertFact(t, c, `"predicate":"partner_of","object_contact_id":"`+f.seed(t).String()+`"`))
-	})
-
-	t.Run("health_condition lands accepted", func(t *testing.T) {
-		// spec: MCP-040.lands-accepted
-		t.Parallel()
-		c := f.seed(t)
-		landsAccepted(t, c, f.assertFact(t, c, `"predicate":"health_condition","value":"asthma"`))
-	})
-
-	t.Run("an always-confirm predicate in a batch lands accepted", func(t *testing.T) {
-		// spec: MCP-040.lands-accepted
-		t.Parallel()
-		c := f.seed(t)
+		operations := make([]string, len(alwaysConfirm))
+		objects := make([]*uuid.UUID, len(alwaysConfirm))
+		values := make([]string, len(alwaysConfirm))
+		for i := range alwaysConfirm {
+			var fields string
+			fields, objects[i], values[i] = stated(t, &alwaysConfirm[i])
+			operations[i] = `{"tool":"assert_fact","arguments":{"contact_id":"` + c.String() + `",` + fields + `}}`
+		}
 		var out struct {
 			Results []asserted `json:"results"`
 		}
-		f.ok(t, "batch", `{"intent":"record what Spencer learned","request_id":"`+uuid.NewString()+`","operations":[`+
-			`{"tool":"assert_fact","arguments":{"contact_id":"`+c.String()+`","predicate":"partner_of","object_contact_id":"`+f.seed(t).String()+`"}},`+
-			`{"tool":"assert_fact","arguments":{"contact_id":"`+c.String()+`","predicate":"health_condition","value":"asthma"}}]}`, &out)
-		require.Len(t, out.Results, 2)
-		for _, got := range out.Results {
-			landsAccepted(t, c, got)
+		f.ok(t, "batch", `{"intent":"record facts","request_id":"`+uuid.NewString()+`","operations":[`+strings.Join(operations, ",")+`]}`, &out)
+		require.Len(t, out.Results, len(alwaysConfirm))
+		for i, got := range out.Results {
+			landsAccepted(t, c, got, &alwaysConfirm[i], objects[i], values[i])
 		}
 	})
 

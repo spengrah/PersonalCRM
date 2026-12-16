@@ -310,7 +310,7 @@ behaviors:
       - key: lands-accepted
         text: the assertion lands accepted whatever the predicate's catalog review policy, always-confirm predicates such as partner_of and health_condition included, because the agent may review proposals itself (KNW-096); the result reports its status, and the tool exposes no ForceConfirm
       - key: pending-proposal-accepted
-        text: a fact equal to a pending proposal accepts that proposal, and the call records its change from proposed to accepted (MCP-027)
+        text: a fact equal to a pending proposal lands accepted through it, accepting the proposal or, when an accepted assertion already holds the same value, absorbing the proposal into it (KNW-014); the call records each assertion it changed, the proposal included (MCP-027)
       - key: long-text-refused
         text: a text value or a label of up to 500 characters is stored whole; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
     provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx, AssertRequest.WriterReviews]
@@ -448,7 +448,7 @@ behaviors:
       - key: facts-no-displace
         text: facts are asserted with NoDisplace (KNW-093), so a fact that would displace lands proposed
       - key: facts-catalog-landing
-        text: facts land as the predicate's catalog review policy decides, so an always-confirm fact such as health_condition lands proposed, unlike the same fact from assert_fact (MCP-040.lands-accepted)
+        text: a fact that displaces nothing lands as the predicate's catalog review policy decides, so a new always-confirm fact such as health_condition lands proposed, unlike the same fact from assert_fact (MCP-040.lands-accepted)
       - key: note-inserted
         text: the note, when given, is inserted in category note
       - key: one-transaction

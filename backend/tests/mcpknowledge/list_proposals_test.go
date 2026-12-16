@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
+	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/repository"
 
 	"github.com/google/uuid"
@@ -81,18 +82,18 @@ func TestListProposals(t *testing.T) {
 		gone, err := f.h.ContactService().GetContact(f.ctx, deleted)
 		require.NoError(t, err)
 		require.NoError(t, f.h.ContactService().DeleteContact(f.ctx, deleted))
-		proposal := f.propose(t, edge(a, "partner_of", c, userLocator()))
+		proposal := f.proposeEdge(t, a, "partner_of", c)
 
 		result, isError := f.call(t, "list_proposals", `{"intent":"review what is pending","limit":25,"contact_id":"`+a.String()+`"}`)
 		require.False(t, isError, result)
 		assertNotNamed(t, result, deleted, gone.FullName)
-		got := f.proposalAbout(t, a, proposal.ID)
+		got := f.proposalAbout(t, a, proposal)
 		require.Len(t, got.Replaces, 1, "the edge an acceptance supersedes is listed")
 		assert.Equal(t, current.ID, got.Replaces[0].ID)
 		assert.Nil(t, got.Replaces[0].Object)
 
 		var accepted asserted
-		f.ok(t, "review_proposal", reviewArgs(proposal.ID, `"accept":true,`+replaces(current.ID)), &accepted)
+		f.ok(t, "review_proposal", reviewArgs(proposal, `"accept":true,`+replaces(current.ID)), &accepted)
 		assert.Equal(t, repository.AssertionStatusAccepted, accepted.Status)
 		assert.Equal(t, repository.AssertionStatusSuperseded, f.status(t, current.ID))
 	})
@@ -111,9 +112,9 @@ func TestListProposals(t *testing.T) {
 		c, partner, partnersPartner := f.seed(t), f.seed(t), f.seed(t)
 		current := f.assertFact(t, partner, `"predicate":"partner_of","object_contact_id":"`+partnersPartner.String()+`"`)
 		require.Equal(t, repository.AssertionStatusAccepted, current.Status)
-		proposal := f.propose(t, edge(c, "partner_of", partner, userLocator()))
+		proposal := f.proposeEdge(t, c, "partner_of", partner)
 
-		got := f.proposalAbout(t, c, proposal.ID)
+		got := f.proposalAbout(t, c, proposal)
 		assert.Equal(t, c, got.ContactID)
 		assert.Equal(t, "partner_of", got.Predicate)
 		assert.Equal(t, &partner, got.Object.ContactID, "the proposal names the other end as its object")
@@ -142,12 +143,12 @@ func TestListProposals(t *testing.T) {
 			gone, err := f.h.ContactService().GetContact(f.ctx, deleted)
 			require.NoError(t, err)
 			require.NoError(t, f.h.ContactService().DeleteContact(f.ctx, deleted))
-			proposal := f.propose(t, edge(c, "partner_of", partner, userLocator()))
+			proposal := f.proposeEdge(t, c, "partner_of", partner)
 
 			result, isError := f.call(t, "list_proposals", `{"intent":"review what is pending","limit":25,"contact_id":"`+c.String()+`"}`)
 			require.False(t, isError, result)
 			assertNotNamed(t, result, deleted, gone.FullName)
-			got := f.proposalAbout(t, c, proposal.ID)
+			got := f.proposalAbout(t, c, proposal)
 			assert.Equal(t, &partner, got.Object.ContactID, "the proposal names the proposed partner as its object")
 			require.Len(t, got.Replaces, 1)
 			replaced := got.Replaces[0]
@@ -175,7 +176,9 @@ func TestListProposals(t *testing.T) {
 		t.Parallel()
 		c := f.seed(t)
 		// A research call's fact that awaits review names its call (MCP-024).
-		call := "mcp:" + uuid.NewString()
+		// Only the call's id joins the proposal to the notes, so the call
+		// itself is not stored.
+		call := uuid.New()
 		proposal := f.propose(t, text(c, "health_condition", "asthma", agentLocator(call)))
 
 		// The call wrote four notes, a minute apart; the newest three are
@@ -184,7 +187,7 @@ func TestListProposals(t *testing.T) {
 		notes := make([]uuid.UUID, 4)
 		for i := range notes {
 			// A note an MCP call writes names it as mcp:<call id> (MCP-016).
-			id, err := f.reads.TestInsertCallNote(f.ctx, c, fmt.Sprintf("evidence %d", i), call, start.Add(time.Duration(i)*time.Minute))
+			id, err := f.reads.TestInsertCallNote(f.ctx, c, fmt.Sprintf("evidence %d", i), mcp.SourceRef(call), start.Add(time.Duration(i)*time.Minute))
 			require.NoError(t, err)
 			notes[i] = id
 		}

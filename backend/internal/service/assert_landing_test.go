@@ -12,6 +12,8 @@ import (
 // review policy and the request: a writer that reviews proposals lands an
 // always-confirm predicate accepted, ForceConfirm still lands it proposed,
 // and a judgment predicate lands by its catalog row alone.
+//
+// spec: KNW-096.auto-lands-accepted, KNW-096.always-confirm-lands-proposed, KNW-096.reviewing-writer-lands-accepted, KNW-096.force-confirm-proposed, KNW-096.judgment-by-catalog
 func TestLandsAccepted(t *testing.T) {
 	t.Parallel()
 	threshold := int16(50)
@@ -37,7 +39,6 @@ func TestLandsAccepted(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// spec: KNW-096.auto-lands-accepted, KNW-096.always-confirm-lands-proposed, KNW-096.reviewing-writer-lands-accepted, KNW-096.force-confirm-proposed, KNW-096.judgment-by-catalog
 			t.Parallel()
 			assert.Equal(t, tc.want, landsAccepted(tc.predicate, &tc.req))
 		})

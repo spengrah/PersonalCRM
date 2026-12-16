@@ -85,7 +85,8 @@ type AssertRequest struct {
 	// an MCP agent holding crm:write. Its write of a predicate whose review
 	// policy is always-confirm lands accepted, since a proposal would await
 	// only the writer's own review. It does not change a judgment predicate's
-	// landing, and ForceConfirm and NoDisplace still land a write proposed.
+	// landing; ForceConfirm still lands a write proposed, and NoDisplace a
+	// write that would displace.
 	WriterReviews bool
 
 	// KnowledgeFromOverride preserves historical knowledge-time for a backfill /
