@@ -1,4 +1,4 @@
 -- 114 moved data and changed no schema, so there is nothing to reverse. Moving
 -- the interactions back is not possible: after 114 a date-only manual
--- interaction is stored at 00:00 America/Chicago, the same time 114 gave a
--- moved one, so the moved rows cannot be told apart.
+-- interaction is stored at 00:00 in the CRM's timezone, the same time 114 gave
+-- a moved one, so the moved rows cannot be told apart.
