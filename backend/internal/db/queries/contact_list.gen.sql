@@ -30,11 +30,11 @@ WHERE c.deleted_at IS NULL
            AND (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
     FROM (SELECT (SELECT min(d.dist)
                   FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
-                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        FROM unnest(regexp_split_to_array(lower(c.full_name), '[[:space:][:punct:]]+')) AS nw(word)
                         WHERE nw.word <> '') d
                   WHERE d.dist <= t.max_dist) AS best
           FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
-                FROM regexp_split_to_table(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+') AS tword(word)
+                FROM unnest(regexp_split_to_array(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+')) AS tword(word)
                 WHERE tword.word <> '') t) tw) IS NOT NULL))
 ORDER BY
   -- Relevance order applies only when searching without an explicit sort.
@@ -50,11 +50,11 @@ ORDER BY
   CASE WHEN sqlc.narg(search_query)::text IS NOT NULL AND sqlc.arg(sort_field)::text = '' AND NOT (to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', sqlc.narg(search_query)::text) OR (c.full_name ILIKE '%' || replace(replace(replace(sqlc.narg(search_query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace(sqlc.narg(search_query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%'))) THEN (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
     FROM (SELECT (SELECT min(d.dist)
                   FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
-                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        FROM unnest(regexp_split_to_array(lower(c.full_name), '[[:space:][:punct:]]+')) AS nw(word)
                         WHERE nw.word <> '') d
                   WHERE d.dist <= t.max_dist) AS best
           FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
-                FROM regexp_split_to_table(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+') AS tword(word)
+                FROM unnest(regexp_split_to_array(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+')) AS tword(word)
                 WHERE tword.word <> '') t) tw) END ASC,
   CASE WHEN sqlc.arg(sort_field)::text = 'name' AND sqlc.arg(sort_order)::text = 'asc' THEN c.full_name END ASC,
   CASE WHEN sqlc.arg(sort_field)::text = 'name' AND sqlc.arg(sort_order)::text = 'desc' THEN c.full_name END DESC,
@@ -100,11 +100,11 @@ WHERE c.deleted_at IS NULL
            AND (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
     FROM (SELECT (SELECT min(d.dist)
                   FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
-                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        FROM unnest(regexp_split_to_array(lower(c.full_name), '[[:space:][:punct:]]+')) AS nw(word)
                         WHERE nw.word <> '') d
                   WHERE d.dist <= t.max_dist) AS best
           FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
-                FROM regexp_split_to_table(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+') AS tword(word)
+                FROM unnest(regexp_split_to_array(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+')) AS tword(word)
                 WHERE tword.word <> '') t) tw) IS NOT NULL));
 
 -- name: ListContactIDs :many
@@ -125,11 +125,11 @@ WHERE c.deleted_at IS NULL
            AND (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
     FROM (SELECT (SELECT min(d.dist)
                   FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
-                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        FROM unnest(regexp_split_to_array(lower(c.full_name), '[[:space:][:punct:]]+')) AS nw(word)
                         WHERE nw.word <> '') d
                   WHERE d.dist <= t.max_dist) AS best
           FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
-                FROM regexp_split_to_table(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+') AS tword(word)
+                FROM unnest(regexp_split_to_array(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+')) AS tword(word)
                 WHERE tword.word <> '') t) tw) IS NOT NULL))
 ORDER BY
   -- Relevance order applies only when searching without an explicit sort.
@@ -145,11 +145,11 @@ ORDER BY
   CASE WHEN sqlc.narg(search_query)::text IS NOT NULL AND sqlc.arg(sort_field)::text = '' AND NOT (to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', sqlc.narg(search_query)::text) OR (c.full_name ILIKE '%' || replace(replace(replace(sqlc.narg(search_query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace(sqlc.narg(search_query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%'))) THEN (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
     FROM (SELECT (SELECT min(d.dist)
                   FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
-                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        FROM unnest(regexp_split_to_array(lower(c.full_name), '[[:space:][:punct:]]+')) AS nw(word)
                         WHERE nw.word <> '') d
                   WHERE d.dist <= t.max_dist) AS best
           FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
-                FROM regexp_split_to_table(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+') AS tword(word)
+                FROM unnest(regexp_split_to_array(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+')) AS tword(word)
                 WHERE tword.word <> '') t) tw) END ASC,
   CASE WHEN sqlc.arg(sort_field)::text = 'name' AND sqlc.arg(sort_order)::text = 'asc' THEN c.full_name END ASC,
   CASE WHEN sqlc.arg(sort_field)::text = 'name' AND sqlc.arg(sort_order)::text = 'desc' THEN c.full_name END DESC,
