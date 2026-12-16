@@ -283,8 +283,9 @@ func peerCount(handle string, total int64, normalized, pushName *string) reposit
 		PeerNormalized: normalized,
 		TotalCount:     total,
 		InboundCount:   total,
-		LastMessageAt:  time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC),
-		LastPushName:   pushName,
+		// 12:00Z in a zone behind UTC, as a stored time decodes in time.Local.
+		LastMessageAt: time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC).In(time.FixedZone("UTC-5", -5*60*60)),
+		LastPushName:  pushName,
 	}
 }
 

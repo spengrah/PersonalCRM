@@ -29,7 +29,7 @@ behaviors:
     then:
       - the base date is last_contacted when set, else created_at
       - the interval is fixed-length per cadence (7, 14, 30, 90, 180, 365 days in production)
-      - in production the result is a date (day precision, timezone-safe)
+      - in production the result is a date, the base plus the interval read in the timezone the CRM reads calendar days in (CAD-062)
     provenance: [cadence.CalculateContactBy, cadence.GetCadenceDuration]
 
   - id: CAD-003
@@ -44,6 +44,24 @@ behaviors:
       - testing and accelerated environments compress the same cadences to minutes or hours
       - all cadence math reads the app's accelerated clock, never the wall clock
     provenance: [cadence.GetCadenceConfig, accelerated.GetCurrentTime, .agents/rules/core.md]
+
+  - id: CAD-062
+    title: The CRM reads calendar days in its timezone
+    type: business-logic
+    status: current
+    surface: none
+    when: the CRM reads a calendar day, such as today, a contact-by date, or how many days overdue a contact is
+    then:
+      - key: today-in-crm-timezone
+        text: today is the date in the CRM's timezone, so a contact due today is not overdue until that day ends there, even after the UTC date has changed
+      - key: stored-date-reads-as-itself
+        text: a stored date, such as contact_by or awaiting_reply_until, reads as the same calendar date whatever the timezone's offset from UTC
+      - key: days-overdue-counts-calendar-days
+        text: days overdue is the number of calendar days from contact_by to today, also across a daylight-saving change
+      - key: health-names-zone
+        text: the system block of /health names the timezone the CRM reads calendar days in
+    notes: Staging and production read calendar days in the zone TZ names in infra/images/backend.Dockerfile, the one place it is named; a development machine or CI reads them in its own timezone. Before the image set TZ the CRM read them in UTC; migration 114 moved manual interactions stored at 00:00 UTC for a date-only entry to 00:00 that date in the new zone (MCP-018.date-only-local-day).
+    provenance: [cadence.Today, cadence.CalendarDate, cadence.IsContactByOverdue, cadence.GetContactByOverdueDays, infra/images/backend.Dockerfile]
 
   - id: CAD-004
     title: A contact is overdue only strictly past its next-contact date
@@ -130,6 +148,8 @@ behaviors:
       - a timestamp column is rolled back only if the deleted interaction was its source
       - the column is recomputed to the newest remaining live interaction of the matching direction, or cleared
       - contact_by is re-derived only when the contact has a cadence, the recompute actually moved last_contacted, and no user or provider override is in effect; otherwise it is preserved
+      - key: utc-written-contact-by-not-override
+        text: a contact_by that is the last contact plus the interval read in UTC, as the CRM wrote it before it read calendar days in its timezone (CAD-062), is not an override, unless the contact's skip is in effect or it is the date the user set directly
       - the recompute runs under a row lock in a single transaction
     provenance: [RecomputeContactDatesAfterDeleteTx, CalendarDeclineHandler]
 

@@ -272,6 +272,15 @@ health_gate() {
             return 1
         fi
     fi
+    # 1c. (forward gate only) the backend reads calendar days in the zone the
+    #     image's TZ names, not UTC: system.timezone reads UTC when the image
+    #     lost TZ or a host .env overrides it. An image that predates the field
+    #     reports none and passes.
+    if [ -n "$expected_sha" ] \
+        && grep -qE -- '"timezone":[[:space:]]*"(Etc/)?UTC"' <<<"$body"; then
+        log "health-gate: backend reads calendar days in UTC (system.timezone); the image's TZ did not take effect"
+        return 1
+    fi
     # 2. frontend answers.
     if ! curl -sf http://127.0.0.1:3001 >/dev/null 2>&1; then
         log "health-gate: frontend did not answer on 3001"

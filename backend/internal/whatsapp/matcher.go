@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/identity"
@@ -222,7 +223,7 @@ func (m *PeerMatcher) UpdateDiscoveryCandidates(ctx context.Context, peerJID *st
 			"peer_jid":       row.PeerHandle,
 		}
 		if !row.LastMessageAt.IsZero() {
-			metadata["last_message_at"] = row.LastMessageAt.Format("2006-01-02T15:04:05Z")
+			metadata["last_message_at"] = row.LastMessageAt.UTC().Format(time.RFC3339) // a stored time decodes in time.Local
 		}
 		if pushName := nilIfEmptyPtr(row.LastPushName); pushName != nil {
 			metadata["push_name"] = *pushName

@@ -46,17 +46,11 @@ func instructions(now time.Time) string {
 }
 
 // calendar is the sentence of the instructions that names the timezone the
-// CRM reads calendar days in, time.Local, and the day cadence.Today gives at
-// now. A process whose time.Local came from the system has no zone name, so
-// the zone's abbreviation names it.
+// CRM reads calendar days in (cadence.ZoneName) and the day cadence.Today
+// gives at now.
 func calendar(now time.Time) string {
-	local := now.In(time.Local)
-	zone := time.Local.String()
-	if zone == "Local" {
-		zone, _ = local.Zone()
-	}
 	return fmt.Sprintf("The CRM's days are those of its timezone, %s (UTC%s), where today is %s as you connect: resolve today, yesterday and every date you give in it.",
-		zone, local.Format("-07:00"), cadence.Today(now).Format("Monday 2006-01-02"))
+		cadence.ZoneName(now), now.In(time.Local).Format("-07:00"), cadence.Today(now).Format("Monday 2006-01-02"))
 }
 
 // HandlerDeps is what the MCP handler needs.

@@ -32,6 +32,9 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	// The zone database, so the zone TZ names (set in the backend image) loads
+	// whether or not the host or image ships one.
+	_ "time/tzdata"
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/api"

@@ -1,4 +1,4 @@
-package mcptest
+package zonetest
 
 import (
 	"os"
@@ -12,7 +12,7 @@ import (
 )
 
 // zoneEnv names the time zone a child process InZone starts runs in.
-const zoneEnv = "MCPTEST_ZONE"
+const zoneEnv = "ZONETEST_ZONE"
 
 // databaseURL is DATABASE_URL as the test binary started with it, read when
 // this package initializes, before a test package's TestMain rewrites it to
@@ -39,7 +39,7 @@ func Zone(t *testing.T) *time.Location {
 	t.Helper()
 	zone := os.Getenv(zoneEnv)
 	if zone == "" {
-		t.Skip("runs only in a child process mcptest.InZone starts")
+		t.Skip("runs only in a child process InZone starts")
 	}
 	location, err := time.LoadLocation(zone)
 	require.NoError(t, err)

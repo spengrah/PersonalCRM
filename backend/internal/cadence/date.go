@@ -11,8 +11,21 @@ func IsTestingMode() bool {
 	return env == "test" || env == "testing"
 }
 
+// ZoneName names the timezone the CRM reads calendar days in, time.Local:
+// its IANA name when TZ set it, else its abbreviation at now, since a zone
+// read from the system's /etc/localtime has no name.
+func ZoneName(now time.Time) string {
+	if name := time.Local.String(); name != "Local" {
+		return name
+	}
+	abbreviation, _ := now.In(time.Local).Zone()
+	return abbreviation
+}
+
 // DateOnly truncates a timestamp to a date in server timezone (time.Local).
-// This helper should be used everywhere we write or compare contact_by.
+// It takes an instant, such as an interaction's time or now. A DATE column's
+// value (contact_by, awaiting_reply_until) decodes as UTC midnight, which a
+// zone behind UTC reads as the day before: read its date with CalendarDate.
 func DateOnly(t time.Time) time.Time {
 	// Convert to local timezone and truncate to date
 	local := t.In(time.Local)
@@ -104,7 +117,10 @@ func UndoSkipAvailable(lastSkippedAt, contactBy *time.Time, now time.Time) bool 
 }
 
 // IsContactByOverdue checks if a contact_by date is overdue relative to the given time.
-// In production: uses date comparison where contact_by < today.
+// In production: uses date comparison where contact_by < today. contact_by is a
+// DATE, which decodes as UTC midnight, so its date is read in its own location
+// (CalendarDate) and never converted to time.Local, where a zone behind UTC
+// would read it as the day before.
 // In testing mode: uses timestamp comparison (now > contact_by) because accelerated
 // cadences are sub-day, and DATE column precision is insufficient.
 func IsContactByOverdue(contactBy time.Time, now time.Time) bool {
@@ -112,10 +128,7 @@ func IsContactByOverdue(contactBy time.Time, now time.Time) bool {
 		// In testing mode, use timestamp comparison for accelerated cadences
 		return now.After(contactBy)
 	}
-	// In production, use date comparison
-	contactByDate := DateOnly(contactBy)
-	todayDate := Today(now)
-	return contactByDate.Before(todayDate)
+	return CalendarDate(contactBy).Before(CalendarDate(Today(now)))
 }
 
 // GetContactByOverdueDays returns how many days overdue a contact is based on contact_by.
@@ -135,9 +148,7 @@ func GetContactByOverdueDays(contactBy time.Time, now time.Time) int {
 		return int(overdueTime / scaledDayDuration)
 	}
 
-	// In production, use actual day difference
-	contactByDate := DateOnly(contactBy)
-	todayDate := Today(now)
-	duration := todayDate.Sub(contactByDate)
-	return int(duration.Hours() / 24)
+	// In production, count calendar days. Both dates sit at UTC midnight, which
+	// has no daylight-saving change, so the gap is a whole number of days.
+	return int(CalendarDate(Today(now)).Sub(CalendarDate(contactBy)) / (24 * time.Hour))
 }

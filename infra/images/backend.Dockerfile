@@ -9,6 +9,11 @@
 # certs (outbound HTTPS to Todoist/Google), tzdata, and /etc/passwd. The binary
 # is static so the static base is sufficient.
 #
+# TZ is the timezone the CRM reads calendar days in (today, contact-by, due
+# dates), here and nowhere else, so every deploy carries it to staging and
+# production alike. Both binaries embed the zone database (time/tzdata), so the
+# zone loads whatever the base image ships.
+#
 # Bundles BOTH binaries: crm-api (the server, runs golang-migrate on boot) and
 # crm-admin (operator CLI; A needs `crm-admin --migrate` / `--seed`). They share
 # the baked migration files at /migrations.
@@ -22,7 +27,8 @@ COPY backend/bin/crm-admin-arm64 /usr/local/bin/crm-admin
 
 ENV MIGRATIONS_PATH=/migrations \
     PORT=8080 \
-    HOST=0.0.0.0
+    HOST=0.0.0.0 \
+    TZ=America/Chicago
 
 EXPOSE 8080
 USER nonroot:nonroot

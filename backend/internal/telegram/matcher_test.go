@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"testing"
+	"time"
 
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
@@ -312,7 +313,8 @@ func TestUpdateDiscoveryCandidatesForPeer_AtThreshold(t *testing.T) {
 	ecMock := &mockExternalContactUpserter{}
 	matcher := &PeerMatcher{
 		messageCounter: &mockMessageCounter{counts: map[int64]*repository.PeerMessageCount{
-			12345: {TotalCount: 3, OutboundCount: 1, InboundCount: 2},
+			// 12:00Z in a zone behind UTC, as a stored time decodes in time.Local.
+			12345: {TotalCount: 3, OutboundCount: 1, InboundCount: 2, LastMessageAt: time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC).In(time.FixedZone("UTC-5", -5*60*60))},
 		}},
 		externalContactRepo: ecMock,
 		discoveryMinMsgs:    3,
@@ -324,6 +326,7 @@ func TestUpdateDiscoveryCandidatesForPeer_AtThreshold(t *testing.T) {
 	require.Len(t, ecMock.upsertCalls, 1)
 	assert.Equal(t, "12345", ecMock.upsertCalls[0].SourceID)
 	assert.Equal(t, int64(3), ecMock.upsertCalls[0].Metadata["message_count"])
+	assert.Equal(t, "2026-05-01T12:00:00Z", ecMock.upsertCalls[0].Metadata["last_message_at"], "the time is written in UTC")
 	assert.Equal(t, "@alice", ecMock.upsertCalls[0].Metadata["username"])
 	require.NotNil(t, ecMock.upsertCalls[0].SyncedAt, "synced_at should be set on live-path upsert")
 }

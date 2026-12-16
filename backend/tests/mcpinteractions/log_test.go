@@ -13,6 +13,7 @@ import (
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/synthetic/factory"
 	"personal-crm/backend/tests/mcptest"
+	"personal-crm/backend/tests/zonetest"
 
 	"github.com/google/uuid"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -147,7 +148,7 @@ func TestLogInteraction(t *testing.T) {
 // TestLogInteractionDateOnly observes a date-only occurred_at falling on that
 // day in the server's time zone, behind UTC and ahead of it: the interaction
 // is at 00:00 that day there, and last contacted reads as that day there.
-// Each zone's log runs in a child process whose time zone mcptest.InZone
+// Each zone's log runs in a child process whose time zone zonetest.InZone
 // sets.
 func TestLogInteractionDateOnly(t *testing.T) {
 	t.Parallel()
@@ -155,7 +156,7 @@ func TestLogInteractionDateOnly(t *testing.T) {
 		t.Run("in "+zone, func(t *testing.T) {
 			// spec: MCP-018.date-only-local-day
 			t.Parallel()
-			mcptest.InZone(t, "TestLogInteractionDateOnlyInZone", zone)
+			zonetest.InZone(t, "TestLogInteractionDateOnlyInZone", zone)
 		})
 	}
 }
@@ -164,7 +165,7 @@ func TestLogInteractionDateOnly(t *testing.T) {
 // date-only occurred_at in the time zone TZ gave the process. It runs only
 // as that test's child process.
 func TestLogInteractionDateOnlyInZone(t *testing.T) {
-	zone := mcptest.Zone(t)
+	zone := zonetest.Zone(t)
 	t.Parallel()
 	f := newFixture(t)
 	c, _ := f.seed(t, factory.WithCadence("monthly"))

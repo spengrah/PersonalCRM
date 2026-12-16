@@ -17,7 +17,7 @@ import (
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/synthetic"
-	"personal-crm/backend/tests/mcptest"
+	"personal-crm/backend/tests/zonetest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -105,14 +105,14 @@ func TestEndpointBounds(t *testing.T) {
 // zone the server reads days in and the day it is there, behind UTC and
 // ahead of it, so that in every hour at least one zone's day differs from
 // UTC's. Each zone's session runs in a child process whose time zone
-// mcptest.InZone sets.
+// zonetest.InZone sets.
 func TestInstructionsDay(t *testing.T) {
 	t.Parallel()
 	for _, zone := range []string{"Pacific/Pago_Pago", "Pacific/Kiritimati"} {
 		t.Run("in "+zone, func(t *testing.T) {
 			// spec: MCP-038.instructions
 			t.Parallel()
-			mcptest.InZone(t, "TestInstructionsDayInZone", zone)
+			zonetest.InZone(t, "TestInstructionsDayInZone", zone)
 		})
 	}
 }
@@ -120,7 +120,7 @@ func TestInstructionsDay(t *testing.T) {
 // TestInstructionsDayInZone is TestInstructionsDay's session in the time
 // zone TZ gave the process. It runs only as that test's child process.
 func TestInstructionsDayInZone(t *testing.T) {
-	zone := mcptest.Zone(t)
+	zone := zonetest.Zone(t)
 	t.Parallel()
 	f := newFixture(t)
 	before := accelerated.GetCurrentTime().In(zone)

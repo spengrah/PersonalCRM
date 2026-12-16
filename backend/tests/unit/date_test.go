@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/cadence"
+	"personal-crm/backend/tests/zonetest"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -293,6 +294,48 @@ func TestGetContactByOverdueDays(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			result := cadence.GetContactByOverdueDays(test.contactBy, test.now)
 			assert.Equal(t, test.expectedDays, result)
+		})
+	}
+}
+
+// TestContactByOverdueInZone runs TestContactByOverdueInZoneChild with the
+// process in America/Chicago, a zone behind UTC with daylight saving, so
+// contact_by dates and today are read behind UTC and across both
+// daylight-saving changes.
+func TestContactByOverdueInZone(t *testing.T) {
+	t.Parallel()
+	zonetest.InZone(t, "TestContactByOverdueInZoneChild", "America/Chicago")
+}
+
+// TestContactByOverdueInZoneChild is TestContactByOverdueInZone's check in a
+// child process. contact_by is given as a DATE column decodes, at UTC
+// midnight.
+func TestContactByOverdueInZoneChild(t *testing.T) {
+	zone := zonetest.Zone(t)
+	t.Parallel()
+	date := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+	// 20:00 in the zone, when the UTC date is already the next day.
+	evening := time.Date(2026, time.December, 16, 20, 0, 0, 0, zone)
+
+	tests := []struct {
+		name      string
+		contactBy time.Time
+		now       time.Time
+		overdue   bool
+		days      int
+	}{
+		{"due today, after UTC midnight, is not overdue", date(2026, time.December, 16), evening, false, 0},
+		{"due yesterday is one day overdue", date(2026, time.December, 15), evening, true, 1},
+		{"due a week ago is seven days overdue", date(2026, time.December, 9), evening, true, 7},
+		{"days counted across the autumn change are calendar days", date(2026, time.October, 31), time.Date(2026, time.November, 2, 12, 0, 0, 0, zone), true, 2},
+		{"days counted across the spring change are calendar days", date(2026, time.March, 7), time.Date(2026, time.March, 9, 12, 0, 0, 0, zone), true, 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			// spec: CAD-062.today-in-crm-timezone, CAD-062.stored-date-reads-as-itself, CAD-062.days-overdue-counts-calendar-days
+			assert.Equal(t, test.overdue, cadence.IsContactByOverdue(test.contactBy, test.now))
+			assert.Equal(t, test.days, cadence.GetContactByOverdueDays(test.contactBy, test.now))
 		})
 	}
 }

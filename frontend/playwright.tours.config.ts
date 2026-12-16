@@ -35,7 +35,7 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     // Pin the browser's calendar zone + locale to UTC so "today" resolves in the
     // same zone the reseed computes the clock-anchored birthday fixtures in
-    // (staging-reset.sh pins the reseed container to TZ=UTC). Without this the
+    // (synthetic.BirthdayFixtureDate works in UTC). Without this the
     // judge host's local zone could shift the browser's day off the seed's, so an
     // imminent fixture might not land in the birthdays page's highlight window.
     timezoneId: 'UTC',
