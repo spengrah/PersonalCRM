@@ -218,11 +218,12 @@ type StalenessConfig struct {
 // caveat as StalenessConfig: getEnvAsInt/getEnvAsDuration silently fall back to
 // defaults on malformed values.
 type HealthConfig struct {
-	RiverDiscardedMax  int           // HEALTH_RIVER_DISCARDED_MAX, default 0: degraded when discarded count exceeds this
-	RiverOldestDueMax  time.Duration // HEALTH_RIVER_OLDEST_DUE_MAX, default 30m; 0 disables the oldest-due age check
-	SyncWatchdogMaxAge time.Duration // HEALTH_SYNC_WATCHDOG_MAX_AGE, default 30m; 0 disables the watchdog-freshness guard
-	DiskPath           string        // HEALTH_DISK_PATH, default "/"
-	DiskMinFreePercent int           // HEALTH_DISK_MIN_FREE_PERCENT, default 10; 0 disables the floor
+	RiverDiscardedMax    int           // HEALTH_RIVER_DISCARDED_MAX, default 0: degraded when the jobs discarded within RiverDiscardedWindow exceed this
+	RiverDiscardedWindow time.Duration // HEALTH_RIVER_DISCARDED_WINDOW, default 48h; must be positive: how far back a discarded job counts toward RiverDiscardedMax
+	RiverOldestDueMax    time.Duration // HEALTH_RIVER_OLDEST_DUE_MAX, default 30m; 0 disables the oldest-due age check
+	SyncWatchdogMaxAge   time.Duration // HEALTH_SYNC_WATCHDOG_MAX_AGE, default 30m; 0 disables the watchdog-freshness guard
+	DiskPath             string        // HEALTH_DISK_PATH, default "/"
+	DiskMinFreePercent   int           // HEALTH_DISK_MIN_FREE_PERCENT, default 10; 0 disables the floor
 }
 
 // TelegramConfig holds Telegram integration tuning parameters
@@ -434,16 +435,21 @@ const (
 	DefaultStalenessErrorMinCount      = 3
 	DefaultStalenessErrorThreshold     = 6 * time.Hour
 	// /health component thresholds. See the HealthConfig doc comment:
-	// any discarded job is immediately actionable (crm-admin --list-jobs /
-	// --retry-job is the remediation tooling), 30m oldest-due /
+	// any recently discarded job is immediately actionable (crm-admin
+	// --list-jobs / --retry-job is the remediation tooling). The 48h discard
+	// window is twice the longest periodic-job interval (24h), so a discard
+	// from a daily job still flags after that job's next run; River retains a
+	// discarded row 90d, which without the window kept a fixed failure
+	// flagging. 30m oldest-due /
 	// watchdog-max-age = six missed 5m
 	// periodic ticks (comfortably under River's 24h completed-job retention),
 	// and 10% free is standard SD-card headroom.
-	DefaultHealthRiverDiscardedMax  = 0
-	DefaultHealthRiverOldestDueMax  = 30 * time.Minute
-	DefaultHealthSyncWatchdogMaxAge = 30 * time.Minute
-	DefaultHealthDiskPath           = "/"
-	DefaultHealthDiskMinFreePercent = 10
+	DefaultHealthRiverDiscardedMax    = 0
+	DefaultHealthRiverDiscardedWindow = 48 * time.Hour
+	DefaultHealthRiverOldestDueMax    = 30 * time.Minute
+	DefaultHealthSyncWatchdogMaxAge   = 30 * time.Minute
+	DefaultHealthDiskPath             = "/"
+	DefaultHealthDiskMinFreePercent   = 10
 	// WhatsApp tuning defaults. Deliberately identical to the Telegram ones —
 	// the two sources aggregate through the same engine, so a divergent burst
 	// window or reply bridge would be an unexplained behavioral difference.
@@ -599,11 +605,12 @@ func Load() (*Config, error) {
 			SourceOverrides:    stalenessOverrides,
 		},
 		Health: HealthConfig{
-			RiverDiscardedMax:  getEnvAsInt("HEALTH_RIVER_DISCARDED_MAX", DefaultHealthRiverDiscardedMax),
-			RiverOldestDueMax:  getEnvAsDuration("HEALTH_RIVER_OLDEST_DUE_MAX", DefaultHealthRiverOldestDueMax),
-			SyncWatchdogMaxAge: getEnvAsDuration("HEALTH_SYNC_WATCHDOG_MAX_AGE", DefaultHealthSyncWatchdogMaxAge),
-			DiskPath:           getEnv("HEALTH_DISK_PATH", DefaultHealthDiskPath),
-			DiskMinFreePercent: getEnvAsInt("HEALTH_DISK_MIN_FREE_PERCENT", DefaultHealthDiskMinFreePercent),
+			RiverDiscardedMax:    getEnvAsInt("HEALTH_RIVER_DISCARDED_MAX", DefaultHealthRiverDiscardedMax),
+			RiverDiscardedWindow: getEnvAsDuration("HEALTH_RIVER_DISCARDED_WINDOW", DefaultHealthRiverDiscardedWindow),
+			RiverOldestDueMax:    getEnvAsDuration("HEALTH_RIVER_OLDEST_DUE_MAX", DefaultHealthRiverOldestDueMax),
+			SyncWatchdogMaxAge:   getEnvAsDuration("HEALTH_SYNC_WATCHDOG_MAX_AGE", DefaultHealthSyncWatchdogMaxAge),
+			DiskPath:             getEnv("HEALTH_DISK_PATH", DefaultHealthDiskPath),
+			DiskMinFreePercent:   getEnvAsInt("HEALTH_DISK_MIN_FREE_PERCENT", DefaultHealthDiskMinFreePercent),
 		},
 		Telegram: TelegramConfig{
 			BurstWindowHours:     getEnvAsInt("TELEGRAM_BURST_WINDOW_HOURS", 2),
@@ -879,6 +886,12 @@ func (c *Config) Validate() error {
 		errors = append(errors, ValidationError{
 			Field:   "HEALTH_RIVER_DISCARDED_MAX",
 			Message: fmt.Sprintf("must not be negative, got %d", c.Health.RiverDiscardedMax),
+		})
+	}
+	if c.Health.RiverDiscardedWindow <= 0 {
+		errors = append(errors, ValidationError{
+			Field:   "HEALTH_RIVER_DISCARDED_WINDOW",
+			Message: fmt.Sprintf("must be positive, got %s", c.Health.RiverDiscardedWindow),
 		})
 	}
 	if c.Health.RiverOldestDueMax < 0 {
@@ -1186,11 +1199,12 @@ func TestConfig() *Config {
 			SourceOverrides:    builtinStalenessSourceOverrides(),
 		},
 		Health: HealthConfig{
-			RiverDiscardedMax:  DefaultHealthRiverDiscardedMax,
-			RiverOldestDueMax:  DefaultHealthRiverOldestDueMax,
-			SyncWatchdogMaxAge: DefaultHealthSyncWatchdogMaxAge,
-			DiskPath:           DefaultHealthDiskPath,
-			DiskMinFreePercent: DefaultHealthDiskMinFreePercent,
+			RiverDiscardedMax:    DefaultHealthRiverDiscardedMax,
+			RiverDiscardedWindow: DefaultHealthRiverDiscardedWindow,
+			RiverOldestDueMax:    DefaultHealthRiverOldestDueMax,
+			SyncWatchdogMaxAge:   DefaultHealthSyncWatchdogMaxAge,
+			DiskPath:             DefaultHealthDiskPath,
+			DiskMinFreePercent:   DefaultHealthDiskMinFreePercent,
 		},
 		Telegram: TelegramConfig{
 			BurstWindowHours:     2,

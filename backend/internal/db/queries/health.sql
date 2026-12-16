@@ -6,10 +6,17 @@
 -- sync_staleness.sql convention).
 
 -- name: CountDiscardedRiverJobs :one
--- Count jobs that exhausted their retries and landed in 'discarded'. Discarded
--- rows are finalized and retained 90d; any non-zero count is an operator
--- signal (remediation: crm-admin --retry-job).
-SELECT COUNT(*) FROM river_job WHERE state = 'discarded';
+-- Count jobs that exhausted their retries and landed in 'discarded': every
+-- retained row (River keeps a discarded row 90d), and those discarded after
+-- @since. River sets finalized_at when it discards a job, so finalized_at is the
+-- discard time. Only the recent count drives the health status: a discard whose
+-- cause is fixed stops flagging once it leaves the window, while the total still
+-- shows it (remediation: crm-admin --list-jobs / --retry-job).
+SELECT
+  COUNT(*) AS total,
+  COUNT(*) FILTER (WHERE finalized_at > @since::timestamptz) AS recent
+FROM river_job
+WHERE state = 'discarded';
 
 -- name: OldestDueRiverJobScheduledAt :one
 -- The earliest scheduled_at among jobs that are due now but not yet picked up

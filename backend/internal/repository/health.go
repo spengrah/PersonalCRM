@@ -20,14 +20,21 @@ func NewHealthRepository(queries db.Querier) *HealthRepository {
 	return &HealthRepository{queries: queries}
 }
 
-// CountDiscardedRiverJobs returns the number of jobs that exhausted their
-// retries and landed in 'discarded'.
-func (r *HealthRepository) CountDiscardedRiverJobs(ctx context.Context) (int64, error) {
-	n, err := r.queries.CountDiscardedRiverJobs(ctx)
+// DiscardedRiverJobCounts counts River jobs in state 'discarded'. Total covers
+// every retained row; Recent covers those discarded after the caller's cutoff.
+type DiscardedRiverJobCounts struct {
+	Total  int64
+	Recent int64
+}
+
+// CountDiscardedRiverJobs counts the jobs that exhausted their retries and
+// landed in 'discarded': all retained ones, and those discarded after since.
+func (r *HealthRepository) CountDiscardedRiverJobs(ctx context.Context, since time.Time) (DiscardedRiverJobCounts, error) {
+	row, err := r.queries.CountDiscardedRiverJobs(ctx, since)
 	if err != nil {
-		return 0, fmt.Errorf("count discarded river jobs: %w", err)
+		return DiscardedRiverJobCounts{}, fmt.Errorf("count discarded river jobs: %w", err)
 	}
-	return n, nil
+	return DiscardedRiverJobCounts{Total: row.Total, Recent: row.Recent}, nil
 }
 
 // OldestDueRiverJobScheduledAt returns the earliest scheduled_at among jobs

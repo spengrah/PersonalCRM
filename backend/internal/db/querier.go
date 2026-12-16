@@ -322,10 +322,13 @@ type Querier interface {
 	// components. All timestamps are supplied by the handler from
 	// accelerated time — these queries never call NOW() (mirroring the
 	// sync_staleness.sql convention).
-	// Count jobs that exhausted their retries and landed in 'discarded'. Discarded
-	// rows are finalized and retained 90d; any non-zero count is an operator
-	// signal (remediation: crm-admin --retry-job).
-	CountDiscardedRiverJobs(ctx context.Context) (int64, error)
+	// Count jobs that exhausted their retries and landed in 'discarded': every
+	// retained row (River keeps a discarded row 90d), and those discarded after
+	// @since. River sets finalized_at when it discards a job, so finalized_at is the
+	// discard time. Only the recent count drives the health status: a discard whose
+	// cause is fixed stops flagging once it leaves the window, while the total still
+	// shows it (remediation: crm-admin --list-jobs / --retry-job).
+	CountDiscardedRiverJobs(ctx context.Context, since time.Time) (*CountDiscardedRiverJobsRow, error)
 	// Used by integration tests (and potentially ops dashboards) to assert
 	// ingest outcomes per source. The event log is append-only, so no
 	// deleted_at filter is needed.

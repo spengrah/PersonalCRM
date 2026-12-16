@@ -35,10 +35,11 @@ func TestHealthRepository_RiverQueries(t *testing.T) {
 	now := accelerated.GetCurrentTime()
 	watchdogKind := scheduler.StalenessWatchdogArgs{}.Kind()
 
-	// --- Empty queue: count 0, nil oldest-due, nil latest-completed. ---
-	count, err := repo.CountDiscardedRiverJobs(ctx)
+	// --- Empty queue: counts 0, nil oldest-due, nil latest-completed. ---
+	since := now.Add(-48 * time.Hour)
+	counts, err := repo.CountDiscardedRiverJobs(ctx, since)
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), count)
+	assert.Equal(t, repository.DiscardedRiverJobCounts{}, counts)
 
 	oldest, err := repo.OldestDueRiverJobScheduledAt(ctx, now)
 	require.NoError(t, err)
@@ -48,11 +49,15 @@ func TestHealthRepository_RiverQueries(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, latest, "no completed watchdog job → nil")
 
-	// --- One discarded job → count 1. ---
+	// --- A job discarded after since counts in both; one discarded before since
+	// counts only in the total; a completed job counts in neither. ---
 	require.NoError(t, repo.InsertRiverJobForTest(ctx, "some_kind", db.RiverJobStateDiscarded, now, ptrTime(now)))
-	count, err = repo.CountDiscardedRiverJobs(ctx)
+	beforeSince := since.Add(-time.Hour)
+	require.NoError(t, repo.InsertRiverJobForTest(ctx, "old_kind", db.RiverJobStateDiscarded, beforeSince, ptrTime(beforeSince)))
+	require.NoError(t, repo.InsertRiverJobForTest(ctx, "done_kind", db.RiverJobStateCompleted, now, ptrTime(now)))
+	counts, err = repo.CountDiscardedRiverJobs(ctx, since)
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), count)
+	assert.Equal(t, repository.DiscardedRiverJobCounts{Total: 2, Recent: 1}, counts)
 
 	// --- An available job scheduled 2h in the past → oldest-due age ≈ 2h. ---
 	twoHoursAgo := now.Add(-2 * time.Hour)
@@ -149,11 +154,12 @@ func TestHealth_EndToEnd_ReadinessAndPIIGuard(t *testing.T) {
 	require.NoError(t, healthRepo.InsertRiverJobForTest(ctx, watchdogKind, db.RiverJobStateCompleted, now, ptrTime(now)))
 
 	thresholds := health.Thresholds{
-		RiverDiscardedMax:  cfg.Health.RiverDiscardedMax,
-		RiverOldestDueMax:  cfg.Health.RiverOldestDueMax,
-		SyncWatchdogMaxAge: cfg.Health.SyncWatchdogMaxAge,
-		DiskPath:           cfg.Health.DiskPath,
-		DiskMinFreePercent: 0, // disable disk floor so CI disk fullness can't flake this
+		RiverDiscardedMax:    cfg.Health.RiverDiscardedMax,
+		RiverDiscardedWindow: cfg.Health.RiverDiscardedWindow,
+		RiverOldestDueMax:    cfg.Health.RiverOldestDueMax,
+		SyncWatchdogMaxAge:   cfg.Health.SyncWatchdogMaxAge,
+		DiskPath:             cfg.Health.DiskPath,
+		DiskMinFreePercent:   0, // disable disk floor so CI disk fullness can't flake this
 	}
 	hc := health.NewHealthChecker(database, cfg.Database.HealthTimeout, health.Deps{
 		River:            healthRepo,
@@ -184,6 +190,81 @@ func TestHealth_EndToEnd_ReadinessAndPIIGuard(t *testing.T) {
 	assert.NotContains(t, readyResp.raw, secretEmail, "account email must not leak into /health")
 	assert.NotContains(t, readyResp.raw, secretDetails, "breach details must not leak into /health")
 	assert.Contains(t, readyResp.raw, "active_breach_count")
+}
+
+// TestHealth_RiverDiscardWindow drives the river component through the real
+// HealthRepository on one clone: only jobs discarded within
+// RiverDiscardedWindow count toward RiverDiscardedMax, while the details still
+// report every retained discarded job.
+func TestHealth_RiverDiscardWindow(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+	ctx := t.Context()
+	database, cfg := newIsolatedRiverTestDB(t, ctx)
+	repo := repository.NewHealthRepository(database.Queries)
+
+	now := accelerated.GetCurrentTime()
+	const window = 48 * time.Hour
+
+	riverOf := func(t *testing.T, discardedMax int) (string, health.RiverDetails) {
+		t.Helper()
+		hc := health.NewHealthChecker(database, cfg.Database.HealthTimeout, health.Deps{
+			River: repo,
+			Thresholds: health.Thresholds{
+				RiverDiscardedMax:    discardedMax,
+				RiverDiscardedWindow: window,
+				DiskPath:             cfg.Health.DiskPath,
+			},
+		})
+		router := gin.New()
+		router.GET("/health", hc.Handler)
+		resp := doIntegrationHealthRequest(t, router, "/health?ready=1")
+
+		var body struct {
+			Components map[string]struct {
+				Status  string              `json:"status"`
+				Details health.RiverDetails `json:"details"`
+			} `json:"components"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(resp.raw), &body))
+		river := body.Components["river"]
+		return river.Status, river.Details
+	}
+
+	// A job discarded only before the window: counted as retained, not recent,
+	// and the component stays healthy.
+	beforeWindow := now.Add(-window - time.Hour)
+	require.NoError(t, repo.InsertRiverJobForTest(ctx, "old_kind", db.RiverJobStateDiscarded, beforeWindow, ptrTime(beforeWindow)))
+	status, details := riverOf(t, 0)
+	// spec: SET-039.discards-before-window-do-not-degrade
+	assert.Equal(t, "healthy", status)
+	// spec: SET-039.details-report-recent-and-retained-counts
+	assert.Equal(t, int64(1), details.DiscardedCount)
+	assert.Equal(t, int64(0), details.RecentDiscardedCount)
+
+	// A job discarded inside the window degrades the component at the default
+	// tolerance of zero.
+	insideWindow := now.Add(-time.Hour)
+	require.NoError(t, repo.InsertRiverJobForTest(ctx, "new_kind", db.RiverJobStateDiscarded, insideWindow, ptrTime(insideWindow)))
+	status, details = riverOf(t, 0)
+	// spec: SET-039.recent-discards-over-max-degrade
+	assert.Equal(t, "degraded", status)
+	// spec: SET-039.details-report-recent-and-retained-counts
+	assert.Equal(t, int64(2), details.DiscardedCount)
+	assert.Equal(t, int64(1), details.RecentDiscardedCount)
+
+	// The tolerance applies within the window: one recent discard is tolerated
+	// at a maximum of one (the old discard does not count toward it), and a
+	// second recent discard exceeds it.
+	status, _ = riverOf(t, 1)
+	// spec: SET-039.recent-discards-over-max-degrade
+	assert.Equal(t, "healthy", status)
+	require.NoError(t, repo.InsertRiverJobForTest(ctx, "new_kind", db.RiverJobStateDiscarded, insideWindow, ptrTime(insideWindow)))
+	status, details = riverOf(t, 1)
+	// spec: SET-039.recent-discards-over-max-degrade
+	assert.Equal(t, "degraded", status)
+	assert.Equal(t, int64(3), details.DiscardedCount)
+	assert.Equal(t, int64(2), details.RecentDiscardedCount)
 }
 
 type integrationHealthResult struct {
