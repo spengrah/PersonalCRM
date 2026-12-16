@@ -243,12 +243,11 @@ WHERE contact_id = sqlc.arg(contact_id) AND household_id = sqlc.arg(household_id
 -- How many contacts, live or not, belong to the household.
 SELECT COUNT(*) FROM household_member WHERE household_id = sqlc.arg(household_id);
 
--- name: ListStoredHolidayCardYears :many
--- The years for which the household's card row stores anything: a Sending
--- choice, I sent or They sent.
+-- name: ListHolidayCardYears :many
+-- The years for which the household has a card row, each of which puts it
+-- on that year's list.
 SELECT year FROM holiday_card
 WHERE household_id = sqlc.arg(household_id)
-  AND (sending IS NOT NULL OR sent OR received)
 ORDER BY year;
 
 -- name: DeleteHolidayCard :exec

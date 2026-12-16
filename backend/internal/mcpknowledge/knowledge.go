@@ -183,8 +183,12 @@ func (k *Knowledge) Review(ctx context.Context, env mcp.WriteEnv, proposalID uui
 		return service.AssertOutcome{}, fmt.Errorf("read proposal: %w", err)
 	}
 
+	assertions := repository.NewAssertionRepository(db.New(env.Tx))
+	before, err := assertions.GetAssertionTx(ctx, env.Tx, proposalID)
+	if err != nil {
+		return service.AssertOutcome{}, fmt.Errorf("read proposal state: %w", err)
+	}
 	var out service.AssertOutcome
-	var err error
 	if accept {
 		out, err = k.assert.AcceptTx(ctx, env.Tx, proposalID, service.AcceptRequest{ExpectReplaces: expectReplaces})
 	} else {
@@ -203,6 +207,14 @@ func (k *Knowledge) Review(ctx context.Context, env mcp.WriteEnv, proposalID uui
 		return service.AssertOutcome{}, err
 	}
 	recordAssertionChanges(env, out)
+	if accept {
+		after, err := assertions.GetAssertionTx(ctx, env.Tx, proposalID)
+		if err != nil {
+			return service.AssertOutcome{}, fmt.Errorf("read accepted proposal: %w", err)
+		}
+		env.Record(mcp.Change{Entity: mcp.EntityAssertion, EntityID: proposalID, Field: mcp.FieldAssertionReviewed,
+			Previous: mcp.AssertionRowOf(before), Current: mcp.AssertionRowOf(after)})
+	}
 	return out, nil
 }
 

@@ -148,8 +148,12 @@ const notepadSeparator = "\n\n"
 // RestoreNotepadTx sets a live contact's notepad body to body inside tx, as
 // the GUI's notepad save stores it, or deletes the notepad when body is nil,
 // as the save of an empty body does (NTS-002). It restores a body an append
-// changed, so it neither trims body nor refuses it.
+// changed, so it neither trims body nor refuses it. It returns db.ErrNotFound
+// for a contact that is not live, as the save does.
 func (s *NoteService) RestoreNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, body *string) error {
+	if _, err := s.contactRepo.GetContactTx(ctx, tx, contactID); err != nil {
+		return err
+	}
 	repo := repository.NewNoteRepository(db.New(tx))
 	if body == nil {
 		return repo.DeleteContactNotepad(ctx, contactID)

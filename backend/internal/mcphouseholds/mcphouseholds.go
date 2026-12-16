@@ -209,12 +209,6 @@ type cardResult struct {
 	card
 }
 
-// cardValue is a holiday card change row's previous or current value.
-type cardValue struct {
-	Year  int   `json:"year"`
-	Value *bool `json:"value"`
-}
-
 func setHolidayCard(households *service.HouseholdService) func(context.Context, mcp.WriteEnv, setCardInput) (cardResult, error) {
 	return func(ctx context.Context, env mcp.WriteEnv, in setCardInput) (cardResult, error) {
 		var w service.CardWrite
@@ -247,7 +241,7 @@ func setHolidayCard(households *service.HouseholdService) func(context.Context, 
 		for _, c := range w.Changes {
 			env.Record(mcp.Change{
 				Entity: mcp.EntityHolidayCard, EntityID: w.HouseholdID, Field: c.Field,
-				Previous: cardValue{Year: in.Year, Value: c.Previous}, Current: cardValue{Year: in.Year, Value: c.Current},
+				Previous: mcp.CardValue{Year: in.Year, Value: c.Previous}, Current: mcp.CardValue{Year: in.Year, Value: c.Current},
 			})
 		}
 		recordMemberships(env, w.Memberships)

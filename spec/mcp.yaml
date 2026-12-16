@@ -479,9 +479,11 @@ behaviors:
       - key: readable-whole
         text: get_call and crm-admin mcp-calls show print a call's change rows whole, untruncated
       - key: creations
-        text: each row a call creates (a contact, a contact method, a note, an interaction, a household, a household's holiday card row for a year, an assertion) is recorded by a change row with field row, previous null and current the row as the call wrote it
+        text: each row a call creates (a contact, a contact method, a note, an interaction, a household, a household's holiday card row for a year, an assertion), submit_research's included, is recorded by a change row with field row, previous null and current the row as the call wrote it
       - key: notepad-body
         text: an append to the notepad records the notepad's body before it, null when the append created the notepad, and after it
+      - key: reviewed
+        text: an acceptance through review_proposal also records the accepted proposal, whom it is about and its state, before and after, with field reviewed
       - key: creations-recorded-flag
         text: each call row says whether its change rows record the rows the call created; a row written before they did says they do not
     provenance: [MCP server design (2026-12-13), revert_call plan (2026-12-15)]
@@ -677,13 +679,13 @@ behaviors:
       - key: not-revertible-refused
         text: a revert_call call and a submit_research call, alone or in a batch, are refused
       - key: existing-facts-refused
-        text: a call that changed an assertion that existed before it, other than accepting a proposal, is refused, since the knowledge store has no inverse for a supersession, bound, widening, corroboration, merge or rejection
+        text: a call that changed an assertion that existed before it, other than a proposal it accepted through review_proposal, is refused, since the knowledge store has no inverse for a supersession, bound, widening, corroboration, promotion, merge or rejection
       - key: before-recording-refused
         text: a call whose row says its change rows do not record the rows it created is refused
       - key: nothing-to-revert-refused
         text: a call that changed nothing is refused
     provenance: [revert_call plan (2026-12-15), mcp.RevertCall, mcprevert.Reverser]
-    notes: The rule for existing facts is Spencer's (decision 20261216T030914Z-1707534a1518).
+    notes: The rule for existing facts is Spencer's (decision 20261216T030914Z-1707534a1518). A changed value is compared field by field, so an edit since to a field the call did not write leaves the revert free to restore the fields it did. A created row is compared whole, with any later change the same call made to it applied, and a created contact on every profile value the GUI edits.
 
   # --- Tool text ---
 

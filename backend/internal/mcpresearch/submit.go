@@ -224,6 +224,7 @@ func (r *research) submit(ctx context.Context, env mcp.WriteEnv, in submitResear
 		if err != nil {
 			return result{}, fmt.Errorf("create contact: %w", err)
 		}
+		mcpcontacts.RecordCreatedContact(env, c)
 		contactID = c.ID
 	case match:
 		if err := r.addMethods(ctx, env, contactID, methods); err != nil {
@@ -237,9 +238,11 @@ func (r *research) submit(ctx context.Context, env mcp.WriteEnv, in submitResear
 		}
 	}
 	if note := strings.TrimSpace(in.Note); note != "" {
-		if _, err := repository.NewNoteRepository(db.New(env.Tx)).CreateNoteWithSourceRef(ctx, contactID, note, repository.NoteCategoryNote, mcp.SourceRef(env.CallID)); err != nil {
+		n, err := repository.NewNoteRepository(db.New(env.Tx)).CreateNoteWithSourceRef(ctx, contactID, note, repository.NoteCategoryNote, mcp.SourceRef(env.CallID))
+		if err != nil {
 			return result{}, fmt.Errorf("insert note: %w", err)
 		}
+		env.Record(mcp.Change{Entity: mcp.EntityNote, EntityID: n.ID, Field: mcp.FieldRow, Current: mcp.NoteRowOf(n)})
 	}
 	return received, nil
 }
@@ -252,7 +255,7 @@ func (r *research) addMethods(ctx context.Context, env mcp.WriteEnv, contactID u
 	for i, m := range methods {
 		ops[i] = service.ContactMethodOperation{Op: service.MethodOpAdd, Type: m.Type, Value: m.Value}
 	}
-	_, overwrites, err := r.deps.Methods.ApplyOperationsTx(ctx, env.Tx, contactID, ops)
+	added, overwrites, err := r.deps.Methods.ApplyOperationsTx(ctx, env.Tx, contactID, ops)
 	if err != nil {
 		return fmt.Errorf("add methods: %w", err)
 	}
@@ -262,6 +265,7 @@ func (r *research) addMethods(ctx context.Context, env mcp.WriteEnv, contactID u
 	if len(overwrites) > 0 {
 		return fmt.Errorf("add methods: adding non-primary methods overwrote %d method fields", len(overwrites))
 	}
+	mcpcontacts.RecordCreatedMethods(env, added)
 	return nil
 }
 

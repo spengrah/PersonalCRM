@@ -8,6 +8,7 @@ import (
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
+	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
 
@@ -39,7 +40,9 @@ func TestWritesRecordTheRowsTheyCreate(t *testing.T) {
 		assert.Equal(t, created.ID, call.Changes[0].EntityID)
 		assert.Equal(t, "row", call.Changes[0].Field)
 		assert.Nil(t, call.Changes[0].Previous)
-		assert.Equal(t, map[string]any{"full_name": "New Person", "cadence": nil}, call.Changes[0].Current)
+		assert.Equal(t, map[string]any{
+			"full_name": "New Person", "cadence": nil, "profile_photo": nil, "location": nil, "birthday": nil, "how_met": nil,
+		}, call.Changes[0].Current)
 		assert.Equal(t, "contact_method", call.Changes[1].Entity)
 		assert.Equal(t, created.Methods[0].ID, call.Changes[1].EntityID)
 	})
@@ -84,6 +87,17 @@ func TestRevertRemovesACreatedContact(t *testing.T) {
 		assert.Equal(t, "contact", got.Changes[1].Entity)
 		_, err := f.h.ContactService().GetContact(f.ctx, id)
 		assert.ErrorIs(t, err, db.ErrNotFound)
+	})
+
+	t.Run("its profile edited since", func(t *testing.T) {
+		// spec: MCP-041.changed-since-refused
+		call, id := create(t)
+		photo := "https://example.com/photo.jpg"
+		_, err := f.h.ContactService().UpdateContact(f.ctx, id, repository.UpdateContactRequest{FullName: "Created Person", ProfilePhoto: &photo})
+		require.NoError(t, err)
+		message := f.refused(t, call)
+		assert.Contains(t, message, id.String())
+		assert.Len(t, f.contact(t, id).Methods, 1, "the method the call created stays")
 	})
 
 	t.Run("gained a note since", func(t *testing.T) {
@@ -222,7 +236,78 @@ func TestRevertTakesAHouseholdOffAYearsList(t *testing.T) {
 	call := f.write(t, "set_holiday_card", `"household_id":"`+h.ID.String()+`","year":`+strconv.Itoa(year)+`,"sending":true`, &struct{}{})
 	require.True(t, onList(t))
 
-	// spec: MCP-040.values-restored, MCP-040.created-rows-removed
-	f.revert(t, call)
+	// spec: MCP-040.values-restored, MCP-040.created-rows-removed, MCP-040.result-names-changes
+	got := f.revert(t, call)
 	assert.False(t, onList(t), "the household left the year's list")
+	require.Len(t, got.Changes, 2)
+	for _, c := range got.Changes {
+		assert.Equal(t, "holiday_card", c.Entity)
+		assert.Equal(t, year, c.Year, "each card value names its year")
+	}
+}
+
+// TestRevertOfABatchThatChangedWhatItCreated reverts batches whose later
+// operations changed a row an earlier one created: the created row is
+// compared with what the whole batch left there.
+func TestRevertOfABatchThatChangedWhatItCreated(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+
+	t.Run("a household created, then its state line set", func(t *testing.T) {
+		// spec: MCP-040.batch-whole, MCP-040.created-rows-removed
+		c := f.seed(t)
+		contactID := `"contact_id":"` + c.ID.String() + `"`
+		call := f.write(t, "batch", `"operations":[
+			{"tool":"set_mailing_address","arguments":{`+contactID+`,"city":"Springfield"}},
+			{"tool":"set_mailing_address","arguments":{`+contactID+`,"state":"IL"}}
+		]`, &struct{}{})
+		f.revert(t, call)
+		ch, err := f.deps.Contacts.Households.GetContactHousehold(f.ctx, c.ID)
+		require.NoError(t, err)
+		assert.Nil(t, ch.Household)
+	})
+
+	t.Run("a fact created, then widened", func(t *testing.T) {
+		// spec: MCP-040.batch-whole, MCP-040.facts-ended
+		c := f.seed(t)
+		contactID := `"contact_id":"` + c.ID.String() + `"`
+		var out struct {
+			Results []struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"results"`
+		}
+		call := f.write(t, "batch", `"operations":[
+			{"tool":"assert_fact","arguments":{`+contactID+`,"predicate":"job_title","value":"Engineer","valid_from":"2020-01-01"}},
+			{"tool":"assert_fact","arguments":{`+contactID+`,"predicate":"job_title","value":"Engineer","valid_from":"2018-01-01"}}
+		]`, &out)
+		require.Equal(t, out.Results[0].ID, out.Results[1].ID, "the second operation widened the first one's fact")
+		f.revert(t, call)
+		a, err := repository.NewAssertionRepository(f.h.Database().Queries).GetAssertion(f.ctx, out.Results[0].ID)
+		require.NoError(t, err)
+		assert.Equal(t, repository.AssertionStatusRetracted, a.Status)
+	})
+}
+
+// TestRevertKeepsAHouseholdWithACardRowAddedSince observes that a household
+// the write created is not deleted once a card row puts it on a year's
+// list, even a row that stores nothing.
+func TestRevertKeepsAHouseholdWithACardRowAddedSince(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var created struct {
+		ID uuid.UUID `json:"id"`
+	}
+	call := f.write(t, "create_household", `"envelope_name":"The Listed Household"`, &created)
+	year := accelerated.GetCurrentTime().Year()
+	households := f.deps.Contacts.Households
+	_, err := households.SetCard(f.ctx, created.ID, year, service.CardPatch{Received: ptr(true)})
+	require.NoError(t, err)
+	_, err = households.SetCard(f.ctx, created.ID, year, service.CardPatch{Received: ptr(false)})
+	require.NoError(t, err)
+
+	// spec: MCP-041.created-row-holdings-refused
+	message := f.refused(t, call)
+	assert.Contains(t, message, created.ID.String())
+	_, err = households.GetHousehold(f.ctx, created.ID)
+	assert.NoError(t, err)
 }

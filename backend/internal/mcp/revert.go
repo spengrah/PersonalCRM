@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"personal-crm/backend/internal/repository"
@@ -44,11 +45,12 @@ type revertResult struct {
 }
 
 // revertedValue is one value the revert restored, or one row it removed,
-// which has no field.
+// which has no field. Year names a holiday card's year.
 type revertedValue struct {
 	Entity  Entity    `json:"entity"`
 	ID      uuid.UUID `json:"id"`
 	Field   string    `json:"field,omitempty"`
+	Year    int       `json:"year,omitempty"`
 	Removed bool      `json:"removed,omitempty"`
 }
 
@@ -92,6 +94,15 @@ func RevertCall(calls *repository.MCPRepository, reverser Reverser, tools []Tool
 				if c.Field == FieldRow {
 					v.Field, v.Removed = "", true
 				}
+				if v.Entity == EntityHolidayCard {
+					// Each card value the revert records, a removed row's
+					// included, names its year in its previous value.
+					var card CardRow
+					if err := json.Unmarshal(c.Previous, &card); err != nil {
+						return nil, fmt.Errorf("decode reverted card year: %w", err)
+					}
+					v.Year = card.Year
+				}
 				out.Changes = append(out.Changes, v)
 			}
 			return out, nil
@@ -123,9 +134,9 @@ func revertTarget(ctx context.Context, calls *repository.MCPRepository, w *write
 	case len(rows) == 0:
 		return repository.MCPCallDetail{}, &ToolError{Code: "call_not_found", Message: fmt.Sprintf("No write of yours has request_id %q. Give the request_id you sent with your own write; another agent's writes cannot be reverted.", requestID)}
 	case ok == nil && read != nil:
-		return repository.MCPCallDetail{}, &ToolError{Code: "read_call", Message: fmt.Sprintf("Your call with request_id %q was %s, a read, which changes nothing, so there is nothing to revert.", requestID, read.Tool)}
+		return repository.MCPCallDetail{}, &ToolError{Code: "read_call", Message: fmt.Sprintf("Your call with request_id %q was %s, a read, which changes nothing, so there is nothing to revert. Give the request_id of the write you want to revert.", requestID, read.Tool)}
 	case ok == nil:
-		return repository.MCPCallDetail{}, &ToolError{Code: "call_failed", Message: fmt.Sprintf("Your call with request_id %q failed, so it changed nothing and there is nothing to revert.", requestID)}
+		return repository.MCPCallDetail{}, &ToolError{Code: "call_failed", Message: fmt.Sprintf("Your call with request_id %q failed, so it changed nothing and there is nothing to revert. Give the request_id of a write of yours that succeeded.", requestID)}
 	case !ok.RecordsCreations:
 		return repository.MCPCallDetail{}, &ToolError{Code: "not_revertible", Message: "This write was made before revert_call existed, so its record does not hold the rows it created. Tell Spencer what to undo."}
 	}

@@ -14,6 +14,7 @@ import (
 
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/mcpcontacts"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 
@@ -28,6 +29,7 @@ type Deps struct {
 	Notes       *service.NoteService
 	Corrections *service.InteractionCorrectionService
 	Assert      *service.AssertService
+	Households  *service.HouseholdService
 }
 
 // Reverser is the mcp.Reverser revert_call runs.
@@ -37,8 +39,8 @@ type Reverser struct {
 
 // New returns the Reverser over d. It panics when a dependency is nil.
 func New(d Deps) *Reverser {
-	if d.Contacts == nil || d.Methods == nil || d.Notes == nil || d.Corrections == nil || d.Assert == nil {
-		panic("mcprevert: New needs the contact, contact method, note, interaction correction and assert services")
+	if d.Contacts == nil || d.Methods == nil || d.Notes == nil || d.Corrections == nil || d.Assert == nil || d.Households == nil {
+		panic("mcprevert: New needs the contact, contact method, note, interaction correction, assert and household services")
 	}
 	return &Reverser{d: d}
 }
@@ -57,7 +59,7 @@ type change struct {
 func (c change) key() string {
 	k := fmt.Sprintf("%s/%s/%s", c.Entity, c.EntityID, c.Field)
 	if mcp.Entity(c.Entity) == mcp.EntityHolidayCard {
-		var v cardValue
+		var v mcp.CardValue
 		// best-effort: an undecodable value keys without a year, and check reports the decode error.
 		_ = json.Unmarshal(c.Current, &v)
 		k += fmt.Sprintf("/%d", v.Year)
@@ -85,6 +87,13 @@ func (r *Reverser) Revert(ctx context.Context, env mcp.WriteEnv, rows []reposito
 		if newest[c.key()] != i {
 			continue
 		}
+		if c.Field == mcp.FieldRow {
+			left, err := leftByCall(changes, i)
+			if err != nil {
+				return fmt.Errorf("check %s %s: %w", c.Entity, c.EntityID, err)
+			}
+			c.Current = left
+		}
 		since, err := r.changedSince(ctx, c)
 		if err != nil {
 			return fmt.Errorf("check %s %s %s: %w", c.Entity, c.EntityID, c.Field, err)
@@ -105,14 +114,51 @@ func (r *Reverser) Revert(ctx context.Context, env mcp.WriteEnv, rows []reposito
 	return nil
 }
 
+// leftByCall is what the row the change at i created must hold now: the row
+// as the call created it, with each value a later change row of the same
+// call set to that value, as when one batch operation creates a household
+// and a later one sets its state line.
+func leftByCall(changes []change, i int) (json.RawMessage, error) {
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal(changes[i].Current, &row); err != nil {
+		return nil, err
+	}
+	for _, later := range changes[i+1:] {
+		if later.Entity != changes[i].Entity || later.EntityID != changes[i].EntityID {
+			continue
+		}
+		// An assertion's state row holds several of the row's values; any
+		// other field change holds one.
+		if mcp.Entity(later.Entity) != mcp.EntityAssertion || later.Field != mcp.FieldAssertionState {
+			row[later.Field] = later.Current
+			continue
+		}
+		var state map[string]json.RawMessage
+		if err := json.Unmarshal(later.Current, &state); err != nil {
+			return nil, err
+		}
+		for k, v := range state {
+			row[k] = v
+		}
+	}
+	return json.Marshal(row)
+}
+
 // refuseExistingAssertions refuses a call that changed an assertion that
-// existed before it, unless the change accepted a proposal: the knowledge
-// store has no inverse for a supersession, a bound, a widening, a
-// corroboration, a merge or a rejection, and revert_call writes no state
-// back around it.
+// existed before it: the knowledge store has no inverse for a supersession,
+// a bound, a widening, a corroboration, a merge or a rejection, and
+// revert_call writes no state back around it. An assertion the call created,
+// or a proposal it accepted through review_proposal, is the call's own to
+// end.
 func refuseExistingAssertions(changes []change) error {
+	own := map[uuid.UUID]bool{}
 	for _, c := range changes {
-		if mcp.Entity(c.Entity) != mcp.EntityAssertion || c.Field != mcp.FieldAssertionState {
+		if mcp.Entity(c.Entity) == mcp.EntityAssertion && (c.Field == mcp.FieldRow || c.Field == mcp.FieldAssertionReviewed) {
+			own[c.EntityID] = true
+		}
+	}
+	for _, c := range changes {
+		if mcp.Entity(c.Entity) != mcp.EntityAssertion || c.Field != mcp.FieldAssertionState || own[c.EntityID] {
 			continue
 		}
 		var before, after service.AssertionState
@@ -122,9 +168,6 @@ func refuseExistingAssertions(changes []change) error {
 		if err := json.Unmarshal(c.Current, &after); err != nil {
 			return fmt.Errorf("decode assertion %s current state: %w", c.EntityID, err)
 		}
-		if before.Status == repository.AssertionStatusProposed && after.Status == repository.AssertionStatusAccepted {
-			continue
-		}
 		return &mcp.ToolError{
 			Code: "not_revertible",
 			Message: fmt.Sprintf("Your write changed fact %s, which existed before it (%s to %s), and a fact's earlier state cannot be restored. Nothing was reverted. Correct the facts with assert_fact or review_proposal.",
@@ -132,12 +175,6 @@ func refuseExistingAssertions(changes []change) error {
 		}
 	}
 	return nil
-}
-
-// cardValue is a holiday card change row's previous or current value.
-type cardValue struct {
-	Year  int   `json:"year"`
-	Value *bool `json:"value"`
 }
 
 // sameJSON reports whether recorded, a change row's value, and stored, the
@@ -205,6 +242,11 @@ func (r *Reverser) changedSince(ctx context.Context, c change) (string, error) {
 		if err != nil {
 			return gone(err)
 		}
+		if _, err := repository.NewContactRepository(c.q).GetContact(ctx, n.ContactID); errors.Is(err, db.ErrNotFound) {
+			return fmt.Sprintf("contact %s, whose note %s your write changed, was deleted", n.ContactID, n.ID), nil
+		} else if err != nil {
+			return "", err
+		}
 		return unchanged(c, name, noteValue(n, c.Field))
 	case mcp.EntityInteraction:
 		return r.interactionChangedSince(ctx, c, name)
@@ -213,7 +255,14 @@ func (r *Reverser) changedSince(ctx context.Context, c change) (string, error) {
 		if err != nil {
 			return gone(err)
 		}
-		return unchanged(c, name, householdValue(h, c.Field))
+		if c.Field == mcp.FieldRow {
+			return unchanged(c, name, mcp.HouseholdRowOf(service.HouseholdOf(h)))
+		}
+		value, ok := service.HouseholdFieldValue(h, c.Field)
+		if !ok {
+			return "", fmt.Errorf("unknown household field %q", c.Field)
+		}
+		return unchanged(c, name, value)
 	case mcp.EntityHouseholdMember:
 		return memberChangedSince(ctx, c)
 	case mcp.EntityHolidayCard:
@@ -222,6 +271,9 @@ func (r *Reverser) changedSince(ctx context.Context, c change) (string, error) {
 		a, err := repository.NewAssertionRepository(c.q).GetAssertionTx(ctx, c.tx, c.EntityID)
 		if err != nil {
 			return gone(err)
+		}
+		if c.Field == mcp.FieldAssertionState {
+			return unchanged(c, fmt.Sprintf("fact %s", c.EntityID), service.AssertionStateOf(a))
 		}
 		return unchanged(c, fmt.Sprintf("fact %s", c.EntityID), mcp.AssertionRowOf(a))
 	}
@@ -264,45 +316,6 @@ func noteValue(n *repository.Note, field string) any {
 		return n.Body
 	}
 	return mcp.NoteRowOf(n)
-}
-
-// householdValue is what a household change row of field records of h.
-func householdValue(h *db.Household, field string) any {
-	switch field {
-	case mcp.FieldHouseholdEnvelopeName:
-		return h.EnvelopeName
-	case mcp.FieldHouseholdAddress1:
-		return h.Address1
-	case mcp.FieldHouseholdAddress2:
-		return h.Address2
-	case mcp.FieldHouseholdCity:
-		return h.City
-	case mcp.FieldHouseholdState:
-		return h.State
-	case mcp.FieldHouseholdZip:
-		return h.Zip
-	case mcp.FieldHouseholdCountry:
-		return h.Country
-	}
-	return mcp.HouseholdRowOf(service.HouseholdOf(h))
-}
-
-// withHouseholdValue is h's fields with field set to value.
-func withHouseholdValue(h *db.Household, field, value string) repository.HouseholdFields {
-	f := repository.HouseholdFields{
-		EnvelopeName: h.EnvelopeName, Address1: h.Address1, Address2: h.Address2,
-		City: h.City, State: h.State, Zip: h.Zip, Country: h.Country,
-	}
-	for name, p := range map[string]*string{
-		mcp.FieldHouseholdEnvelopeName: &f.EnvelopeName, mcp.FieldHouseholdAddress1: &f.Address1,
-		mcp.FieldHouseholdAddress2: &f.Address2, mcp.FieldHouseholdCity: &f.City,
-		mcp.FieldHouseholdState: &f.State, mcp.FieldHouseholdZip: &f.Zip, mcp.FieldHouseholdCountry: &f.Country,
-	} {
-		if name == field {
-			*p = value
-		}
-	}
-	return f
 }
 
 // interactionChangedSince checks an interaction the call logged: the row is
@@ -380,7 +393,7 @@ func memberChangedSince(ctx context.Context, c change) (string, error) {
 // card reads, under its row lock, the card row a holiday card change row
 // names, and the year it records.
 func card(ctx context.Context, c change) (*db.HolidayCard, int, error) {
-	v, err := decode[cardValue](c.Current)
+	v, err := decode[mcp.CardValue](c.Current)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -414,19 +427,12 @@ func cardChangedSince(ctx context.Context, c change) (string, error) {
 	if err != nil || c.Field == mcp.FieldRow {
 		return "", err
 	}
-	return unchanged(c, fmt.Sprintf("%s for %d of household %s", c.Field, year, c.EntityID), cardValue{Year: year, Value: cardField(row, c.Field)})
+	return unchanged(c, fmt.Sprintf("%s for %d of household %s", c.Field, year, c.EntityID), mcp.CardValue{Year: year, Value: cardField(row, c.Field)})
 }
 
 // record records one value or row the revert changed.
 func record(env mcp.WriteEnv, entity mcp.Entity, id uuid.UUID, field string, previous, current any) {
 	env.Record(mcp.Change{Entity: entity, EntityID: id, Field: field, Previous: previous, Current: current})
-}
-
-// recordMethods records each method value a method operation changed.
-func recordMethods(env mcp.WriteEnv, overwrites []service.MethodOverwrite) {
-	for _, o := range overwrites {
-		record(env, mcp.EntityContactMethod, o.MethodID, o.Field, o.Previous, o.Current)
-	}
 }
 
 // reverse reverses one change row, recording what it changed. A value
@@ -444,7 +450,7 @@ func (r *Reverser) reverse(ctx context.Context, env mcp.WriteEnv, c change) erro
 	case mcp.EntityInteraction:
 		err = r.reverseInteraction(ctx, env, c)
 	case mcp.EntityHousehold:
-		err = reverseHousehold(ctx, env, c)
+		err = r.reverseHousehold(ctx, env, c)
 	case mcp.EntityHouseholdMember:
 		err = reverseMember(ctx, env, c)
 	case mcp.EntityHolidayCard:
@@ -490,9 +496,7 @@ func (r *Reverser) reverseContact(ctx context.Context, env mcp.WriteEnv, c chang
 	if err != nil {
 		return err
 	}
-	for _, o := range overwrites {
-		record(env, mcp.EntityContact, c.EntityID, o.Field, o.Previous, o.Current)
-	}
+	mcpcontacts.RecordContact(env, c.EntityID, overwrites)
 	return nil
 }
 
@@ -561,7 +565,7 @@ func (r *Reverser) reverseMethod(ctx context.Context, env mcp.WriteEnv, c change
 	if c.Field == mcp.FieldRow {
 		record(env, mcp.EntityContactMethod, m.ID, mcp.FieldRow, mcp.MethodRowOf(*m), nil)
 	}
-	recordMethods(env, overwrites)
+	mcpcontacts.RecordMethods(env, overwrites)
 	return nil
 }
 
@@ -619,55 +623,49 @@ func (r *Reverser) reverseInteraction(ctx context.Context, env mcp.WriteEnv, c c
 }
 
 // reverseHousehold deletes a household the call created, once the revert
-// took out the contacts and card state the call gave it, or restores a
-// household field the call changed. A created household that holds a member
-// or card state added since is refused.
-func reverseHousehold(ctx context.Context, env mcp.WriteEnv, c change) error {
+// took out the contacts and card rows the call gave it, or restores a
+// household field the call changed, an empty line included. A created
+// household that holds a member or a card row added since is refused.
+func (r *Reverser) reverseHousehold(ctx context.Context, env mcp.WriteEnv, c change) error {
+	if c.Field != mcp.FieldRow {
+		value, err := decode[string](c.Previous)
+		if err != nil {
+			return err
+		}
+		stored, err := r.d.Households.RestoreHouseholdFieldTx(ctx, env.Tx, c.EntityID, c.Field, value)
+		if err != nil || stored == value {
+			return err
+		}
+		record(env, mcp.EntityHousehold, c.EntityID, c.Field, stored, value)
+		return nil
+	}
 	repo := repository.NewHouseholdRepository(c.q)
 	h, err := repo.Lock(ctx, c.EntityID)
 	if err != nil {
 		return err
 	}
-	if c.Field == mcp.FieldRow {
-		members, err := repo.CountMemberships(ctx, h.ID)
-		if err != nil {
-			return err
-		}
-		years, err := repo.ListStoredCardYears(ctx, h.ID)
-		if err != nil {
-			return err
-		}
-		var added []string
-		if members > 0 {
-			added = append(added, "members")
-		}
-		if len(years) > 0 {
-			added = append(added, fmt.Sprintf("holiday card state for %v", years))
-		}
-		if len(added) > 0 {
-			return mcp.RevertConflict([]string{fmt.Sprintf("household %s, which your write created, gained %s", h.ID, strings.Join(added, " and "))})
-		}
-		if err := repo.Delete(ctx, h.ID); err != nil {
-			return err
-		}
-		record(env, mcp.EntityHousehold, h.ID, mcp.FieldRow, mcp.HouseholdRowOf(service.HouseholdOf(h)), nil)
-		return nil
-	}
-	value, err := decode[string](c.Previous)
+	members, err := repo.CountMemberships(ctx, h.ID)
 	if err != nil {
 		return err
 	}
-	stored, ok := householdValue(h, c.Field).(string)
-	if !ok {
-		return fmt.Errorf("unknown household field %q", c.Field)
-	}
-	if stored == value {
-		return nil
-	}
-	if _, err := repo.Update(ctx, h.ID, withHouseholdValue(h, c.Field, value)); err != nil {
+	years, err := repo.ListCardYears(ctx, h.ID)
+	if err != nil {
 		return err
 	}
-	record(env, mcp.EntityHousehold, h.ID, c.Field, stored, value)
+	var added []string
+	if members > 0 {
+		added = append(added, "members")
+	}
+	if len(years) > 0 {
+		added = append(added, fmt.Sprintf("holiday cards for %v", years))
+	}
+	if len(added) > 0 {
+		return mcp.RevertConflict([]string{fmt.Sprintf("household %s, which your write created, gained %s", h.ID, strings.Join(added, " and "))})
+	}
+	if err := repo.Delete(ctx, h.ID); err != nil {
+		return err
+	}
+	record(env, mcp.EntityHousehold, h.ID, mcp.FieldRow, mcp.HouseholdRowOf(service.HouseholdOf(h)), nil)
 	return nil
 }
 
@@ -717,7 +715,7 @@ func reverseCard(ctx context.Context, env mcp.WriteEnv, c change) error {
 		record(env, mcp.EntityHolidayCard, c.EntityID, mcp.FieldRow, mcp.CardRow{Year: year}, nil)
 		return nil
 	}
-	previous, err := decode[cardValue](c.Previous)
+	previous, err := decode[mcp.CardValue](c.Previous)
 	if err != nil {
 		return err
 	}
@@ -739,19 +737,24 @@ func reverseCard(ctx context.Context, env mcp.WriteEnv, c change) error {
 	if err := repository.NewHouseholdRepository(c.q).SetCardStored(ctx, c.EntityID, int32(year), sending, sent, received); err != nil {
 		return err
 	}
-	record(env, mcp.EntityHolidayCard, c.EntityID, c.Field, cardValue{Year: year, Value: stored}, previous)
+	record(env, mcp.EntityHolidayCard, c.EntityID, c.Field, mcp.CardValue{Year: year, Value: stored}, previous)
 	return nil
 }
 
 // reverseAssertion ends an assertion the call created, or a proposal it
-// accepted, as the knowledge store ends one: an accepted assertion is
-// retracted and a proposed one rejected.
+// accepted through review_proposal, as the knowledge store ends one: an
+// accepted assertion is retracted and a proposed one rejected. A state
+// change row ends nothing: refuseExistingAssertions admits one only for an
+// assertion the call's row or reviewed change row ends.
 func (r *Reverser) reverseAssertion(ctx context.Context, env mcp.WriteEnv, c change) error {
+	if c.Field == mcp.FieldAssertionState {
+		return nil
+	}
 	a, err := repository.NewAssertionRepository(c.q).GetAssertionTx(ctx, env.Tx, c.EntityID)
 	if err != nil {
 		return err
 	}
-	before := mcp.AssertionRowOf(a)
+	before := service.AssertionStateOf(a)
 	switch a.Status {
 	case repository.AssertionStatusAccepted:
 		a, err = r.d.Assert.RetractTx(ctx, env.Tx, a.ID)
@@ -765,6 +768,6 @@ func (r *Reverser) reverseAssertion(ctx context.Context, env mcp.WriteEnv, c cha
 	if err != nil {
 		return err
 	}
-	record(env, mcp.EntityAssertion, c.EntityID, mcp.FieldAssertionState, before, mcp.AssertionRowOf(a))
+	record(env, mcp.EntityAssertion, c.EntityID, mcp.FieldAssertionState, before, service.AssertionStateOf(a))
 	return nil
 }

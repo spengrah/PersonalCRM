@@ -16,15 +16,32 @@ import (
 // one projection of its row, and times are in UTC, so equal rows encode
 // equally.
 
-// ContactRow is a contact as a change row records it.
+// ContactRow is a contact as a change row records it: every profile value
+// the GUI's contact editor saves.
 type ContactRow struct {
-	FullName string  `json:"full_name"`
-	Cadence  *string `json:"cadence"`
+	FullName     string     `json:"full_name"`
+	Cadence      *string    `json:"cadence"`
+	ProfilePhoto *string    `json:"profile_photo"`
+	Location     *string    `json:"location"`
+	Birthday     *time.Time `json:"birthday"`
+	HowMet       *string    `json:"how_met"`
 }
 
 // ContactRowOf is c as a change row records it.
 func ContactRowOf(c *repository.Contact) ContactRow {
-	return ContactRow{FullName: c.FullName, Cadence: c.Cadence}
+	return ContactRow{
+		FullName: c.FullName, Cadence: c.Cadence, ProfilePhoto: c.ProfilePhoto,
+		Location: c.Location, Birthday: utc(c.Birthday), HowMet: c.HowMet,
+	}
+}
+
+// utc is t in UTC, or nil.
+func utc(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 // MethodRow is a contact method as a change row records it.
@@ -97,11 +114,28 @@ type CardRow struct {
 	Year int `json:"year"`
 }
 
-// AssertionRow is an assertion as a change row records it: its state, the
-// value FieldAssertionState records too.
-type AssertionRow = service.AssertionState
+// CardValue is a holiday card field change row's previous or current value:
+// the year and the stored value, nil for a Sending choice never set.
+type CardValue struct {
+	Year  int   `json:"year"`
+	Value *bool `json:"value"`
+}
+
+// AssertionRow is an assertion as a change row records it: whom it is about
+// and links, its predicate, and its state. A contact merge that moves the
+// assertion to another contact changes its subject or object. The
+// proposition key is left out: the store's own widening rewrites it.
+type AssertionRow struct {
+	SubjectNodeID uuid.UUID  `json:"subject_node_id"`
+	PredicateKey  string     `json:"predicate_key"`
+	ObjectNodeID  *uuid.UUID `json:"object_node_id"`
+	service.AssertionState
+}
 
 // AssertionRowOf is a as a change row records it.
 func AssertionRowOf(a *repository.Assertion) AssertionRow {
-	return service.AssertionStateOf(a)
+	return AssertionRow{
+		SubjectNodeID: a.SubjectNodeID, PredicateKey: a.PredicateKey, ObjectNodeID: a.ObjectNodeID,
+		AssertionState: service.AssertionStateOf(a),
+	}
 }

@@ -93,22 +93,20 @@ type HouseholdWrite struct {
 // it changes. A value is trimmed, and a blank one is a
 // *BlankHouseholdFieldError.
 func (p HouseholdPatch) apply(h *db.Household) (repository.HouseholdFields, []FieldChange, error) {
-	f := repository.HouseholdFields{
-		EnvelopeName: h.EnvelopeName, Address1: h.Address1, Address2: h.Address2,
-		City: h.City, State: h.State, Zip: h.Zip, Country: h.Country,
-	}
+	f := fieldsOf(h)
+	values := householdFieldValues(&f)
 	fields := []struct {
 		name  string
 		value *string
 		patch *string
 	}{
-		{HouseholdFieldEnvelopeName, &f.EnvelopeName, p.EnvelopeName},
-		{HouseholdFieldAddress1, &f.Address1, p.Address.Address1},
-		{HouseholdFieldAddress2, &f.Address2, p.Address.Address2},
-		{HouseholdFieldCity, &f.City, p.Address.City},
-		{HouseholdFieldState, &f.State, p.Address.State},
-		{HouseholdFieldZip, &f.Zip, p.Address.Zip},
-		{HouseholdFieldCountry, &f.Country, p.Address.Country},
+		{HouseholdFieldEnvelopeName, values[HouseholdFieldEnvelopeName], p.EnvelopeName},
+		{HouseholdFieldAddress1, values[HouseholdFieldAddress1], p.Address.Address1},
+		{HouseholdFieldAddress2, values[HouseholdFieldAddress2], p.Address.Address2},
+		{HouseholdFieldCity, values[HouseholdFieldCity], p.Address.City},
+		{HouseholdFieldState, values[HouseholdFieldState], p.Address.State},
+		{HouseholdFieldZip, values[HouseholdFieldZip], p.Address.Zip},
+		{HouseholdFieldCountry, values[HouseholdFieldCountry], p.Address.Country},
 	}
 	var changes []FieldChange
 	for _, field := range fields {
@@ -125,6 +123,62 @@ func (p HouseholdPatch) apply(h *db.Household) (repository.HouseholdFields, []Fi
 		}
 	}
 	return f, changes, nil
+}
+
+// fieldsOf is h's user-editable fields.
+func fieldsOf(h *db.Household) repository.HouseholdFields {
+	return repository.HouseholdFields{
+		EnvelopeName: h.EnvelopeName, Address1: h.Address1, Address2: h.Address2,
+		City: h.City, State: h.State, Zip: h.Zip, Country: h.Country,
+	}
+}
+
+// householdFieldValues maps each household field an overwrite names to its
+// value in f: the one mapping from field names to columns.
+func householdFieldValues(f *repository.HouseholdFields) map[string]*string {
+	return map[string]*string{
+		HouseholdFieldEnvelopeName: &f.EnvelopeName, HouseholdFieldAddress1: &f.Address1,
+		HouseholdFieldAddress2: &f.Address2, HouseholdFieldCity: &f.City,
+		HouseholdFieldState: &f.State, HouseholdFieldZip: &f.Zip, HouseholdFieldCountry: &f.Country,
+	}
+}
+
+// HouseholdFieldValue is the value h stores in the named household field,
+// and whether the name is a household field.
+func HouseholdFieldValue(h *db.Household, field string) (string, bool) {
+	f := fieldsOf(h)
+	v, ok := householdFieldValues(&f)[field]
+	if !ok {
+		return "", false
+	}
+	return *v, true
+}
+
+// RestoreHouseholdFieldTx sets one household field to value inside tx, an
+// empty address line included, as the GUI's household editor may, and
+// returns the value it replaced, read under the household's row lock.
+// revert_call restores a field an agent's write changed with it. It returns
+// db.ErrNotFound for an unknown household.
+func (s *HouseholdService) RestoreHouseholdFieldTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, field, value string) (string, error) {
+	repo := repository.NewHouseholdRepository(db.New(tx))
+	h, err := repo.Lock(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	f := fieldsOf(h)
+	target, ok := householdFieldValues(&f)[field]
+	if !ok {
+		return "", fmt.Errorf("unknown household field %q", field)
+	}
+	previous := *target
+	if previous == value {
+		return previous, nil
+	}
+	*target = value
+	if _, err := repo.Update(ctx, id, f); err != nil {
+		return "", err
+	}
+	return previous, nil
 }
 
 // maxMembershipPasses bounds addMembersTx's passes. A pass after the first

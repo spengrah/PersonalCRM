@@ -62,6 +62,12 @@ const (
 	// current values are the assertion store's AssertionState.
 	FieldAssertionState = "state"
 
+	// FieldAssertionReviewed is the field of EntityAssertion that records a
+	// proposal review_proposal accepted: previous and current are the
+	// proposal's AssertionRow before and after. It is the only record that
+	// lets revert_call end an assertion the call did not create.
+	FieldAssertionReviewed = "reviewed"
+
 	// The fields of EntityHousehold.
 	FieldHouseholdEnvelopeName = service.HouseholdFieldEnvelopeName
 	FieldHouseholdAddress1     = service.HouseholdFieldAddress1

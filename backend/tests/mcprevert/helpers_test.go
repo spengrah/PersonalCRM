@@ -90,6 +90,7 @@ type reverted struct {
 		Entity  string    `json:"entity"`
 		ID      uuid.UUID `json:"id"`
 		Field   string    `json:"field"`
+		Year    int       `json:"year"`
 		Removed bool      `json:"removed"`
 	} `json:"changes"`
 }

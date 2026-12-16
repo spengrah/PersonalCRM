@@ -1665,6 +1665,9 @@ type Querier interface {
 	ListGroupChatMessageCopies(ctx context.Context) ([]*ListGroupChatMessageCopiesRow, error)
 	// The households on one year's list, with last year's card state.
 	ListHolidayCardYear(ctx context.Context, year int32) ([]*ListHolidayCardYearRow, error)
+	// The years for which the household has a card row, each of which puts it
+	// on that year's list.
+	ListHolidayCardYears(ctx context.Context, householdID uuid.UUID) ([]int32, error)
 	// One household's card state for every year up to the given one, newest first.
 	ListHouseholdCardHistory(ctx context.Context, arg ListHouseholdCardHistoryParams) ([]*HolidayCardEffective, error)
 	// The live contacts of the given households, ordered by name.
@@ -1898,9 +1901,6 @@ type Querier interface {
 	// the kind, whichever run holds the judgment.
 	ListShownFlagDecisions(ctx context.Context, arg ListShownFlagDecisionsParams) ([]*ListShownFlagDecisionsRow, error)
 	ListSignalsForSubject(ctx context.Context, subjectNodeID uuid.UUID) ([]*RelationshipSignal, error)
-	// The years for which the household's card row stores anything: a Sending
-	// choice, I sent or They sent.
-	ListStoredHolidayCardYears(ctx context.Context, householdID uuid.UUID) ([]int32, error)
 	// Lists rows with matched_contact_id IS NULL — i.e., rows that the
 	// ingest service accepted into staging but couldn't match to a contact
 	// at the time. The crm-admin --messages-rematch-stranded command

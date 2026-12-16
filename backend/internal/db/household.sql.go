@@ -330,6 +330,34 @@ func (q *Queries) ListHolidayCardYear(ctx context.Context, year int32) ([]*ListH
 	return items, nil
 }
 
+const ListHolidayCardYears = `-- name: ListHolidayCardYears :many
+SELECT year FROM holiday_card
+WHERE household_id = $1
+ORDER BY year
+`
+
+// The years for which the household has a card row, each of which puts it
+// on that year's list.
+func (q *Queries) ListHolidayCardYears(ctx context.Context, householdID uuid.UUID) ([]int32, error) {
+	rows, err := q.db.Query(ctx, ListHolidayCardYears, householdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var year int32
+		if err := rows.Scan(&year); err != nil {
+			return nil, err
+		}
+		items = append(items, year)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ListHouseholdCardHistory = `-- name: ListHouseholdCardHistory :many
 SELECT household_id, year, sending, planned, sending_choice, sent, received FROM holiday_card_effective
 WHERE household_id = $1 AND year <= $2
@@ -487,35 +515,6 @@ func (q *Queries) ListRelatedContactsForHousehold(ctx context.Context, arg ListR
 			return nil, err
 		}
 		items = append(items, &i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const ListStoredHolidayCardYears = `-- name: ListStoredHolidayCardYears :many
-SELECT year FROM holiday_card
-WHERE household_id = $1
-  AND (sending IS NOT NULL OR sent OR received)
-ORDER BY year
-`
-
-// The years for which the household's card row stores anything: a Sending
-// choice, I sent or They sent.
-func (q *Queries) ListStoredHolidayCardYears(ctx context.Context, householdID uuid.UUID) ([]int32, error) {
-	rows, err := q.db.Query(ctx, ListStoredHolidayCardYears, householdID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int32{}
-	for rows.Next() {
-		var year int32
-		if err := rows.Scan(&year); err != nil {
-			return nil, err
-		}
-		items = append(items, year)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

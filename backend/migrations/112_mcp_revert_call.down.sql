@@ -1,6 +1,10 @@
 -- Reverses 112. A change row naming a note or an interaction cannot satisfy
--- 111's entity check, so the down migration refuses to run while one exists
--- rather than delete the change log, which is kept without expiry.
+-- 111's entity check, and dropping mcp_call.reverts would lose which call a
+-- revert reversed, so the down migration refuses to run while either exists
+-- rather than delete from the call log, which is kept without expiry. Calls
+-- written between 112 and its reversal lose records_creations, so a later
+-- 112 marks them as written before creations were recorded and revert_call
+-- refuses them.
 
 BEGIN;
 
@@ -8,6 +12,9 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM mcp_change WHERE entity IN ('note', 'interaction')) THEN
         RAISE EXCEPTION 'mcp_change holds note or interaction rows; 112 cannot be reversed without deleting change log rows';
+    END IF;
+    IF EXISTS (SELECT 1 FROM mcp_call WHERE reverts IS NOT NULL) THEN
+        RAISE EXCEPTION 'mcp_call holds revert_call rows; 112 cannot be reversed without losing which call each reversed';
     END IF;
 END $$;
 

@@ -4,6 +4,7 @@ package mcprevert
 
 import (
 	"testing"
+	"time"
 
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/repository"
@@ -100,8 +101,12 @@ func TestRevertRemovesALoggedInteraction(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	c := f.seed(t, factory.WithCadence("monthly"))
+	// Spencer logged an earlier conversation in the GUI.
+	earlier := time.Now().UTC().Add(-10 * 24 * time.Hour).Truncate(time.Second) //nolint:forbidigo // a past instant for a seeded interaction
+	_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, "mutual", earlier, "Lunch")
+	require.NoError(t, err)
 	before := repository.ContactCadenceFieldsFromContact(f.contact(t, c.ID))
-	require.Nil(t, before.LastContacted)
+	require.NotNil(t, before.LastContacted)
 
 	var logged struct {
 		ID uuid.UUID `json:"id"`
@@ -116,11 +121,13 @@ func TestRevertRemovesALoggedInteraction(t *testing.T) {
 	assert.Equal(t, logged.ID, got.Changes[0].ID)
 	assert.True(t, got.Changes[0].Removed)
 	after := repository.ContactCadenceFieldsFromContact(f.contact(t, c.ID))
-	assert.Nil(t, after.LastContacted, "last contacted is recomputed without the interaction")
+	require.NotNil(t, after.LastContacted)
+	assert.True(t, earlier.Equal(*after.LastContacted), "last contacted is the earlier conversation again")
 	assert.Equal(t, before, after)
 	participation, err := f.h.InteractionRepo().ListEffectiveParticipation(f.ctx, c.ID)
 	require.NoError(t, err)
-	assert.Empty(t, participation)
+	require.Len(t, participation, 1, "only the earlier conversation remains")
+	assert.True(t, earlier.Equal(participation[0].OccurredAt))
 }
 
 // TestRevertRemovesAnAddedContactMethod reverts add_contact_method.
@@ -176,44 +183,83 @@ func TestRevertEndsAnAssertedFact(t *testing.T) {
 }
 
 // TestRevertRefusesAFactWriteThatChangedAnExistingFact observes that a
-// write that superseded or corroborated a fact that existed before it is not
-// reverted, and the earlier fact is left as the write left it.
+// write that changed a fact that existed before it is not reverted, and the
+// fact is left as the write left it: a supersession, a corroboration, a
+// proposal an assert_fact promoted, and a fact a contact merge moved.
 func TestRevertRefusesAFactWriteThatChangedAnExistingFact(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	c := f.seed(t)
-	var first, second struct {
+	type fact struct {
 		ID     uuid.UUID `json:"id"`
 		Status string    `json:"status"`
 	}
-	f.write(t, "assert_fact", `"contact_id":"`+c.ID.String()+`","predicate":"job_title","value":"Engineer"`, &first)
+	assertions := repository.NewAssertionRepository(f.h.Database().Queries)
+	status := func(t *testing.T, id uuid.UUID) string {
+		t.Helper()
+		a, err := assertions.GetAssertion(f.ctx, id)
+		require.NoError(t, err)
+		return a.Status
+	}
+	jobTitle := func(c uuid.UUID, value string) string {
+		return `"contact_id":"` + c.String() + `","predicate":"job_title","value":"` + value + `"`
+	}
 
 	t.Run("a supersession", func(t *testing.T) {
 		// spec: MCP-041.existing-facts-refused
-		call := f.write(t, "assert_fact", `"contact_id":"`+c.ID.String()+`","predicate":"job_title","value":"Manager"`, &second)
+		c := f.seed(t)
+		var first, second fact
+		f.write(t, "assert_fact", jobTitle(c.ID, "Engineer"), &first)
+		call := f.write(t, "assert_fact", jobTitle(c.ID, "Manager"), &second)
 		message := f.refused(t, call)
 		assert.Contains(t, message, first.ID.String())
 		assert.Contains(t, message, "assert_fact")
-		assertions := repository.NewAssertionRepository(f.h.Database().Queries)
-		old, err := assertions.GetAssertion(f.ctx, first.ID)
-		require.NoError(t, err)
-		assert.Equal(t, repository.AssertionStatusSuperseded, old.Status)
-		current, err := assertions.GetAssertion(f.ctx, second.ID)
-		require.NoError(t, err)
-		assert.Equal(t, repository.AssertionStatusAccepted, current.Status, "nothing was reverted")
+		assert.Equal(t, repository.AssertionStatusSuperseded, status(t, first.ID))
+		assert.Equal(t, repository.AssertionStatusAccepted, status(t, second.ID), "nothing was reverted")
 	})
 
 	t.Run("a corroboration retracts nothing", func(t *testing.T) {
 		// spec: MCP-041.nothing-to-revert-refused
-		var again struct {
-			ID uuid.UUID `json:"id"`
-		}
-		call := f.write(t, "assert_fact", `"contact_id":"`+c.ID.String()+`","predicate":"job_title","value":"Manager"`, &again)
-		require.Equal(t, second.ID, again.ID, "the write corroborated the stored fact")
+		c := f.seed(t)
+		var first, again fact
+		f.write(t, "assert_fact", jobTitle(c.ID, "Engineer"), &first)
+		call := f.write(t, "assert_fact", jobTitle(c.ID, "Engineer"), &again)
+		require.Equal(t, first.ID, again.ID, "the write corroborated the stored fact")
 		f.refused(t, call)
-		stored, err := repository.NewAssertionRepository(f.h.Database().Queries).GetAssertion(f.ctx, second.ID)
+		assert.Equal(t, repository.AssertionStatusAccepted, status(t, first.ID))
+	})
+
+	t.Run("a proposal an assert_fact promoted", func(t *testing.T) {
+		// spec: MCP-041.existing-facts-refused
+		c := f.seed(t)
+		value := "Engineer"
+		proposal, err := f.deps.Assert.Assert(f.ctx, service.AssertRequest{
+			SubjectNodeID: c.ID, PredicateKey: "job_title", ValueText: &value, Confidence: 90, ForceConfirm: true,
+			Locators: []service.ProvenanceLocator{{SourceKind: repository.SourceKindUser, SourceID: "user:" + uuid.NewString(), ProducerKind: repository.ProducerKindUser}},
+		})
 		require.NoError(t, err)
-		assert.Equal(t, repository.AssertionStatusAccepted, stored.Status)
+		require.Equal(t, repository.AssertionStatusProposed, proposal.Status)
+		var got fact
+		call := f.write(t, "assert_fact", jobTitle(c.ID, value), &got)
+		require.Equal(t, proposal.ID, got.ID, "the write corroborated the proposal")
+		require.Equal(t, repository.AssertionStatusAccepted, status(t, proposal.ID))
+		message := f.refused(t, call)
+		assert.Contains(t, message, proposal.ID.String())
+		assert.Equal(t, repository.AssertionStatusAccepted, status(t, proposal.ID), "a proposal the agent neither created nor reviewed stays")
+	})
+
+	t.Run("a fact a merge moved to another contact", func(t *testing.T) {
+		// spec: MCP-041.changed-since-refused
+		source, target := f.seed(t), f.seed(t)
+		var got fact
+		call := f.write(t, "assert_fact", `"contact_id":"`+source.ID.String()+`","predicate":"interested_in","label":"Sailing"`, &got)
+		_, err := f.h.ContactService().MergeContacts(f.ctx, service.MergeContactsRequest{SourceContactID: source.ID, TargetContactID: target.ID})
+		require.NoError(t, err)
+		moved, err := assertions.GetAssertion(f.ctx, got.ID)
+		require.NoError(t, err)
+		require.Equal(t, target.ID, moved.SubjectNodeID, "the merge moved the fact in place")
+		message := f.refused(t, call)
+		assert.Contains(t, message, got.ID.String())
+		assert.Equal(t, repository.AssertionStatusAccepted, status(t, got.ID))
 	})
 }
 
@@ -331,6 +377,7 @@ func TestRevertRefusesAReadCall(t *testing.T) {
 	// spec: MCP-041.read-refused
 	message := f.refused(t, requestID)
 	assert.Contains(t, message, "a read")
+	assert.Contains(t, message, "Give the request_id of the write")
 }
 
 // TestRevertRefusesAFailedCall observes that a write that failed, and so
@@ -344,6 +391,7 @@ func TestRevertRefusesAFailedCall(t *testing.T) {
 	// spec: MCP-041.failed-refused
 	message := f.refused(t, requestID)
 	assert.Contains(t, message, "failed")
+	assert.Contains(t, message, "Give the request_id of a write of yours that succeeded")
 }
 
 // TestRevertRefusesASecondRevert observes that a call is reverted once, and
@@ -380,9 +428,32 @@ func TestRevertRefusesResearch(t *testing.T) {
 	session.OK(t, "submit_research", `{"intent":"research","request_id":"`+requestID+`","person":{"name":"Research Person","emails":["research-`+uuid.NewString()[:8]+`@example.com"]}}`, &struct{}{})
 	require.NoError(t, f.srv.Calls().SetGrants(f.ctx, researcher.ID, []string{"crm:read", "crm:write"}))
 
-	// spec: MCP-041.not-revertible-refused
-	message := session.Refused(t, "revert_call", revertArgs(requestID))
-	assert.Contains(t, message, "submit_research calls cannot be reverted")
+	// spec: MCP-027.creations
+	calls, err := f.srv.Calls().ListCalls(f.ctx, repository.MCPCallFilter{AgentID: &researcher.ID, Tool: ptr("submit_research"), Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	detail, err := f.srv.Calls().GetCall(f.ctx, calls[0].ID)
+	require.NoError(t, err)
+	require.Len(t, detail.Changes, 2, "the created contact and its method")
+	assert.Equal(t, "contact", detail.Changes[0].Entity)
+	assert.Equal(t, "row", detail.Changes[0].Field)
+	assert.Equal(t, "contact_method", detail.Changes[1].Entity)
+
+	t.Run("alone", func(t *testing.T) {
+		// spec: MCP-041.not-revertible-refused
+		message := session.Refused(t, "revert_call", revertArgs(requestID))
+		assert.Contains(t, message, "submit_research calls cannot be reverted")
+	})
+
+	t.Run("in a batch", func(t *testing.T) {
+		// spec: MCP-041.not-revertible-refused
+		batchID := uuid.NewString()
+		require.NoError(t, f.srv.Calls().SetGrants(f.ctx, researcher.ID, []string{"research:submit"}))
+		session.OK(t, "batch", `{"intent":"research","request_id":"`+batchID+`","operations":[{"tool":"submit_research","arguments":{"person":{"name":"Batch Person","emails":["batch-`+uuid.NewString()[:8]+`@example.com"]}}}]}`, &struct{}{})
+		require.NoError(t, f.srv.Calls().SetGrants(f.ctx, researcher.ID, []string{"crm:read", "crm:write"}))
+		message := session.Refused(t, "revert_call", revertArgs(batchID))
+		assert.Contains(t, message, "submit_research calls cannot be reverted")
+	})
 }
 
 // TestRevertRefusesACallMadeBeforeCreationsWereRecorded observes that a
@@ -395,12 +466,17 @@ func TestRevertRefusesACallMadeBeforeCreationsWereRecorded(t *testing.T) {
 		ID uuid.UUID `json:"id"`
 	}
 	added := f.write(t, "add_note", `"contact_id":"`+c.ID.String()+`","text":"Old"`, &note)
+
+	// spec: MCP-027.creations-recorded-flag
+	written, err := f.srv.Calls().GetCall(f.ctx, f.originalCall(t, added))
+	require.NoError(t, err)
+	assert.True(t, written.Call.RecordsCreations, "a call written now says its change rows record what it created")
 	require.NoError(t, db.New(f.h.Database().Pool).TestMarkMCPCallBeforeCreationsRecorded(f.ctx, f.originalCall(t, added)))
 
-	// spec: MCP-041.before-recording-refused
+	// spec: MCP-041.before-recording-refused, MCP-027.creations-recorded-flag
 	message := f.refused(t, added)
 	assert.Contains(t, message, "before revert_call existed")
-	_, err := f.deps.Notes.GetNote(f.ctx, note.ID)
+	_, err = f.deps.Notes.GetNote(f.ctx, note.ID)
 	assert.NoError(t, err)
 }
 
@@ -443,6 +519,17 @@ func TestRevertOfAProposalReview(t *testing.T) {
 		id := propose(t, "Engineer")
 		call := f.write(t, "review_proposal", `"proposal_id":"`+id.String()+`","accept":true,"replaces":[]`, &struct{}{})
 		require.Equal(t, repository.AssertionStatusAccepted, status(t, id))
+		// spec: MCP-027.reviewed
+		var reviewed []mcptest.Change
+		for _, c := range f.LastCall(t).Changes {
+			if c.Field == "reviewed" {
+				reviewed = append(reviewed, c)
+			}
+		}
+		require.Len(t, reviewed, 1)
+		assert.Equal(t, id, reviewed[0].EntityID)
+		assert.Equal(t, c.ID.String(), reviewed[0].Current.(map[string]any)["subject_node_id"])
+		assert.Equal(t, repository.AssertionStatusAccepted, reviewed[0].Current.(map[string]any)["status"])
 		f.revert(t, call)
 		assert.Equal(t, repository.AssertionStatusRetracted, status(t, id))
 	})

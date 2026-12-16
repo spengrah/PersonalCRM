@@ -246,10 +246,9 @@ func (r *HouseholdRepository) CountMemberships(ctx context.Context, householdID 
 	return r.queries.CountHouseholdMemberships(ctx, householdID)
 }
 
-// ListStoredCardYears returns the years for which the household's card row
-// stores a Sending choice, I sent or They sent.
-func (r *HouseholdRepository) ListStoredCardYears(ctx context.Context, householdID uuid.UUID) ([]int32, error) {
-	return r.queries.ListStoredHolidayCardYears(ctx, householdID)
+// ListCardYears returns the years for which the household has a card row.
+func (r *HouseholdRepository) ListCardYears(ctx context.Context, householdID uuid.UUID) ([]int32, error) {
+	return r.queries.ListHolidayCardYears(ctx, householdID)
 }
 
 // Delete deletes the household with its card rows and memberships.

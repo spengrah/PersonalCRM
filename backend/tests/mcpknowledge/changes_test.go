@@ -45,13 +45,13 @@ func TestAssertionChanges(t *testing.T) {
 	// assertion in want, each holding that assertion's state before and after.
 	// Each row consumes its assertion, so a second row of one assertion fails
 	// even when the count matches.
-	// A row recording an assertion the call created is not a state change,
-	// and is left out.
+	// A row recording an assertion the call created, or the proposal a
+	// review accepted, is not a state change, and is left out.
 	requireStates := func(t *testing.T, call gotCall, want map[uuid.UUID][2]service.AssertionState) {
 		t.Helper()
 		var changes []gotChange
 		for _, c := range call.Changes {
-			if c.Field != mcp.FieldRow {
+			if c.Field == mcp.FieldAssertionState {
 				changes = append(changes, c)
 			}
 		}

@@ -58,6 +58,7 @@ func Tools(deps ToolDeps) []mcp.Tool {
 		Notes:       deps.Notes,
 		Corrections: deps.Corrections,
 		Assert:      deps.Assert,
+		Households:  deps.Contacts.Households,
 	})
 	return append(tools, mcp.RevertCall(deps.Calls, reverser, tools))
 }
