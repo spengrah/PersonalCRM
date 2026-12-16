@@ -287,7 +287,7 @@ behaviors:
       - key: catalog-decides-landing
         text: the predicate's catalog review policy decides whether a new assertion lands accepted or proposed; the tool exposes no ForceConfirm
       - key: long-text-refused
-        text: a text value or a label of up to 500 characters is stored whole; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
+        text: the tool accepts a text value or a label of up to 500 characters without truncating it, and resolves a label as object-resolution states; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
     provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx]
     notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit.
 
@@ -605,7 +605,7 @@ behaviors:
       - key: no-reads-no-nesting
         text: an operation naming a read tool, batch or send_feedback is refused
       - key: checked-before-running
-        text: an operation naming an unknown or forbidden tool denies the whole batch, and one failing its schema makes the whole batch malformed; either error gives the operation's index, and nothing runs
+        text: an operation naming an unknown or forbidden tool denies the whole batch, and one failing its schema makes the whole batch malformed; either error gives the operation's index, a denial lists the tools the agent may batch, and nothing runs
       - key: all-or-nothing
         text: operations run in order in one transaction; if any fails, nothing applies and the result names the failing index and its error
       - key: failure-claims-nothing

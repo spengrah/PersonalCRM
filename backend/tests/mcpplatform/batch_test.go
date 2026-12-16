@@ -106,6 +106,9 @@ func TestBatch(t *testing.T) {
 			// Every refused tool answers one error form.
 			if i == 0 {
 				unknownMessage = rpcErr.Message
+				// The denial lists what this agent may batch instead,
+				// never a tool its grants forbid.
+				assert.Contains(t, rpcErr.Message, "You can batch note, update_contact.")
 			} else {
 				assert.Equal(t, strings.ReplaceAll(unknownMessage, "no_such_tool", tool.Tool), rpcErr.Message)
 			}
