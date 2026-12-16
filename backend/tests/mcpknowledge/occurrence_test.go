@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/repository"
-	"personal-crm/backend/tests/mcptest"
+	"personal-crm/backend/tests/zonetest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +16,7 @@ import (
 // TestAssertOccurrence observes an occurrence requiring occurred_on, landing
 // accepted, and reading back through list_facts as the day it was given,
 // whatever the server's time zone. Each zone's round trip runs in a child
-// process whose time zone mcptest.InZone sets.
+// process whose time zone zonetest.InZone sets.
 func TestAssertOccurrence(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -35,7 +35,7 @@ func TestAssertOccurrence(t *testing.T) {
 		t.Run("a day read back with the server's time zone "+zone, func(t *testing.T) {
 			// spec: MCP-040.occurrence-day, KNW-094.day-round-trips
 			t.Parallel()
-			mcptest.InZone(t, "TestOccurrenceDayInZone", zone)
+			zonetest.InZone(t, "TestOccurrenceDayInZone", zone)
 		})
 	}
 }
@@ -44,7 +44,7 @@ func TestAssertOccurrence(t *testing.T) {
 // the time zone TZ gave the process. It runs only as that test's child
 // process.
 func TestOccurrenceDayInZone(t *testing.T) {
-	mcptest.Zone(t)
+	zonetest.Zone(t)
 	t.Parallel()
 
 	f := newFixture(t)

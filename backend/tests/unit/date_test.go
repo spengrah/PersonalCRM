@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"personal-crm/backend/internal/cadence"
-	"personal-crm/backend/tests/mcptest"
+	"personal-crm/backend/tests/zonetest"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -299,19 +299,19 @@ func TestGetContactByOverdueDays(t *testing.T) {
 }
 
 // TestContactByOverdueInZone runs TestContactByOverdueInZoneChild with the
-// process in America/Chicago, the timezone staging and production read
-// calendar days in, so contact_by dates and today are read behind UTC and
-// across both daylight-saving changes.
+// process in America/Chicago, a zone behind UTC with daylight saving, so
+// contact_by dates and today are read behind UTC and across both
+// daylight-saving changes.
 func TestContactByOverdueInZone(t *testing.T) {
 	t.Parallel()
-	mcptest.InZone(t, "TestContactByOverdueInZoneChild", "America/Chicago")
+	zonetest.InZone(t, "TestContactByOverdueInZoneChild", "America/Chicago")
 }
 
 // TestContactByOverdueInZoneChild is TestContactByOverdueInZone's check in a
 // child process. contact_by is given as a DATE column decodes, at UTC
 // midnight.
 func TestContactByOverdueInZoneChild(t *testing.T) {
-	zone := mcptest.Zone(t)
+	zone := zonetest.Zone(t)
 	t.Parallel()
 	date := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 	// 20:00 in the zone, when the UTC date is already the next day.
