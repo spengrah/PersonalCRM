@@ -136,6 +136,8 @@ func TestContactList_DeterministicTieBreak(t *testing.T) {
 // axes satisfied independently: an independently-satisfied fixture lets a
 // filter intersection return empty from all three queries, which is a
 // vacuous pass, not a real one.
+//
+// spec: CON-068.count-ids-list-agree
 func TestContactList_TripleParity(t *testing.T) {
 	testsupport.RequireDatabase(t)
 	t.Parallel()
@@ -202,9 +204,12 @@ func TestContactList_TripleParity(t *testing.T) {
 
 	cadenceFilters := []string{"", "has_cadence", "no_cadence"}
 	followupFilters := []string{"", "has_followup", "no_followup"}
-	// search_query: the seeded term, or "" which repository.ListContactsParams
-	// maps to NULL (no search).
-	searchQueries := []string{searchTerm, ""}
+	// search_query: the seeded term (a full-text match), a fragment of it (a
+	// substring match), a typo of it (a typo match: no row holds the typo,
+	// whole or as a fragment), or "" which repository.ListContactsParams maps
+	// to NULL (no search). Each search tier must keep the three queries in
+	// agreement (CON-068.count-ids-list-agree).
+	searchQueries := []string{searchTerm, searchTerm[:6], searchTerm[:len(searchTerm)-1] + "x", ""}
 	// sort_field, read off the ORDER BY ladder in
 	// backend/internal/db/querygen/contact_list.sql.tmpl (the authority — the
 	// three list queries, and their shared ORDER BY ladder, no longer live in

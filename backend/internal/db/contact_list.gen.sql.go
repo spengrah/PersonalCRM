@@ -22,8 +22,18 @@ WHERE c.deleted_at IS NULL
   AND ($2::text = '' OR
        ($2::text = 'has_followup' AND (c.last_outreach_at IS NOT NULL AND (c.last_response_at IS NULL OR c.last_outreach_at > c.last_response_at) AND c.awaiting_reply_until IS NOT NULL AND c.awaiting_reply_until >= $3::date)) OR
        ($2::text = 'no_followup' AND NOT (c.last_outreach_at IS NOT NULL AND (c.last_response_at IS NULL OR c.last_outreach_at > c.last_response_at) AND c.awaiting_reply_until IS NOT NULL AND c.awaiting_reply_until >= $3::date)))
-  AND ($4::text IS NULL OR
-       to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text))
+  AND ($4::text IS NULL
+       OR (to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) OR (c.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%')))
+       OR (NOT EXISTS (SELECT 1 FROM contact other WHERE other.deleted_at IS NULL AND (to_tsvector('english', other.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = other.id), '')) @@ plainto_tsquery('english', $4::text) OR (other.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = other.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%'))))
+           AND (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
+    FROM (SELECT (SELECT min(d.dist)
+                  FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
+                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        WHERE nw.word <> '') d
+                  WHERE d.dist <= t.max_dist) AS best
+          FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
+                FROM regexp_split_to_table(lower($4::text), '[[:space:][:punct:]]+') AS tword(word)
+                WHERE tword.word <> '') t) tw) IS NOT NULL))
 `
 
 type CountContactsParams struct {
@@ -56,13 +66,37 @@ WHERE c.deleted_at IS NULL
   AND ($2::text = '' OR
        ($2::text = 'has_followup' AND (c.last_outreach_at IS NOT NULL AND (c.last_response_at IS NULL OR c.last_outreach_at > c.last_response_at) AND c.awaiting_reply_until IS NOT NULL AND c.awaiting_reply_until >= $3::date)) OR
        ($2::text = 'no_followup' AND NOT (c.last_outreach_at IS NOT NULL AND (c.last_response_at IS NULL OR c.last_outreach_at > c.last_response_at) AND c.awaiting_reply_until IS NOT NULL AND c.awaiting_reply_until >= $3::date)))
-  AND ($4::text IS NULL OR
-       to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text))
+  AND ($4::text IS NULL
+       OR (to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) OR (c.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%')))
+       OR (NOT EXISTS (SELECT 1 FROM contact other WHERE other.deleted_at IS NULL AND (to_tsvector('english', other.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = other.id), '')) @@ plainto_tsquery('english', $4::text) OR (other.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = other.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%'))))
+           AND (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
+    FROM (SELECT (SELECT min(d.dist)
+                  FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
+                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        WHERE nw.word <> '') d
+                  WHERE d.dist <= t.max_dist) AS best
+          FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
+                FROM regexp_split_to_table(lower($4::text), '[[:space:][:punct:]]+') AS tword(word)
+                WHERE tword.word <> '') t) tw) IS NOT NULL))
 ORDER BY
   -- Relevance order applies only when searching without an explicit sort.
-  CASE WHEN $4::text IS NOT NULL AND $5::text = '' THEN
-    ts_rank(to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')), plainto_tsquery('english', $4::text))
-  END DESC,
+  -- A search answers from one tier (see "where"): full-text and substring
+  -- matches, or else typo matches. Full-text matches come first by ts_rank;
+  -- substring-only matches follow by trigram similarity to the full name;
+  -- typo matches order by total edit distance. Each rung is NULL for the rows
+  -- it does not order, so the rows tie on it.
+  CASE WHEN $4::text IS NOT NULL AND $5::text = '' THEN to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) END DESC,
+  CASE WHEN $4::text IS NOT NULL AND $5::text = '' THEN ts_rank(to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')), plainto_tsquery('english', $4::text)) END DESC,
+  CASE WHEN $4::text IS NOT NULL AND $5::text = '' AND NOT to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) AND (c.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%')) THEN similarity($4::text, c.full_name) END DESC,
+  CASE WHEN $4::text IS NOT NULL AND $5::text = '' AND NOT (to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) OR (c.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%'))) THEN (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
+    FROM (SELECT (SELECT min(d.dist)
+                  FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
+                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        WHERE nw.word <> '') d
+                  WHERE d.dist <= t.max_dist) AS best
+          FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
+                FROM regexp_split_to_table(lower($4::text), '[[:space:][:punct:]]+') AS tword(word)
+                WHERE tword.word <> '') t) tw) END ASC,
   CASE WHEN $5::text = 'name' AND $6::text = 'asc' THEN c.full_name END ASC,
   CASE WHEN $5::text = 'name' AND $6::text = 'desc' THEN c.full_name END DESC,
   CASE WHEN $5::text = 'location' AND $6::text = 'asc' THEN COALESCE(c.location, '') END ASC,
@@ -139,13 +173,37 @@ WHERE c.deleted_at IS NULL
   AND ($2::text = '' OR
        ($2::text = 'has_followup' AND (c.last_outreach_at IS NOT NULL AND (c.last_response_at IS NULL OR c.last_outreach_at > c.last_response_at) AND c.awaiting_reply_until IS NOT NULL AND c.awaiting_reply_until >= $3::date)) OR
        ($2::text = 'no_followup' AND NOT (c.last_outreach_at IS NOT NULL AND (c.last_response_at IS NULL OR c.last_outreach_at > c.last_response_at) AND c.awaiting_reply_until IS NOT NULL AND c.awaiting_reply_until >= $3::date)))
-  AND ($4::text IS NULL OR
-       to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text))
+  AND ($4::text IS NULL
+       OR (to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) OR (c.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%')))
+       OR (NOT EXISTS (SELECT 1 FROM contact other WHERE other.deleted_at IS NULL AND (to_tsvector('english', other.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = other.id), '')) @@ plainto_tsquery('english', $4::text) OR (other.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = other.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%'))))
+           AND (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
+    FROM (SELECT (SELECT min(d.dist)
+                  FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
+                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        WHERE nw.word <> '') d
+                  WHERE d.dist <= t.max_dist) AS best
+          FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
+                FROM regexp_split_to_table(lower($4::text), '[[:space:][:punct:]]+') AS tword(word)
+                WHERE tword.word <> '') t) tw) IS NOT NULL))
 ORDER BY
   -- Relevance order applies only when searching without an explicit sort.
-  CASE WHEN $4::text IS NOT NULL AND $5::text = '' THEN
-    ts_rank(to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')), plainto_tsquery('english', $4::text))
-  END DESC,
+  -- A search answers from one tier (see "where"): full-text and substring
+  -- matches, or else typo matches. Full-text matches come first by ts_rank;
+  -- substring-only matches follow by trigram similarity to the full name;
+  -- typo matches order by total edit distance. Each rung is NULL for the rows
+  -- it does not order, so the rows tie on it.
+  CASE WHEN $4::text IS NOT NULL AND $5::text = '' THEN to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) END DESC,
+  CASE WHEN $4::text IS NOT NULL AND $5::text = '' THEN ts_rank(to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')), plainto_tsquery('english', $4::text)) END DESC,
+  CASE WHEN $4::text IS NOT NULL AND $5::text = '' AND NOT to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) AND (c.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%')) THEN similarity($4::text, c.full_name) END DESC,
+  CASE WHEN $4::text IS NOT NULL AND $5::text = '' AND NOT (to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', $4::text) OR (c.full_name ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%' OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = c.id AND cm.value ILIKE '%' || replace(replace(replace($4::text, '\', '\\'), '%', '\%'), '_', '\_') || '%'))) THEN (SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
+    FROM (SELECT (SELECT min(d.dist)
+                  FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
+                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        WHERE nw.word <> '') d
+                  WHERE d.dist <= t.max_dist) AS best
+          FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
+                FROM regexp_split_to_table(lower($4::text), '[[:space:][:punct:]]+') AS tword(word)
+                WHERE tword.word <> '') t) tw) END ASC,
   CASE WHEN $5::text = 'name' AND $6::text = 'asc' THEN c.full_name END ASC,
   CASE WHEN $5::text = 'name' AND $6::text = 'desc' THEN c.full_name END DESC,
   CASE WHEN $5::text = 'location' AND $6::text = 'asc' THEN COALESCE(c.location, '') END ASC,
@@ -191,7 +249,12 @@ type ListContactsParams struct {
 // Unified contact listing (one WHERE + ORDER BY shape shared by the rows,
 // IDs, and count queries below — keep the three in lockstep):
 //
-//	search_query: NULL = no search; else full-text over full_name + method values
+//	search_query: NULL = no search; else a contact matches by full-text or by
+//	  case-insensitive substring of its full name or a method value; only when
+//	  no contact that is not deleted matches either way, it matches by typo
+//	  (typo_distance).
+//	  The cadence and followup filters narrow the result but do not choose
+//	  the tier.
 //	cadence_filter: '' = no filter, 'has_cadence' = non-empty cadence,
 //	  'no_cadence' = NULL or empty string (defensive; CHECK constraint prevents empty strings)
 //	followup_filter: '' = no filter, 'has_followup' = awaiting reply as of as_of_date, 'no_followup' = not awaiting reply

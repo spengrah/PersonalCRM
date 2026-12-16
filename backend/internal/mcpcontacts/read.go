@@ -51,7 +51,7 @@ type foundMethod struct {
 }
 
 // searchContacts pages ListContactsPage's matches for the query in its order
-// (CON-023: relevance, then name, then id). The cursor carries the next
+// (CON-023, CON-068: relevance, then name, then id). The cursor carries the next
 // page's offset; a contact deleted between two pages can shift one match past
 // the agent, which a repeated search recovers (ruling R15).
 func searchContacts(contacts *service.ContactService) func(context.Context, mcp.ReadEnv, searchInput) (mcp.Page[foundContact], error) {

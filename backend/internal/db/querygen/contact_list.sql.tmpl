@@ -1,3 +1,30 @@
+{{/*
+Search fragments. A fragment that takes a contact alias as its dot is used for
+the listed contact (c) and for the tier check's contact (other).
+*/ -}}
+{{define "document"}}to_tsvector('english', {{.}}.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = {{.}}.id), '')){{end -}}
+{{define "fulltext"}}{{template "document" .}} @@ plainto_tsquery('english', sqlc.narg(search_query)::text){{end -}}
+{{/* The term as an ILIKE pattern: the whole term anywhere, with \, % and _ matched literally. */ -}}
+{{define "pattern"}}'%' || replace(replace(replace(sqlc.narg(search_query)::text, '\', '\\'), '%', '\%'), '_', '\_') || '%'{{end -}}
+{{define "substring"}}({{.}}.full_name ILIKE {{template "pattern"}} OR EXISTS (SELECT 1 FROM contact_method cm WHERE cm.contact_id = {{.}}.id AND cm.value ILIKE {{template "pattern"}})){{end -}}
+{{define "matches"}}({{template "fulltext" .}} OR {{template "substring" .}}){{end -}}
+{{/*
+typo_distance is the sum, over the term's words, of each word's smallest
+osa_distance (migration 112) to a word of c's full name, or NULL when some
+term word is farther than its limit from every name word. A word is a run
+between spaces and punctuation, compared lowercased. The limit is 0 for a word
+of 1 or 2 characters, 1 for 3 to 5, and 2 for 6 or more.
+*/ -}}
+{{define "typo_distance"}}(SELECT CASE WHEN bool_and(tw.best IS NOT NULL) THEN sum(tw.best) END
+    FROM (SELECT (SELECT min(d.dist)
+                  FROM (SELECT osa_distance(t.word, nw.word, t.max_dist) AS dist
+                        FROM regexp_split_to_table(lower(c.full_name), '[[:space:][:punct:]]+') AS nw(word)
+                        WHERE nw.word <> '') d
+                  WHERE d.dist <= t.max_dist) AS best
+          FROM (SELECT tword.word, CASE WHEN length(tword.word) <= 2 THEN 0 WHEN length(tword.word) <= 5 THEN 1 ELSE 2 END AS max_dist
+                FROM regexp_split_to_table(lower(sqlc.narg(search_query)::text), '[[:space:][:punct:]]+') AS tword(word)
+                WHERE tword.word <> '') t) tw){{end -}}
+{{define "relevance"}}sqlc.narg(search_query)::text IS NOT NULL AND sqlc.arg(sort_field)::text = ''{{end -}}
 {{define "awaiting"}}(c.last_outreach_at IS NOT NULL AND (c.last_response_at IS NULL OR c.last_outreach_at > c.last_response_at) AND c.awaiting_reply_until IS NOT NULL AND c.awaiting_reply_until >= sqlc.arg(as_of_date)::date){{end -}}
 {{define "where"}}WHERE c.deleted_at IS NULL
   AND (sqlc.arg(cadence_filter)::text = '' OR
@@ -6,13 +33,21 @@
   AND (sqlc.arg(followup_filter)::text = '' OR
        (sqlc.arg(followup_filter)::text = 'has_followup' AND {{template "awaiting"}}) OR
        (sqlc.arg(followup_filter)::text = 'no_followup' AND NOT {{template "awaiting"}}))
-  AND (sqlc.narg(search_query)::text IS NULL OR
-       to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')) @@ plainto_tsquery('english', sqlc.narg(search_query)::text)){{end -}}
+  AND (sqlc.narg(search_query)::text IS NULL
+       OR {{template "matches" "c"}}
+       OR (NOT EXISTS (SELECT 1 FROM contact other WHERE other.deleted_at IS NULL AND {{template "matches" "other"}})
+           AND {{template "typo_distance"}} IS NOT NULL)){{end -}}
 {{define "orderby"}}ORDER BY
   -- Relevance order applies only when searching without an explicit sort.
-  CASE WHEN sqlc.narg(search_query)::text IS NOT NULL AND sqlc.arg(sort_field)::text = '' THEN
-    ts_rank(to_tsvector('english', c.full_name || ' ' || COALESCE((SELECT string_agg(cm.value, ' ') FROM contact_method cm WHERE cm.contact_id = c.id), '')), plainto_tsquery('english', sqlc.narg(search_query)::text))
-  END DESC,
+  -- A search answers from one tier (see "where"): full-text and substring
+  -- matches, or else typo matches. Full-text matches come first by ts_rank;
+  -- substring-only matches follow by trigram similarity to the full name;
+  -- typo matches order by total edit distance. Each rung is NULL for the rows
+  -- it does not order, so the rows tie on it.
+  CASE WHEN {{template "relevance"}} THEN {{template "fulltext" "c"}} END DESC,
+  CASE WHEN {{template "relevance"}} THEN ts_rank({{template "document" "c"}}, plainto_tsquery('english', sqlc.narg(search_query)::text)) END DESC,
+  CASE WHEN {{template "relevance"}} AND NOT {{template "fulltext" "c"}} AND {{template "substring" "c"}} THEN similarity(sqlc.narg(search_query)::text, c.full_name) END DESC,
+  CASE WHEN {{template "relevance"}} AND NOT {{template "matches" "c"}} THEN {{template "typo_distance"}} END ASC,
   CASE WHEN sqlc.arg(sort_field)::text = 'name' AND sqlc.arg(sort_order)::text = 'asc' THEN c.full_name END ASC,
   CASE WHEN sqlc.arg(sort_field)::text = 'name' AND sqlc.arg(sort_order)::text = 'desc' THEN c.full_name END DESC,
   CASE WHEN sqlc.arg(sort_field)::text = 'location' AND sqlc.arg(sort_order)::text = 'asc' THEN COALESCE(c.location, '') END ASC,
@@ -41,7 +76,12 @@
 -- name: ListContacts :many
 -- Unified contact listing (one WHERE + ORDER BY shape shared by the rows,
 -- IDs, and count queries below — keep the three in lockstep):
---   search_query: NULL = no search; else full-text over full_name + method values
+--   search_query: NULL = no search; else a contact matches by full-text or by
+--     case-insensitive substring of its full name or a method value; only when
+--     no contact that is not deleted matches either way, it matches by typo
+--     (typo_distance).
+--     The cadence and followup filters narrow the result but do not choose
+--     the tier.
 --   cadence_filter: '' = no filter, 'has_cadence' = non-empty cadence,
 --     'no_cadence' = NULL or empty string (defensive; CHECK constraint prevents empty strings)
 --   followup_filter: '' = no filter, 'has_followup' = awaiting reply as of as_of_date, 'no_followup' = not awaiting reply

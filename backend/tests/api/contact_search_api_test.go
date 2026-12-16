@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"personal-crm/backend/internal/api"
@@ -20,11 +22,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// searchNS builds a unique, hyphen-free per-subtest FTS token so search terms
+// searchNS builds a unique, hyphen-free per-subtest token so search terms
 // seeded by this test never collide with sibling rows on the shared package
-// DB. The list search path is plainto_tsquery full-text (contact.sql
-// ListContacts), so a single unique lexeme matches exactly the rows this
-// subtest seeded, regardless of other tests' data.
+// DB: no other row holds the token as a word or as a fragment, so a term
+// built from it matches exactly the rows this subtest seeded, regardless of
+// other tests' data.
 func searchNS(t *testing.T) string {
 	return "srch" + uuid.NewString()[:8]
 }
@@ -156,7 +158,7 @@ func TestContactSearchAPI_MatchesNameAndMethod(t *testing.T) {
 	router, contactRepo, methodRepo := newContactSearchAPITest(t)
 
 	t.Run("NameMatch", func(t *testing.T) {
-		// spec: CON-023
+		// spec: CON-023.full-text-match
 		ctx := t.Context()
 		tok := searchNS(t)
 		id := createSearchContact(t, ctx, contactRepo, "NameHit "+tok)
@@ -168,7 +170,7 @@ func TestContactSearchAPI_MatchesNameAndMethod(t *testing.T) {
 	})
 
 	t.Run("MethodValueMatch", func(t *testing.T) {
-		// spec: CON-023
+		// spec: CON-023.full-text-match
 		ctx := t.Context()
 		tokM := searchNS(t)
 		// The name deliberately does NOT contain tokM, and the token-bearing
@@ -199,7 +201,7 @@ func TestContactSearchAPI_RelevanceAndSortOverride(t *testing.T) {
 	router, contactRepo, _ := newContactSearchAPITest(t)
 
 	t.Run("DefaultOrder_IsRelevance", func(t *testing.T) {
-		// spec: CON-023
+		// spec: CON-023.relevance-default-order
 		ctx := t.Context()
 		tok := searchNS(t)
 		// HI: tok appears twice -> higher ts_rank (term frequency); name
@@ -221,7 +223,7 @@ func TestContactSearchAPI_RelevanceAndSortOverride(t *testing.T) {
 	})
 
 	t.Run("ExplicitSort_OverridesRelevance", func(t *testing.T) {
-		// spec: CON-023
+		// spec: CON-023.explicit-sort-overrides
 		ctx := t.Context()
 		// A fresh token: this subtest's own matched set, independent of
 		// DefaultOrder_IsRelevance's.
@@ -267,5 +269,218 @@ func TestContactSearchAPI_EmptyResult(t *testing.T) {
 		ids := searchResultIDs(t, w)
 		assert.Empty(t, ids, "an unmatched search term must return no contacts")
 		assert.False(t, searchContainsID(ids, seededID.String()), "an unmatched search term must not return the unrelated seeded contact")
+	})
+}
+
+// searchURL is the list route searched for term, with the term escaped so
+// spaces, % and \ reach the handler unchanged.
+func searchURL(term string, extra string) string {
+	return "/api/v1/contacts?search=" + url.QueryEscape(term) + extra
+}
+
+// typoOf returns tok with each byte at positions replaced by 'z'. A searchNS
+// token is "srch" plus eight hex digits, so a position from 4 to 11 always
+// changes, and the result is at edit distance len(positions) from tok.
+func typoOf(tok string, positions ...int) string {
+	b := []byte(tok)
+	for _, p := range positions {
+		b[p] = 'z'
+	}
+	return string(b)
+}
+
+// TestContactSearchAPI_SubstringMatch proves CON-023's substring arm: a term
+// that full-text search misses still finds a contact that holds it as a
+// fragment of its name or of a method value. Each term is built so the
+// full-text arm alone returns nothing for it.
+func TestContactSearchAPI_SubstringMatch(t *testing.T) {
+	t.Parallel()
+	router, contactRepo, methodRepo := newContactSearchAPITest(t)
+
+	t.Run("HyphenatedFragment", func(t *testing.T) {
+		// spec: CON-023.substring-match
+		ctx := t.Context()
+		tok := searchNS(t)
+		// Full-text stores "hyph-<tok>-back" as one compound lexeme, which the
+		// term's compound "hyph-<tok>" never equals.
+		id := createSearchContact(t, ctx, contactRepo, "Hyph-"+tok+"-Back Person")
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL("hyph-"+tok, "")))
+
+		assert.True(t, searchContainsID(ids, id.String()), "a hyphenated fragment of the name should find the contact")
+	})
+
+	t.Run("PartialWord", func(t *testing.T) {
+		// spec: CON-023.substring-match
+		ctx := t.Context()
+		tok := searchNS(t)
+		id := createSearchContact(t, ctx, contactRepo, "Jo"+tok+"anna Person")
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tok, "")))
+
+		assert.True(t, searchContainsID(ids, id.String()), "a term inside a name word should find the contact")
+	})
+
+	t.Run("MethodValueFragment", func(t *testing.T) {
+		// spec: CON-023.substring-match
+		ctx := t.Context()
+		tok := searchNS(t)
+		// The name holds a different token, so only the method value can match.
+		id := createSearchContact(t, ctx, contactRepo, "MethodFrag "+searchNS(t))
+		createSearchMethod(t, ctx, methodRepo, id, repository.ContactMethodEmail, tok+".person@example.com", true)
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tok+".pers", "")))
+
+		assert.True(t, searchContainsID(ids, id.String()), "a fragment of a method value should find the contact")
+	})
+
+	t.Run("PercentMatchesItself", func(t *testing.T) {
+		// spec: CON-023.substring-match
+		ctx := t.Context()
+		tok := searchNS(t)
+		withPercent := createSearchContact(t, ctx, contactRepo, tok+" 100% Sure")
+		// As a wildcard, the term's % would match "1000" too.
+		withoutPercent := createSearchContact(t, ctx, contactRepo, tok+" 1000 Sure")
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tok+" 100%", "")))
+
+		assert.True(t, searchContainsID(ids, withPercent.String()), "a name holding the term with its literal %% should match")
+		assert.False(t, searchContainsID(ids, withoutPercent.String()), "%% in the term must match a literal %%, not any text")
+	})
+
+	t.Run("DefaultOrder_FullTextThenSimilarity", func(t *testing.T) {
+		// spec: CON-023.relevance-default-order
+		ctx := t.Context()
+		tok := searchNS(t)
+		// Name order is the reverse of the expected relevance order: the
+		// full-text match sorts last by name, and the substring-only match
+		// with the lower trigram similarity (the longer name) sorts first.
+		fullText := createSearchContact(t, ctx, contactRepo, "Zzz "+tok)
+		closer := createSearchContact(t, ctx, contactRepo, "Bbb "+tok+"y")
+		farther := createSearchContact(t, ctx, contactRepo, "Aaa "+tok+"y with a much longer tail")
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tok, "")))
+
+		fullTextPos := searchPositionOf(ids, fullText.String())
+		closerPos := searchPositionOf(ids, closer.String())
+		fartherPos := searchPositionOf(ids, farther.String())
+		require.NotEqual(t, -1, fullTextPos)
+		require.NotEqual(t, -1, closerPos)
+		require.NotEqual(t, -1, fartherPos)
+		assert.Less(t, fullTextPos, closerPos, "a full-text match comes before every substring-only match")
+		assert.Less(t, closerPos, fartherPos, "substring-only matches order by trigram similarity to the full name")
+	})
+}
+
+// TestContactSearchAPI_TypoFallback proves CON-068: when no contact matches a
+// term by full-text or substring, contacts whose name words are each within
+// the edit-distance limit of the term's words match. Every term below holds a
+// typo of a searchNS token, or a typo of a name word beside the token, so no
+// contact matches it by full-text or substring and the fallback applies.
+func TestContactSearchAPI_TypoFallback(t *testing.T) {
+	t.Parallel()
+	router, contactRepo, _ := newContactSearchAPITest(t)
+
+	t.Run("Limits", func(t *testing.T) {
+		// spec: CON-068.every-term-word-near-a-name-word
+		cases := []struct {
+			name  string
+			given string
+			term  func(tok string) string
+			match bool
+		}{
+			{"long word one typo", "Person", func(tok string) string { return typoOf(tok, 5) }, true},
+			{"long word two typos", "Person", func(tok string) string { return typoOf(tok, 5, 7) }, true},
+			{"long word three typos", "Person", func(tok string) string { return typoOf(tok, 5, 7, 9) }, false},
+			{"short word one typo", "Bob", func(tok string) string { return "Bxb " + typoOf(tok, 5) }, true},
+			{"short word two typos", "Bob", func(tok string) string { return "Bxx " + typoOf(tok, 5) }, false},
+			{"two-letter word exact", "Al", func(tok string) string { return "al " + typoOf(tok, 5) }, true},
+			{"two-letter word one typo", "Al", func(tok string) string { return "Ax " + typoOf(tok, 5) }, false},
+			{"every term word must match", "Person", func(tok string) string { return typoOf(tok, 5) + " qqzzqqzz" }, false},
+			{"case-insensitive", "Person", func(tok string) string { return strings.ToUpper(typoOf(tok, 5)) }, true},
+			// An adjacent swap is one edit, so it fits a short word's limit.
+			{"Jhon finds John", "John", func(tok string) string { return "Jhon " + tok }, true},
+			{"Srah finds Sarah", "Sarah", func(tok string) string { return "Srah " + tok }, true},
+			{"Jonhson finds Johnson", "Johnson", func(tok string) string { return "Jonhson " + tok }, true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				tok := searchNS(t)
+				id := createSearchContact(t, ctx, contactRepo, tc.given+" "+tok)
+
+				ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tc.term(tok), "")))
+
+				assert.Equal(t, tc.match, searchContainsID(ids, id.String()), "term %q against name %q", tc.term(tok), tc.given+" "+tok)
+			})
+		}
+	})
+
+	t.Run("NotWhenFullTextMatches", func(t *testing.T) {
+		// spec: CON-068.typo-only-without-other-match
+		ctx := t.Context()
+		tok := searchNS(t)
+		exact := createSearchContact(t, ctx, contactRepo, "Exact "+tok)
+		near := createSearchContact(t, ctx, contactRepo, "Near "+typoOf(tok, 5))
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tok, "")))
+
+		assert.True(t, searchContainsID(ids, exact.String()))
+		assert.False(t, searchContainsID(ids, near.String()), "a typo match must not appear while a full-text match exists")
+	})
+
+	t.Run("NotWhenSubstringMatches", func(t *testing.T) {
+		// spec: CON-068.typo-only-without-other-match
+		ctx := t.Context()
+		tok := searchNS(t)
+		fragment := createSearchContact(t, ctx, contactRepo, "Fragment "+tok+"suffix")
+		near := createSearchContact(t, ctx, contactRepo, "Near "+typoOf(tok, 5))
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tok, "")))
+
+		assert.True(t, searchContainsID(ids, fragment.String()))
+		assert.False(t, searchContainsID(ids, near.String()), "a typo match must not appear while a substring match exists")
+	})
+
+	t.Run("NotDecidedByFilters", func(t *testing.T) {
+		// spec: CON-068.typo-only-without-other-match
+		ctx := t.Context()
+		tok := searchNS(t)
+		// The exact match has no cadence, so has_cadence filters it out; the
+		// typo match has a cadence and passes the filter. The filter must not
+		// turn on the fallback.
+		createSearchContact(t, ctx, contactRepo, "Exact "+tok)
+		weekly := "weekly"
+		near, err := contactRepo.CreateContact(ctx, repository.CreateContactRequest{FullName: "Near " + typoOf(tok, 5), Cadence: &weekly})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = contactRepo.HardDeleteContact(context.WithoutCancel(t.Context()), near.ID) })
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tok, "&cadence_filter=has_cadence")))
+
+		assert.False(t, searchContainsID(ids, near.ID.String()), "a filter that hides every full-text match must not bring in typo matches")
+	})
+
+	t.Run("DefaultOrder_DistanceThenName", func(t *testing.T) {
+		// spec: CON-068.typo-default-order
+		ctx := t.Context()
+		tok := searchNS(t)
+		twoTypos := createSearchContact(t, ctx, contactRepo, "Aaa "+typoOf(tok, 5, 7))
+		oneTypoLater := createSearchContact(t, ctx, contactRepo, "Zzz "+typoOf(tok, 5))
+		oneTypoEarlier := createSearchContact(t, ctx, contactRepo, "Bbb "+typoOf(tok, 9))
+
+		ids := searchResultIDs(t, doSearchGet(t, router, searchURL(tok, "")))
+
+		earlierPos := searchPositionOf(ids, oneTypoEarlier.String())
+		laterPos := searchPositionOf(ids, oneTypoLater.String())
+		twoPos := searchPositionOf(ids, twoTypos.String())
+		require.NotEqual(t, -1, earlierPos)
+		require.NotEqual(t, -1, laterPos)
+		require.NotEqual(t, -1, twoPos)
+		assert.Less(t, earlierPos, laterPos, "equal distances order by name")
+		assert.Less(t, laterPos, twoPos, "a smaller total edit distance comes first, ahead of name order")
+
+		sorted := searchResultIDs(t, doSearchGet(t, router, searchURL(tok, "&sort=name&order=asc")))
+		assert.Less(t, searchPositionOf(sorted, twoTypos.String()), searchPositionOf(sorted, oneTypoEarlier.String()), "an explicit sort overrides the distance order")
+		assert.Less(t, searchPositionOf(sorted, oneTypoEarlier.String()), searchPositionOf(sorted, oneTypoLater.String()))
 	})
 }
