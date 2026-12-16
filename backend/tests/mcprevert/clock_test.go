@@ -111,42 +111,73 @@ func TestRevertRestoresAClockTheCadenceChangeLeftOnItsDate(t *testing.T) {
 	assert.Equal(t, before, service.ContactClockOf(f.contact(t, c.ID)), "Spencer's date is back, not the monthly one")
 }
 
-// TestRevertOfABatchThatChangedTheCadenceAndLoggedAConversation reverts a
-// batch whose logged conversation moved the clock its cadence change left:
-// the batch's own clock is compared, and the clock before the batch comes
-// back.
-func TestRevertOfABatchThatChangedTheCadenceAndLoggedAConversation(t *testing.T) {
+// TestRevertRefusesACadenceChangeWithAConversation observes that a batch
+// that changed a contact's cadence and logged a conversation with them is
+// refused whole, and everything stays as the batch and what followed left
+// it (decision 20261216T050958Z-927188e41432).
+func TestRevertRefusesACadenceChangeWithAConversation(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	c := f.seed(t, factory.WithCadence("monthly"))
-	// Spencer logged the previous conversation two weeks ago.
-	_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionMutual,
-		accelerated.GetCurrentTime().UTC().Add(-14*24*time.Hour).Truncate(time.Second), "Lunch")
-	require.NoError(t, err)
-	before := service.ContactClockOf(f.contact(t, c.ID))
-	contactID := `"contact_id":"` + c.ID.String() + `"`
-	call := f.write(t, "batch", `"operations":[
-		{"tool":"update_contact","arguments":{`+contactID+`,"cadence":"weekly"}},
-		{"tool":"log_interaction","arguments":{`+contactID+`,"direction":"mutual","description":"Coffee"}}
-	]`, &struct{}{})
+	now := accelerated.GetCurrentTime().UTC().Truncate(time.Second)
+	batch := func(t *testing.T, id uuid.UUID) string {
+		t.Helper()
+		contactID := `"contact_id":"` + id.String() + `"`
+		call := f.write(t, "batch", `"operations":[
+			{"tool":"update_contact","arguments":{`+contactID+`,"cadence":"weekly"}},
+			{"tool":"log_interaction","arguments":{`+contactID+`,"direction":"mutual","occurred_at":"`+now.Add(-3*time.Hour).Format(time.RFC3339)+`","description":"Coffee"}}
+		]`, &struct{}{})
 
-	// spec: MCP-027.clock
-	var logged []string
-	for _, op := range f.LastCall(t).Operations {
-		if op.Tool == "log_interaction" {
-			for _, ch := range op.Changes {
-				logged = append(logged, ch.Entity+"/"+ch.Field)
+		// spec: MCP-027.clock
+		var logged []string
+		for _, op := range f.LastCall(t).Operations {
+			if op.Tool == "log_interaction" {
+				for _, ch := range op.Changes {
+					logged = append(logged, ch.Entity+"/"+ch.Field)
+				}
 			}
 		}
+		assert.Equal(t, []string{"contact/interaction_clock", "interaction/row"}, logged, "the clock the conversation left comes before the interaction")
+		return call
 	}
-	assert.Equal(t, []string{"contact/interaction_clock", "interaction/row"}, logged, "the clock the conversation left comes before the interaction")
+	// unchanged requires the refusal and that nothing it could reverse moved.
+	unchanged := func(t *testing.T, id uuid.UUID, call string) {
+		t.Helper()
+		before := f.contact(t, id)
+		participation, err := f.h.InteractionRepo().ListEffectiveParticipation(f.ctx, id)
+		require.NoError(t, err)
 
-	// spec: MCP-041.batch-whole, MCP-041.clock-restored
-	f.revert(t, call)
-	contact := f.contact(t, c.ID)
-	require.NotNil(t, contact.Cadence)
-	assert.Equal(t, "monthly", *contact.Cadence)
-	assert.Equal(t, before, service.ContactClockOf(contact))
+		// spec: MCP-042.cadence-with-interaction-refused
+		message := f.refused(t, call)
+		assert.Contains(t, message, "changed the cadence of contact "+id.String()+" and logged an interaction")
+		assert.Contains(t, message, "correct it in the GUI")
+		after := f.contact(t, id)
+		require.NotNil(t, after.Cadence)
+		assert.Equal(t, "weekly", *after.Cadence)
+		assert.Equal(t, service.ContactClockOf(before), service.ContactClockOf(after))
+		assert.Equal(t, before.AwaitingReplyUntil, after.AwaitingReplyUntil)
+		assert.Equal(t, before.LastContacted, after.LastContacted)
+		still, err := f.h.InteractionRepo().ListEffectiveParticipation(f.ctx, id)
+		require.NoError(t, err)
+		assert.Len(t, still, len(participation), "the logged conversation stays")
+	}
+
+	t.Run("after an unanswered message", func(t *testing.T) {
+		c := f.seed(t, factory.WithCadence("monthly"))
+		_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionOutbound, now.Add(-24*time.Hour), "A message")
+		require.NoError(t, err)
+		call := batch(t, c.ID)
+		unchanged(t, c.ID, call)
+	})
+
+	t.Run("followed by a later conversation", func(t *testing.T) {
+		c := f.seed(t, factory.WithCadence("monthly"))
+		_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionMutual, now.Add(-14*24*time.Hour), "Lunch")
+		require.NoError(t, err)
+		call := batch(t, c.ID)
+		_, err = f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionMutual, now, "Dinner")
+		require.NoError(t, err)
+		unchanged(t, c.ID, call)
+	})
 }
 
 // TestRevertKeepsAnAwaitingReplyWindow reverts cadence changes around a

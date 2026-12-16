@@ -713,12 +713,14 @@ behaviors:
         text: a revert_call call and a submit_research call, alone or in a batch, are refused
       - key: existing-facts-refused
         text: a call that changed an assertion that existed before it, other than the acceptance of a proposal through review_proposal, is refused, since the knowledge store has no inverse for a supersession, bound, widening, corroboration, promotion, merge or rejection
+      - key: cadence-with-interaction-refused
+        text: a call that both changed a contact's cadence and logged an interaction with that contact, alone or in a batch, is refused, with a message that says to correct it in the GUI, since removing the interaction under the call's cadence would reconcile the due date and the awaiting-reply window under the wrong cadence
       - key: before-recording-refused
         text: a call whose row says its change rows do not record the rows it created is refused
       - key: nothing-to-revert-refused
         text: a call that changed nothing is refused
     provenance: [revert_call plan (2026-12-15), mcp.RevertCall, mcprevert.Reverser]
-    notes: The rule for existing facts is Spencer's (decision 20261216T030914Z-1707534a1518). The comparison is the coordinator's (decision 20261216T041242Z-e1b1fbb0638e). A changed value is compared field by field, since the revert restores only the fields the call wrote, so an edit since to another field of the row is kept and blocks nothing. A created row is compared whole, owner included, since the revert removes it, with any later change the same call made to it applied; a created contact is compared on every profile value the GUI edits.
+    notes: The rule for existing facts is Spencer's (decision 20261216T030914Z-1707534a1518). The cadence-with-interaction refusal is the coordinator's (decision 20261216T050958Z-927188e41432). The comparison is the coordinator's (decision 20261216T041242Z-e1b1fbb0638e). A changed value is compared field by field, since the revert restores only the fields the call wrote, so an edit since to another field of the row is kept and blocks nothing. A created row is compared whole, owner included, since the revert removes it, with any later change the same call made to it applied; a created contact is compared on every profile value the GUI edits.
 
   # --- Tool text ---
 

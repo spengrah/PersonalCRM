@@ -83,6 +83,9 @@ func (r *Reverser) Revert(ctx context.Context, env mcp.WriteEnv, rows []reposito
 	if err := refuseExistingAssertions(changes); err != nil {
 		return err
 	}
+	if err := refuseCadenceWithInteraction(changes); err != nil {
+		return err
+	}
 
 	newest := map[string]int{}
 	for i, c := range changes {
@@ -148,6 +151,38 @@ func leftByCall(changes []change, i int) (json.RawMessage, error) {
 		}
 	}
 	return json.Marshal(row)
+}
+
+// refuseCadenceWithInteraction refuses a call that both changed a contact's
+// cadence and logged an interaction with that contact (decision
+// 20261216T050958Z-927188e41432). Reversing the two newest first removes the
+// interaction under the call's cadence, so the GUI's removal reconciles the
+// due date and the awaiting-reply window under the wrong cadence, and the
+// revert would report success with a wrong date.
+func refuseCadenceWithInteraction(changes []change) error {
+	cadence := map[uuid.UUID]bool{}
+	for _, c := range changes {
+		if mcp.Entity(c.Entity) == mcp.EntityContact && c.Field == mcp.FieldContactCadence {
+			cadence[c.EntityID] = true
+		}
+	}
+	for _, c := range changes {
+		if mcp.Entity(c.Entity) != mcp.EntityInteraction || c.Field != mcp.FieldRow {
+			continue
+		}
+		var row mcp.InteractionRow
+		if err := json.Unmarshal(c.Current, &row); err != nil {
+			return fmt.Errorf("decode interaction %s: %w", c.EntityID, err)
+		}
+		if cadence[row.ContactID] {
+			return &mcp.ToolError{
+				Code: "not_revertible",
+				Message: fmt.Sprintf("Your write changed the cadence of contact %s and logged an interaction with them, which revert_call cannot reverse together. Nothing was reverted. Tell Spencer to correct it in the GUI.",
+					row.ContactID),
+			}
+		}
+	}
+	return nil
 }
 
 // refuseExistingAssertions refuses a call that changed an assertion that
