@@ -497,6 +497,7 @@ type Interaction struct {
 	VenueID           *uuid.UUID `json:"venue_id"`
 	InteractionNodeID *uuid.UUID `json:"interaction_node_id"`
 	RecordedAt        time.Time  `json:"recorded_at"`
+	FoldedLogs        int32      `json:"folded_logs"`
 }
 
 type InteractionNode struct {

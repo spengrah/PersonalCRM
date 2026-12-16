@@ -75,7 +75,7 @@ VALUES (
     $7,
     $8
 )
-RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at
+RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs
 `
 
 type CreateInteractionParams struct {
@@ -114,12 +114,13 @@ func (q *Queries) CreateInteraction(ctx context.Context, arg CreateInteractionPa
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
 
 const FindInteractionBySourceRef = `-- name: FindInteractionBySourceRef :one
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE contact_id = $1 AND source = $2 AND source_ref = $3 AND deleted_at IS NULL
 LIMIT 1
 `
@@ -147,61 +148,13 @@ func (q *Queries) FindInteractionBySourceRef(ctx context.Context, arg FindIntera
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
-	)
-	return &i, err
-}
-
-const FindInteractionInWindow = `-- name: FindInteractionInWindow :one
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
-WHERE contact_id = $1
-  AND source = $2
-  AND direction = $3
-  AND deleted_at IS NULL
-  AND occurred_at BETWEEN $4 AND $5
-ORDER BY occurred_at DESC
-LIMIT 1
-`
-
-type FindInteractionInWindowParams struct {
-	ContactID   uuid.UUID `json:"contact_id"`
-	Source      string    `json:"source"`
-	Direction   string    `json:"direction"`
-	WindowStart time.Time `json:"window_start"`
-	WindowEnd   time.Time `json:"window_end"`
-}
-
-// Find an existing manual interaction within a time window for a given
-// direction (for manual deduplication). Direction is part of the dedup
-// key so a user logging outbound then inbound for the same contact
-// within the window correctly produces two separate rows.
-func (q *Queries) FindInteractionInWindow(ctx context.Context, arg FindInteractionInWindowParams) (*Interaction, error) {
-	row := q.db.QueryRow(ctx, FindInteractionInWindow,
-		arg.ContactID,
-		arg.Source,
-		arg.Direction,
-		arg.WindowStart,
-		arg.WindowEnd,
-	)
-	var i Interaction
-	err := row.Scan(
-		&i.ID,
-		&i.ContactID,
-		&i.Source,
-		&i.SourceRef,
-		&i.OccurredAt,
-		&i.Description,
-		&i.CreatedAt,
-		&i.DeletedAt,
-		&i.Direction,
-		&i.VenueID,
-		&i.InteractionNodeID,
-		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
 
 const FindRecentInteractionBySourceAndDirection = `-- name: FindRecentInteractionBySourceAndDirection :one
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE contact_id = $1
   AND source = $2
   AND direction = $3
@@ -262,12 +215,13 @@ func (q *Queries) FindRecentInteractionBySourceAndDirection(ctx context.Context,
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
 
 const FindRecentOutboundInteractionBySource = `-- name: FindRecentOutboundInteractionBySource :one
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE contact_id = $1
   AND source = $2
   AND direction = 'outbound'
@@ -315,12 +269,13 @@ func (q *Queries) FindRecentOutboundInteractionBySource(ctx context.Context, arg
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
 
 const FindRecentOutboundTelegramInteraction = `-- name: FindRecentOutboundTelegramInteraction :one
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE contact_id = $1
   AND source = 'telegram'
   AND direction = 'outbound'
@@ -362,12 +317,13 @@ func (q *Queries) FindRecentOutboundTelegramInteraction(ctx context.Context, arg
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
 
 const FindRecentTelegramInteraction = `-- name: FindRecentTelegramInteraction :one
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE contact_id = $1
   AND source = 'telegram'
   AND direction = $2
@@ -411,6 +367,66 @@ func (q *Queries) FindRecentTelegramInteraction(ctx context.Context, arg FindRec
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
+	)
+	return &i, err
+}
+
+const FoldInteractionInWindow = `-- name: FoldInteractionInWindow :one
+UPDATE interaction SET folded_logs = folded_logs + 1
+WHERE id = (
+    SELECT v.observation_id FROM interaction_observation_verdict v
+    WHERE v.contact_id = $1
+      AND v.source = $2
+      AND v.direction = $3
+      AND v.occurred_at BETWEEN $4 AND $5
+      AND NOT v.excluded
+    ORDER BY v.occurred_at DESC
+    LIMIT 1
+)
+RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs
+`
+
+type FoldInteractionInWindowParams struct {
+	ContactID   uuid.UUID `json:"contact_id"`
+	Source      string    `json:"source"`
+	Direction   string    `json:"direction"`
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+}
+
+// The window dedup of a log with no source_ref (ING-018): finds the newest
+// live interaction of the contact, source and direction within the window
+// that no correction excludes, and counts the log it folds into it,
+// returning the row. Direction is part of the dedup key so a user logging
+// outbound then inbound for the same contact within the window correctly
+// produces two separate rows. An interaction a removal or a revert excluded
+// is skipped, since a log folded into it would show nowhere. Finding and
+// counting are one statement, so no fold leaves the row as it was:
+// revert_call compares the count (MCP-042.changed-since-refused).
+func (q *Queries) FoldInteractionInWindow(ctx context.Context, arg FoldInteractionInWindowParams) (*Interaction, error) {
+	row := q.db.QueryRow(ctx, FoldInteractionInWindow,
+		arg.ContactID,
+		arg.Source,
+		arg.Direction,
+		arg.WindowStart,
+		arg.WindowEnd,
+	)
+	var i Interaction
+	err := row.Scan(
+		&i.ID,
+		&i.ContactID,
+		&i.Source,
+		&i.SourceRef,
+		&i.OccurredAt,
+		&i.Description,
+		&i.CreatedAt,
+		&i.DeletedAt,
+		&i.Direction,
+		&i.VenueID,
+		&i.InteractionNodeID,
+		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
@@ -445,7 +461,7 @@ func (q *Queries) GetEffectiveParticipationOfObservation(ctx context.Context, ar
 
 const GetInteraction = `-- name: GetInteraction :one
 
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction WHERE id = $1 AND deleted_at IS NULL
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction WHERE id = $1 AND deleted_at IS NULL
 `
 
 // Interaction queries
@@ -465,6 +481,7 @@ func (q *Queries) GetInteraction(ctx context.Context, id uuid.UUID) (*Interactio
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
@@ -565,7 +582,7 @@ func (q *Queries) InteractionRecordingSuppressedFollowUp(ctx context.Context, id
 }
 
 const ListContactInteractions = `-- name: ListContactInteractions :many
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE contact_id = $1 AND deleted_at IS NULL
 ORDER BY occurred_at DESC
 LIMIT $2 OFFSET $3
@@ -599,6 +616,7 @@ func (q *Queries) ListContactInteractions(ctx context.Context, arg ListContactIn
 			&i.VenueID,
 			&i.InteractionNodeID,
 			&i.RecordedAt,
+			&i.FoldedLogs,
 		); err != nil {
 			return nil, err
 		}
@@ -726,7 +744,7 @@ func (q *Queries) ListInteractionParticipants(ctx context.Context, nodeID uuid.U
 }
 
 const ListInteractionTreeObservations = `-- name: ListInteractionTreeObservations :many
-SELECT i.id, i.contact_id, i.source, i.source_ref, i.occurred_at, i.description, i.created_at, i.deleted_at, i.direction, i.venue_id, i.interaction_node_id, i.recorded_at, r.root_id::uuid AS root_id
+SELECT i.id, i.contact_id, i.source, i.source_ref, i.occurred_at, i.description, i.created_at, i.deleted_at, i.direction, i.venue_id, i.interaction_node_id, i.recorded_at, i.folded_logs, r.root_id::uuid AS root_id
 FROM unnest($1::uuid[]) AS r(root_id)
 CROSS JOIN LATERAL interaction_alias_tree(r.root_id) AS t(node_id)
 JOIN interaction i ON i.interaction_node_id = t.node_id AND i.deleted_at IS NULL
@@ -763,6 +781,7 @@ func (q *Queries) ListInteractionTreeObservations(ctx context.Context, rootIds [
 			&i.Interaction.VenueID,
 			&i.Interaction.InteractionNodeID,
 			&i.Interaction.RecordedAt,
+			&i.Interaction.FoldedLogs,
 			&i.RootID,
 		); err != nil {
 			return nil, err
@@ -776,7 +795,7 @@ func (q *Queries) ListInteractionTreeObservations(ctx context.Context, rootIds [
 }
 
 const ListInteractionsByIDs = `-- name: ListInteractionsByIDs :many
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
 `
 
@@ -803,6 +822,7 @@ func (q *Queries) ListInteractionsByIDs(ctx context.Context, ids []uuid.UUID) ([
 			&i.VenueID,
 			&i.InteractionNodeID,
 			&i.RecordedAt,
+			&i.FoldedLogs,
 		); err != nil {
 			return nil, err
 		}
@@ -935,7 +955,7 @@ func (q *Queries) ListObservationsInVenue(ctx context.Context, arg ListObservati
 }
 
 const ListSessionAttributedInteractions = `-- name: ListSessionAttributedInteractions :many
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE source = 'anarlog_sessions'
   AND source_ref LIKE $1
   AND deleted_at IS NULL
@@ -969,6 +989,7 @@ func (q *Queries) ListSessionAttributedInteractions(ctx context.Context, sourceR
 			&i.VenueID,
 			&i.InteractionNodeID,
 			&i.RecordedAt,
+			&i.FoldedLogs,
 		); err != nil {
 			return nil, err
 		}
@@ -1010,7 +1031,7 @@ func (q *Queries) SoftDeleteInteraction(ctx context.Context, id uuid.UUID) error
 }
 
 const TestGetInteractionIncludingDeleted = `-- name: TestGetInteractionIncludingDeleted :one
-SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at FROM interaction
+SELECT id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs FROM interaction
 WHERE contact_id = $1
   AND source = $2
   AND source_ref = $3
@@ -1041,6 +1062,7 @@ func (q *Queries) TestGetInteractionIncludingDeleted(ctx context.Context, arg Te
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
@@ -1070,7 +1092,7 @@ VALUES (
     $6,
     $7
 )
-RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at
+RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs
 `
 
 type TestInsertInteractionParams struct {
@@ -1113,6 +1135,7 @@ func (q *Queries) TestInsertInteraction(ctx context.Context, arg TestInsertInter
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
@@ -1123,7 +1146,7 @@ SET direction = $1,
     occurred_at = $2
 WHERE id = $3
   AND deleted_at IS NULL
-RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at
+RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs
 `
 
 type UpdateInteractionDirectionParams struct {
@@ -1149,6 +1172,7 @@ func (q *Queries) UpdateInteractionDirection(ctx context.Context, arg UpdateInte
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }
@@ -1159,7 +1183,7 @@ SET occurred_at = $1,
     description = $2
 WHERE id = $3
   AND deleted_at IS NULL
-RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at
+RETURNING id, contact_id, source, source_ref, occurred_at, description, created_at, deleted_at, direction, venue_id, interaction_node_id, recorded_at, folded_logs
 `
 
 type UpdateInteractionTimestampParams struct {
@@ -1185,6 +1209,7 @@ func (q *Queries) UpdateInteractionTimestamp(ctx context.Context, arg UpdateInte
 		&i.VenueID,
 		&i.InteractionNodeID,
 		&i.RecordedAt,
+		&i.FoldedLogs,
 	)
 	return &i, err
 }

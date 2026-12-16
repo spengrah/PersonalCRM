@@ -1196,7 +1196,8 @@ func contactByIsDerived(row *db.ComputeContactDatesAfterDeleteRow, due time.Time
 type ContactHoldings = db.CountContactHoldingsRow
 
 // CountHoldings counts the contact's methods, notes, live interactions,
-// household memberships, and accepted or proposed assertions that name it.
+// household memberships, accepted or proposed removals of it from an
+// interaction, and its other accepted or proposed assertions that name it.
 func (r *ContactRepository) CountHoldings(ctx context.Context, id uuid.UUID) (ContactHoldings, error) {
 	row, err := r.queries.CountContactHoldings(ctx, id)
 	if err != nil {

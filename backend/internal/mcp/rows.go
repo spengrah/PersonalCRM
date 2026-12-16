@@ -68,6 +68,11 @@ type InteractionRow struct {
 	Direction         string     `json:"direction"`
 	Description       *string    `json:"description"`
 	InteractionNodeID *uuid.UUID `json:"interaction_node_id"`
+	// FoldedLogs counts the later logs folded into the row, which wrote no
+	// row of their own. It is left out when 0, so a row recorded before the
+	// count existed compares equal to the row stored now until a log folds
+	// into it.
+	FoldedLogs int32 `json:"folded_logs,omitempty"`
 }
 
 // InteractionRowOf is i as a change row records it.
@@ -75,6 +80,7 @@ func InteractionRowOf(i *repository.Interaction) InteractionRow {
 	return InteractionRow{
 		ContactID: i.ContactID, Source: i.Source, OccurredAt: i.OccurredAt.UTC(),
 		Direction: i.Direction, Description: i.Description, InteractionNodeID: i.InteractionNodeID,
+		FoldedLogs: i.FoldedLogs,
 	}
 }
 

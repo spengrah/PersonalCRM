@@ -304,9 +304,12 @@ type Querier interface {
 	// revert_call's reads of the CRM. X-- only caller.
 	// What a contact holds beyond its own row: methods, notes, interactions it
 	// takes part in (effective participation, so an interaction a correction or
-	// a revert removed is not counted), a household membership, and accepted or proposed assertions
-	// that name it. revert_call soft-deletes a contact its call created only when
-	// every count is zero, so nothing added to it since is hidden with it.
+	// a revert removed is not counted), a household membership, the accepted or
+	// proposed removals of it from an interaction (not_participant_in, a
+	// correction list_facts does not show), and every other accepted or proposed
+	// assertion that names it. revert_call soft-deletes a contact its call
+	// created only when every count is zero, so nothing added to it since is
+	// hidden with it.
 	CountContactHoldings(ctx context.Context, id uuid.UUID) (*CountContactHoldingsRow, error)
 	CountContactInteractions(ctx context.Context, contactID uuid.UUID) (int64, error)
 	CountContactNotes(ctx context.Context, contactID uuid.UUID) (int64, error)
@@ -832,11 +835,6 @@ type Querier interface {
 	FindIdentityByAnarlogHumanID(ctx context.Context, anarlogHumanID string) (*ExternalIdentity, error)
 	// Find an existing interaction by contact, source, and source_ref (for deduplication)
 	FindInteractionBySourceRef(ctx context.Context, arg FindInteractionBySourceRefParams) (*Interaction, error)
-	// Find an existing manual interaction within a time window for a given
-	// direction (for manual deduplication). Direction is part of the dedup
-	// key so a user logging outbound then inbound for the same contact
-	// within the window correctly produces two separate rows.
-	FindInteractionInWindow(ctx context.Context, arg FindInteractionInWindowParams) (*Interaction, error)
 	FindJudgment(ctx context.Context, arg FindJudgmentParams) (uuid.UUID, error)
 	// The dedup lookup: the single LIVE assertion (proposed or accepted, not yet
 	// knowledge-closed) for a proposition_key. Backed by idx_assertion_live_proposition.
@@ -901,6 +899,16 @@ type Querier interface {
 	// (source, kind, source_container_id) unique.
 	FindVenueByContainer(ctx context.Context, arg FindVenueByContainerParams) (*Venue, error)
 	FinishJudgmentRun(ctx context.Context, arg FinishJudgmentRunParams) (int64, error)
+	// The window dedup of a log with no source_ref (ING-018): finds the newest
+	// live interaction of the contact, source and direction within the window
+	// that no correction excludes, and counts the log it folds into it,
+	// returning the row. Direction is part of the dedup key so a user logging
+	// outbound then inbound for the same contact within the window correctly
+	// produces two separate rows. An interaction a removal or a revert excluded
+	// is skipped, since a log folded into it would show nowhere. Finding and
+	// counting are one statement, so no fold leaves the row as it was:
+	// revert_call compares the count (MCP-042.changed-since-refused).
+	FoldInteractionInWindow(ctx context.Context, arg FoldInteractionInWindowParams) (*Interaction, error)
 	// Used by MacHostAuthMiddleware. Filters revoked hosts so a revoked
 	// daemon's bearer key cannot authenticate.
 	GetActiveMacHostByID(ctx context.Context, id uuid.UUID) (*MacHost, error)
