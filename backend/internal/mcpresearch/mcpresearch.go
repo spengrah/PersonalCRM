@@ -37,8 +37,9 @@ func ResearchTools(deps ResearchToolDeps) []mcp.Tool {
 	}
 	r := &research{deps: deps}
 	return []mcp.Tool{
-		mcp.WriteShaped("submit_research", description,
+		mcp.NotRevertible(mcp.WriteShaped("submit_research", description,
 			mcp.RequiresPermission(mcp.PermissionResearchSubmit), false, r.shape, r.submit),
+			"Research is matched to a contact by the CRM, and what it stored is not shown to you. Tell Spencer what to undo."),
 	}
 }
 

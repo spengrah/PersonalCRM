@@ -17,24 +17,43 @@ INSERT INTO note (contact_id, body, category)
 SELECT $1, $2::text, 'notepad'
 WHERE char_length($2::text) <= $3::int
 ON CONFLICT (contact_id) WHERE category = 'notepad'
-DO UPDATE SET body = note.body || E'\n\n' || EXCLUDED.body, updated_at = NOW()
-WHERE char_length(note.body) + 2 + char_length(EXCLUDED.body) <= $3::int
-RETURNING id, contact_id, body, category, created_at, updated_at, source_ref
+DO UPDATE SET body = note.body || $4::text || EXCLUDED.body, updated_at = NOW()
+WHERE char_length(note.body) + char_length($4::text) + char_length(EXCLUDED.body) <= $3::int
+RETURNING id, contact_id, body, category, created_at, updated_at, source_ref, (xmax = 0)::boolean AS created
 `
 
 type AppendToContactNotepadParams struct {
 	ContactID uuid.UUID `json:"contact_id"`
 	Text      string    `json:"text"`
 	MaxChars  int32     `json:"max_chars"`
+	Separator string    `json:"separator"`
 }
 
-// Appends text to the contact's notepad as a new paragraph, or creates the
+type AppendToContactNotepadRow struct {
+	ID        uuid.UUID  `json:"id"`
+	ContactID uuid.UUID  `json:"contact_id"`
+	Body      string     `json:"body"`
+	Category  *string    `json:"category"`
+	CreatedAt *time.Time `json:"created_at"`
+	UpdatedAt *time.Time `json:"updated_at"`
+	SourceRef *string    `json:"source_ref"`
+	Created   bool       `json:"created"`
+}
+
+// Appends separator and text to the contact's notepad, or creates the
 // notepad holding the text, in one statement: the update runs under the
 // notepad row's lock on the body as it stands then. No row comes back when
 // the result would hold more than max_chars characters, and nothing changes.
-func (q *Queries) AppendToContactNotepad(ctx context.Context, arg AppendToContactNotepadParams) (*Note, error) {
-	row := q.db.QueryRow(ctx, AppendToContactNotepad, arg.ContactID, arg.Text, arg.MaxChars)
-	var i Note
+// created is true when the statement inserted the notepad: an inserted row
+// has no deleting or locking transaction, so its xmax is 0.
+func (q *Queries) AppendToContactNotepad(ctx context.Context, arg AppendToContactNotepadParams) (*AppendToContactNotepadRow, error) {
+	row := q.db.QueryRow(ctx, AppendToContactNotepad,
+		arg.ContactID,
+		arg.Text,
+		arg.MaxChars,
+		arg.Separator,
+	)
+	var i AppendToContactNotepadRow
 	err := row.Scan(
 		&i.ID,
 		&i.ContactID,
@@ -43,6 +62,7 @@ func (q *Queries) AppendToContactNotepad(ctx context.Context, arg AppendToContac
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SourceRef,
+		&i.Created,
 	)
 	return &i, err
 }

@@ -1863,3 +1863,9 @@ SELECT COUNT(*) FROM event
 WHERE kind = 'interaction.manual'
   AND payload->>'source_ref' = sqlc.arg(source_ref)::text
   AND (payload->>'contact_id')::uuid = sqlc.arg(contact_id)::uuid;
+
+-- name: TestMarkMCPCallBeforeCreationsRecorded :exec
+-- Test-only: marks a call as written before migration 112, when change rows
+-- did not record the rows a call created, so a test can show revert_call
+-- refuses such a call.
+UPDATE mcp_call SET records_creations = FALSE WHERE id = sqlc.arg(id);

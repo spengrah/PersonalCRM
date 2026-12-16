@@ -82,11 +82,13 @@ type Querier interface {
 	// records interactions directly for past events (see rematch plan Design
 	// Decision 6) so the scheduler race is avoided at the source.
 	AppendMatchedContact(ctx context.Context, arg AppendMatchedContactParams) error
-	// Appends text to the contact's notepad as a new paragraph, or creates the
+	// Appends separator and text to the contact's notepad, or creates the
 	// notepad holding the text, in one statement: the update runs under the
 	// notepad row's lock on the body as it stands then. No row comes back when
 	// the result would hold more than max_chars characters, and nothing changes.
-	AppendToContactNotepad(ctx context.Context, arg AppendToContactNotepadParams) (*Note, error)
+	// created is true when the statement inserted the notepad: an inserted row
+	// has no deleting or locking transaction, so its xmax is 0.
+	AppendToContactNotepad(ctx context.Context, arg AppendToContactNotepadParams) (*AppendToContactNotepadRow, error)
 	// =====================================================================
 	// GChat edit/delete reconciliation queries. Scoped by (source,
 	// external_id) so they hit ALL fanned-out rows for one upstream message
@@ -298,6 +300,12 @@ type Querier interface {
 	// ORDER BY state for deterministic output.
 	CountActiveRiverJobsByStateBySourceForTest(ctx context.Context, source string) ([]*CountActiveRiverJobsByStateBySourceForTestRow, error)
 	CountAllUnmatchedExternalContacts(ctx context.Context, includeUnresolvedTelegram bool) (int64, error)
+	// revert_call's reads of the CRM. X-- only caller.
+	// What a contact holds beyond its own row: methods, notes, live
+	// interactions, a household membership, and accepted or proposed assertions
+	// that name it. revert_call soft-deletes a contact its call created only when
+	// every count is zero, so nothing added to it since is hidden with it.
+	CountContactHoldings(ctx context.Context, id uuid.UUID) (*CountContactHoldingsRow, error)
 	CountContactInteractions(ctx context.Context, contactID uuid.UUID) (int64, error)
 	CountContactNotes(ctx context.Context, contactID uuid.UUID) (int64, error)
 	// CountContactTagsWithDeletedContact counts the contact_tag rows the migration
@@ -336,6 +344,8 @@ type Querier interface {
 	// Stored card rows only, not the derived default, so a test can show the
 	// default is derived on read.
 	CountHolidayCardRowsForTest(ctx context.Context, arg CountHolidayCardRowsForTestParams) (int64, error)
+	// How many contacts, live or not, belong to the household.
+	CountHouseholdMemberships(ctx context.Context, householdID uuid.UUID) (int64, error)
 	// Membership rows for a contact whatever its deleted_at, so a test can show a
 	// soft delete removed the row rather than hid it.
 	CountHouseholdMembershipsForTest(ctx context.Context, contactID uuid.UUID) (int64, error)
@@ -602,6 +612,8 @@ type Querier interface {
 	// runs.
 	DeleteExternalIdentitiesBySource(ctx context.Context, source string) (int64, error)
 	DeleteExternalIdentitiesBySourceID(ctx context.Context, sourceID *string) (int64, error)
+	// Deletes a household; its card rows and memberships go with it.
+	DeleteHousehold(ctx context.Context, id uuid.UUID) error
 	// Households a test created carry its prefix in the envelope name; deleting
 	// one cascades its members and card rows.
 	DeleteHouseholdsByEnvelopePrefix(ctx context.Context, prefix string) (int64, error)
@@ -824,6 +836,8 @@ type Querier interface {
 	FindLiveVenueFlag(ctx context.Context, arg FindLiveVenueFlagParams) (uuid.UUID, error)
 	// The top-level ok row that owns an agent's request id.
 	FindMCPOKCall(ctx context.Context, arg FindMCPOKCallParams) (*McpCall, error)
+	// The revert_call row that reversed the call, when one did.
+	FindMCPRevertOf(ctx context.Context, callID uuid.UUID) (*McpCall, error)
 	FindMethodsByNormalizedValue(ctx context.Context, arg FindMethodsByNormalizedValueParams) ([]*FindMethodsByNormalizedValueRow, error)
 	// Find a pending follow-up task for a contact. Matches both 'managed'
 	// and 'pending_remote_create' live states so the two-step create flow
@@ -1766,6 +1780,9 @@ type Querier interface {
 	ListMCPChanges(ctx context.Context, callIds []uuid.UUID) ([]*McpChange, error)
 	// Every credential of every agent, without the secret's digest.
 	ListMCPCredentials(ctx context.Context) ([]*ListMCPCredentialsRow, error)
+	// Every top-level row of an agent's request id, ok or not, in the order they
+	// were written.
+	ListMCPTopLevelCallsByRequest(ctx context.Context, arg ListMCPTopLevelCallsByRequestParams) ([]*McpCall, error)
 	ListMacHosts(ctx context.Context) ([]*MacHost, error)
 	// List all managed tasks for a provider (for reconciliation)
 	ListManagedContactTasks(ctx context.Context, provider string) ([]*ListManagedContactTasksRow, error)
@@ -1878,6 +1895,9 @@ type Querier interface {
 	// the kind, whichever run holds the judgment.
 	ListShownFlagDecisions(ctx context.Context, arg ListShownFlagDecisionsParams) ([]*ListShownFlagDecisionsRow, error)
 	ListSignalsForSubject(ctx context.Context, subjectNodeID uuid.UUID) ([]*RelationshipSignal, error)
+	// The years for which the household's card row stores anything: a Sending
+	// choice, I sent or They sent.
+	ListStoredHolidayCardYears(ctx context.Context, householdID uuid.UUID) ([]int32, error)
 	// Lists rows with matched_contact_id IS NULL — i.e., rows that the
 	// ingest service accepted into staging but couldn't match to a contact
 	// at the time. The crm-admin --messages-rematch-stranded command
@@ -2237,6 +2257,8 @@ type Querier interface {
 	// @notification MUST already have InitialHistBootstrapInlinePayload nil'd.
 	RecordWhatsAppHistoryNotification(ctx context.Context, arg RecordWhatsAppHistoryNotificationParams) (uuid.UUID, error)
 	RemoveContactTag(ctx context.Context, arg RemoveContactTagParams) error
+	// Takes a contact out of the household, when it belongs to it.
+	RemoveHouseholdMember(ctx context.Context, arg RemoveHouseholdMemberParams) (int64, error)
 	RemoveHouseholdMembersNotIn(ctx context.Context, arg RemoveHouseholdMembersNotInParams) error
 	// Replace source contact ID with target contact ID in calendar event matched_contact_ids array
 	// Uses array_replace for efficient in-place replacement
@@ -2449,6 +2471,9 @@ type Querier interface {
 	// re-read (never trusting a stale client row); an empty slice marshals to
 	// nil bytes → SQL NULL.
 	SetExternalContactPendingAndDismissed(ctx context.Context, arg SetExternalContactPendingAndDismissedParams) (*ExternalContact, error)
+	// Sets the stored values of a household's card row for a year, which must
+	// exist, exactly as given: a NULL sending stores no Sending choice.
+	SetHolidayCardStored(ctx context.Context, arg SetHolidayCardStoredParams) error
 	SetJudgmentAppearanceEffects(ctx context.Context, arg SetJudgmentAppearanceEffectsParams) error
 	// Records the date an outcome's obligation held when the user first reviewed
 	// the later date the outcome suggests.
@@ -3469,6 +3494,10 @@ type Querier interface {
 	// sleep) that LockContactForDateRecompute is acquired as a blocking statement.
 	// Production code must NOT call this.
 	TestLockContactForUpdateNoWait(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
+	// Test-only: marks a call as written before migration 112, when change rows
+	// did not record the rows a call created, so a test can show revert_call
+	// refuses such a call.
+	TestMarkMCPCallBeforeCreationsRecorded(ctx context.Context, id uuid.UUID) error
 	// TEST ONLY. Mirrors the legacy EXISTS / jsonb_array_elements form of
 	// FindEventsByAttendeeEmailUnmatchedForContact. Permanent regression guard.
 	// The CASE guard maps non-array JSONB to no-match instead of letting

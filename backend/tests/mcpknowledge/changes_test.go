@@ -45,11 +45,19 @@ func TestAssertionChanges(t *testing.T) {
 	// assertion in want, each holding that assertion's state before and after.
 	// Each row consumes its assertion, so a second row of one assertion fails
 	// even when the count matches.
+	// A row recording an assertion the call created is not a state change,
+	// and is left out.
 	requireStates := func(t *testing.T, call gotCall, want map[uuid.UUID][2]service.AssertionState) {
 		t.Helper()
-		require.Len(t, call.Changes, len(want))
-		unmatched := maps.Clone(want)
+		var changes []gotChange
 		for _, c := range call.Changes {
+			if c.Field != mcp.FieldRow {
+				changes = append(changes, c)
+			}
+		}
+		require.Len(t, changes, len(want))
+		unmatched := maps.Clone(want)
+		for _, c := range changes {
 			assert.Equal(t, string(mcp.EntityAssertion), c.Entity)
 			assert.Equal(t, mcp.FieldAssertionState, c.Field)
 			states, ok := unmatched[c.EntityID]
@@ -71,13 +79,17 @@ func TestAssertionChanges(t *testing.T) {
 		old := f.assertFact(t, c, dated)
 		before := stored(t, old.ID)
 		require.NotNil(t, before.TrustTier)
-		f.assertFact(t, c, `"predicate":"job_title","value":"Manager"`)
+		successor := f.assertFact(t, c, `"predicate":"job_title","value":"Manager"`)
 
 		call := f.lastCall(t)
 		require.Equal(t, "assert_fact", call.Tool)
 		after := stored(t, old.ID)
 		assert.Equal(t, repository.AssertionStatusSuperseded, after.Status)
 		requireStates(t, call, map[uuid.UUID][2]service.AssertionState{old.ID: {before, after}})
+		// spec: MCP-027.creations
+		require.Equal(t, mcp.FieldRow, call.Changes[0].Field, "the assertion the call created is recorded first")
+		assert.Equal(t, successor.ID, call.Changes[0].EntityID)
+		assert.JSONEq(t, stateJSON(t, stored(t, successor.ID)), stateJSON(t, call.Changes[0].Current))
 	})
 
 	t.Run("an acceptance that supersedes", func(t *testing.T) {

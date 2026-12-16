@@ -1,0 +1,196 @@
+//go:build integration_testdb
+
+package mcprevert
+
+import (
+	"strconv"
+	"testing"
+
+	"personal-crm/backend/internal/accelerated"
+	"personal-crm/backend/internal/db"
+	"personal-crm/backend/internal/service"
+	"personal-crm/backend/internal/synthetic/factory"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestWritesRecordTheRowsTheyCreate observes the change rows of writes that
+// create rows: each created row, as written, and an append's notepad body
+// before and after.
+func TestWritesRecordTheRowsTheyCreate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+
+	t.Run("create_contact", func(t *testing.T) {
+		// spec: MCP-027.creations
+		var created struct {
+			ID      uuid.UUID `json:"id"`
+			Methods []struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"methods"`
+		}
+		f.write(t, "create_contact", `"full_name":"New Person","methods":[{"type":"email","value":"new-`+uuid.NewString()[:8]+`@example.com"}]`, &created)
+		call := f.LastCall(t)
+		require.Len(t, call.Changes, 2)
+		assert.Equal(t, "contact", call.Changes[0].Entity)
+		assert.Equal(t, created.ID, call.Changes[0].EntityID)
+		assert.Equal(t, "row", call.Changes[0].Field)
+		assert.Nil(t, call.Changes[0].Previous)
+		assert.Equal(t, map[string]any{"full_name": "New Person", "cadence": nil}, call.Changes[0].Current)
+		assert.Equal(t, "contact_method", call.Changes[1].Entity)
+		assert.Equal(t, created.Methods[0].ID, call.Changes[1].EntityID)
+	})
+
+	t.Run("append_to_notepad", func(t *testing.T) {
+		// spec: MCP-027.notepad-body
+		f.write(t, "append_to_notepad", `"contact_id":"`+c.ID.String()+`","text":"First"`, &struct{}{})
+		created := f.LastCall(t)
+		require.Len(t, created.Changes, 1)
+		assert.Equal(t, "note", created.Changes[0].Entity)
+		assert.Equal(t, "body", created.Changes[0].Field)
+		assert.Nil(t, created.Changes[0].Previous, "the append created the notepad")
+		assert.Equal(t, "First", created.Changes[0].Current)
+
+		f.write(t, "append_to_notepad", `"contact_id":"`+c.ID.String()+`","text":"Second"`, &struct{}{})
+		appended := f.LastCall(t)
+		require.Len(t, appended.Changes, 1)
+		assert.Equal(t, "First", appended.Changes[0].Previous)
+		assert.Equal(t, "First\n\nSecond", appended.Changes[0].Current)
+	})
+}
+
+// TestRevertRemovesACreatedContact reverts create_contact: its methods are
+// removed and the contact soft-deleted, unless it gained something since.
+func TestRevertRemovesACreatedContact(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	create := func(t *testing.T) (string, uuid.UUID) {
+		var created struct {
+			ID uuid.UUID `json:"id"`
+		}
+		call := f.write(t, "create_contact", `"full_name":"Created Person","methods":[{"type":"email","value":"created-`+uuid.NewString()[:8]+`@example.com","is_primary":true}]`, &created)
+		return call, created.ID
+	}
+
+	t.Run("untouched", func(t *testing.T) {
+		// spec: MCP-040.created-rows-removed
+		call, id := create(t)
+		got := f.revert(t, call)
+		require.Len(t, got.Changes, 2)
+		assert.Equal(t, "contact_method", got.Changes[0].Entity, "the method goes before the contact")
+		assert.Equal(t, "contact", got.Changes[1].Entity)
+		_, err := f.h.ContactService().GetContact(f.ctx, id)
+		assert.ErrorIs(t, err, db.ErrNotFound)
+	})
+
+	t.Run("gained a note since", func(t *testing.T) {
+		// spec: MCP-041.created-row-holdings-refused
+		call, id := create(t)
+		_, err := f.deps.Notes.SaveContactNotepad(f.ctx, id, "Spencer's note")
+		require.NoError(t, err)
+		message := f.refused(t, call)
+		assert.Contains(t, message, id.String())
+		assert.Contains(t, message, "notes")
+		assert.Len(t, f.contact(t, id).Methods, 1, "the method the call created stays")
+	})
+}
+
+// TestRevertRestoresTheNotepad reverts append_to_notepad: an append to a
+// notepad restores its body, and an append that created the notepad deletes
+// it as an empty save does.
+func TestRevertRestoresTheNotepad(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+	created := f.write(t, "append_to_notepad", `"contact_id":"`+c.ID.String()+`","text":"First"`, &struct{}{})
+	appended := f.write(t, "append_to_notepad", `"contact_id":"`+c.ID.String()+`","text":"Second"`, &struct{}{})
+
+	// spec: MCP-041.changed-since-refused
+	f.refused(t, created)
+
+	// spec: MCP-040.values-restored
+	f.revert(t, appended)
+	notepad, err := f.deps.Notes.GetContactNotepad(f.ctx, c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "First", notepad.Body)
+
+	// spec: MCP-040.created-rows-removed
+	f.revert(t, created)
+	notepad, err = f.deps.Notes.GetContactNotepad(f.ctx, c.ID)
+	require.NoError(t, err)
+	assert.Nil(t, notepad)
+}
+
+// TestRevertRemovesAHouseholdACardWriteCreated reverts set_holiday_card
+// for a contact in no household: the card state, the membership and the
+// one-person household all go.
+func TestRevertRemovesAHouseholdACardWriteCreated(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+	var card struct {
+		HouseholdID uuid.UUID `json:"household_id"`
+	}
+	year := accelerated.GetCurrentTime().Year()
+	call := f.write(t, "set_holiday_card", `"contact_id":"`+c.ID.String()+`","year":`+strconv.Itoa(year)+`,"received":true`, &card)
+	require.NotEqual(t, uuid.Nil, card.HouseholdID)
+
+	// spec: MCP-040.created-rows-removed, MCP-040.values-restored
+	f.revert(t, call)
+	ch, err := f.deps.Contacts.Households.GetContactHousehold(f.ctx, c.ID)
+	require.NoError(t, err)
+	assert.Nil(t, ch.Household, "the contact is in no household again")
+	_, err = f.deps.Contacts.Households.GetHousehold(f.ctx, card.HouseholdID)
+	assert.ErrorIs(t, err, db.ErrNotFound)
+}
+
+// TestRevertRestoresAPrimaryMethod reverts update_contact_method's
+// make_primary: the method that was primary is primary again.
+func TestRevertRestoresAPrimaryMethod(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t, factory.WithEmail(), factory.WithPrimaryMethod("email"))
+	var primary uuid.UUID
+	for _, m := range f.contact(t, c.ID).Methods {
+		if m.IsPrimary {
+			primary = m.ID
+		}
+	}
+	require.NotEqual(t, uuid.Nil, primary)
+	var added struct {
+		Method struct {
+			ID uuid.UUID `json:"id"`
+		} `json:"method"`
+	}
+	f.write(t, "add_contact_method", `"contact_id":"`+c.ID.String()+`","type":"email","value":"second-`+uuid.NewString()[:8]+`@example.com"`, &added)
+	call := f.write(t, "update_contact_method", `"contact_id":"`+c.ID.String()+`","method_id":"`+added.Method.ID.String()+`","make_primary":true`, &struct{}{})
+
+	// spec: MCP-040.values-restored
+	f.revert(t, call)
+	for _, m := range f.contact(t, c.ID).Methods {
+		assert.Equal(t, m.ID == primary, m.IsPrimary, "method %s", m.ID)
+	}
+}
+
+// TestRevertKeepsAContactAMoveTookFromAnotherHousehold reverts
+// update_household's addition of a contact from another household: the
+// contact goes back to the household it left.
+func TestRevertKeepsAContactAMoveTookFromAnotherHousehold(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+	households := f.deps.Contacts.Households
+	from, err := households.CreateHousehold(f.ctx, service.HouseholdInput{EnvelopeName: "The First", ContactIDs: []uuid.UUID{c.ID}})
+	require.NoError(t, err)
+	to, err := households.CreateHousehold(f.ctx, service.HouseholdInput{EnvelopeName: "The Second"})
+	require.NoError(t, err)
+	call := f.write(t, "update_household", `"household_id":"`+to.ID.String()+`","add_contact_ids":["`+c.ID.String()+`"]`, &struct{}{})
+
+	// spec: MCP-040.values-restored
+	f.revert(t, call)
+	assert.Len(t, f.household(t, from.ID).Members, 1)
+	assert.Empty(t, f.household(t, to.ID).Members)
+}

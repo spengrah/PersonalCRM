@@ -102,13 +102,23 @@ func toMembers(ms []service.HouseholdMember, except uuid.UUID) []member {
 	return out
 }
 
-// recordHousehold records each household field the write changed and each
-// contact it put in the household.
+// recordHousehold records the household when the write created it, each
+// household field the write changed, and each contact it put in the
+// household.
 func recordHousehold(env mcp.WriteEnv, w *service.HouseholdWrite) {
+	if w.Created {
+		recordCreatedHousehold(env, w.Household)
+	}
 	for _, f := range w.Fields {
 		env.Record(mcp.Change{Entity: mcp.EntityHousehold, EntityID: w.Household.ID, Field: f.Field, Previous: f.Previous, Current: f.Current})
 	}
 	recordMemberships(env, w.Memberships)
+}
+
+// recordCreatedHousehold records a household a call created, before any
+// membership or card change of it, so revert_call deletes it last.
+func recordCreatedHousehold(env mcp.WriteEnv, h service.Household) {
+	env.Record(mcp.Change{Entity: mcp.EntityHousehold, EntityID: h.ID, Field: mcp.FieldRow, Current: mcp.HouseholdRowOf(h)})
 }
 
 func recordMemberships(env mcp.WriteEnv, changes []service.MembershipChange) {
@@ -227,6 +237,9 @@ func setHolidayCard(households *service.HouseholdService) func(context.Context, 
 		}
 		if err != nil {
 			return cardResult{}, err
+		}
+		if w.Created != nil {
+			recordCreatedHousehold(env, *w.Created)
 		}
 		for _, c := range w.Changes {
 			env.Record(mcp.Change{

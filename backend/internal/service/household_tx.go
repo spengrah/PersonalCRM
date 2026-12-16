@@ -313,11 +313,13 @@ type CardChange struct {
 
 // CardWrite is what a caller-transaction card write did: the household and
 // its card state after it, each stored field it changed, and, when it
-// created a one-person household, the contact it put there.
+// created a one-person household, that household as created and the contact
+// it put there. Created is nil when the household existed.
 type CardWrite struct {
 	HouseholdID uuid.UUID
 	Card        CardState
 	Changes     []CardChange
+	Created     *Household
 	Memberships []MembershipChange
 }
 
@@ -356,6 +358,8 @@ func (s *HouseholdService) LogReceivedTx(ctx context.Context, tx pgx.Tx, year in
 		return CardWrite{}, err
 	}
 	if created {
+		household := householdOf(h)
+		w.Created = &household
 		w.Memberships = []MembershipChange{{ContactID: contactID, Current: h.ID}}
 	}
 	return w, nil

@@ -165,6 +165,7 @@ func addNote(notes *service.NoteService) func(context.Context, mcp.WriteEnv, add
 		if err != nil {
 			return written{}, noteError(err)
 		}
+		env.Record(mcp.Change{Entity: mcp.EntityNote, EntityID: n.ID, Field: mcp.FieldRow, Current: mcp.NoteRowOf(n)})
 		return toWritten(n), nil
 	}
 }
@@ -177,10 +178,11 @@ type appendInput struct {
 
 func appendToNotepad(notes *service.NoteService) func(context.Context, mcp.WriteEnv, appendInput) (written, error) {
 	return func(ctx context.Context, env mcp.WriteEnv, in appendInput) (written, error) {
-		n, err := notes.AppendToNotepadTx(ctx, env.Tx, in.ContactID, in.Text)
+		n, previous, err := notes.AppendToNotepadTx(ctx, env.Tx, in.ContactID, in.Text)
 		if err != nil {
 			return written{}, noteError(err)
 		}
+		env.Record(mcp.Change{Entity: mcp.EntityNote, EntityID: n.ID, Field: mcp.FieldNoteBody, Previous: previous, Current: n.Body})
 		return toWritten(n), nil
 	}
 }

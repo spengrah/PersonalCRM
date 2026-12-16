@@ -4040,6 +4040,18 @@ func (q *Queries) TestListViewColumns(ctx context.Context, viewName string) ([]*
 	return items, nil
 }
 
+const TestMarkMCPCallBeforeCreationsRecorded = `-- name: TestMarkMCPCallBeforeCreationsRecorded :exec
+UPDATE mcp_call SET records_creations = FALSE WHERE id = $1
+`
+
+// Test-only: marks a call as written before migration 112, when change rows
+// did not record the rows a call created, so a test can show revert_call
+// refuses such a call.
+func (q *Queries) TestMarkMCPCallBeforeCreationsRecorded(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, TestMarkMCPCallBeforeCreationsRecorded, id)
+	return err
+}
+
 const TestRegprocedureExists = `-- name: TestRegprocedureExists :one
 SELECT (to_regprocedure($1::text) IS NOT NULL)::boolean
 `

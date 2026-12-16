@@ -202,7 +202,7 @@ func (k *Knowledge) Review(ctx context.Context, env mcp.WriteEnv, proposalID uui
 	case err != nil:
 		return service.AssertOutcome{}, err
 	}
-	recordAssertionChanges(env, out.Changed)
+	recordAssertionChanges(env, out)
 	return out, nil
 }
 

@@ -103,8 +103,8 @@ type AssertionState struct {
 	ValidTo    *time.Time `json:"valid_to"`
 }
 
-// stateOf returns a's AssertionState.
-func stateOf(a *repository.Assertion) AssertionState {
+// AssertionStateOf returns a's AssertionState.
+func AssertionStateOf(a *repository.Assertion) AssertionState {
 	return AssertionState{
 		Status:     a.Status,
 		Confidence: a.Confidence,
@@ -147,9 +147,12 @@ type AssertionChange struct {
 }
 
 // AssertOutcome is the result of AssertTx, AcceptTx and RejectTx: the
-// resulting assertion and every existing assertion the call changed.
+// resulting assertion, whether the call inserted it, and every existing
+// assertion the call changed. A resulting assertion the call inserted is
+// never among Changed.
 type AssertOutcome struct {
 	Assertion *repository.Assertion
+	Created   bool
 	Changed   []AssertionChange
 }
 
@@ -1154,6 +1157,7 @@ func (s *AssertService) insertNewAndEmit(ctx context.Context, tx pgx.Tx, predica
 		return corr, true, cerr
 	}
 
+	changes.inserted[inserted.ID] = true
 	createKind := events.KindAssertionProposed
 	if status == repository.AssertionStatusAccepted {
 		createKind = events.KindAssertionAccepted

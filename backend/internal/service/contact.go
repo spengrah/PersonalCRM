@@ -675,9 +675,15 @@ func (s *ContactService) UpdateContact(ctx context.Context, id uuid.UUID, req re
 
 // ContactPatch names the contact fields a patch changes. A nil field is left
 // as stored.
+//
+// ClearCadence unsets the cadence, as the GUI's edit does when Spencer removes
+// it; only revert_call sets it, to restore a cadence that was unset, since
+// update_contact clears nothing. A patch sets Cadence or ClearCadence, not
+// both.
 type ContactPatch struct {
-	FullName *string
-	Cadence  *string
+	FullName     *string
+	Cadence      *string
+	ClearCadence bool
 }
 
 // The contact fields a ContactOverwrite names. Package mcp's change fields for
@@ -690,8 +696,8 @@ const (
 
 // ContactOverwrite is one contact field a patch changed. Field is
 // ContactFieldFullName or ContactFieldCadence. Previous is the stored value
-// read under the contact row lock the update takes: a string, or nil for a
-// cadence that was unset.
+// read under the contact row lock the update takes, and Current the value
+// written: each a string, or nil for a cadence that is unset.
 type ContactOverwrite struct {
 	Field    string
 	Previous any
@@ -732,14 +738,14 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldFullName, Previous: existing.FullName, Current: *patch.FullName})
 		}
 	}
-	if patch.Cadence != nil {
+	setsCadence := patch.Cadence != nil || patch.ClearCadence
+	if patch.Cadence != nil && patch.ClearCadence {
+		return nil, nil, errors.New("patch contact: a patch sets cadence or clears it, not both")
+	}
+	if setsCadence {
 		req.Cadence = patch.Cadence
-		if existing.Cadence == nil || *existing.Cadence != *patch.Cadence {
-			var previous any
-			if existing.Cadence != nil {
-				previous = *existing.Cadence
-			}
-			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldCadence, Previous: previous, Current: *patch.Cadence})
+		if previous, current := optionalValue(existing.Cadence), optionalValue(patch.Cadence); previous != current {
+			overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldCadence, Previous: previous, Current: current})
 		}
 	}
 
@@ -751,7 +757,7 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 			return nil, nil, fmt.Errorf("sync person node label: %w", err)
 		}
 	}
-	if patch.Cadence != nil {
+	if setsCadence {
 		if err = s.cadence.ApplyContactByOverride(ctx, tx, id, cadenceEditContactBy(patch.Cadence, existing)); err != nil {
 			return nil, nil, fmt.Errorf("apply cadence contact_by override: %w", err)
 		}
@@ -768,6 +774,15 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 	sortContactMethods(methods)
 	assignMethods(contact, methods)
 	return contact, overwrites, nil
+}
+
+// optionalValue is a nullable string as a ContactOverwrite records it: the
+// string, or nil.
+func optionalValue(v *string) any {
+	if v == nil {
+		return nil
+	}
+	return *v
 }
 
 // SetLocation sets a contact's Location alone, through the same knowledge
@@ -818,7 +833,17 @@ func (s *ContactService) DeleteContact(ctx context.Context, id uuid.UUID) (err e
 		}
 	}()
 
-	if err = s.contactRepo.SoftDeleteContactTx(ctx, tx, id); err != nil {
+	if err = s.DeleteContactTx(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// DeleteContactTx is DeleteContact's write inside the caller's transaction:
+// it soft-deletes the contact and its person node, and never begins, commits
+// or rolls back a transaction.
+func (s *ContactService) DeleteContactTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	if err := s.contactRepo.SoftDeleteContactTx(ctx, tx, id); err != nil {
 		return fmt.Errorf("soft delete contact: %w", err)
 	}
 	// node.id == contact.id; soft-delete the person node so its assertions drop
@@ -826,10 +851,10 @@ func (s *ContactService) DeleteContact(ctx context.Context, id uuid.UUID) (err e
 	// the base-queries repo is fine here. Idempotent if the node is already
 	// tombstoned (a merged-away source, say).
 	nodeRepo := repository.NewNodeRepository(s.database.Queries)
-	if err = nodeRepo.SoftDeleteNodeTx(ctx, tx, id); err != nil {
+	if err := nodeRepo.SoftDeleteNodeTx(ctx, tx, id); err != nil {
 		return fmt.Errorf("soft delete person node: %w", err)
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // RecordInteraction creates an interaction record and updates contact fields based on direction.

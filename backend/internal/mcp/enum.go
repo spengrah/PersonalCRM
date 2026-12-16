@@ -17,9 +17,9 @@ const (
 )
 
 // Entity is the kind of row a change row names: the value of
-// mcp_change.entity (spec "Overwrites and the change log"). Migration 111's
-// check constraint on mcp_change.entity is the database's one copy of this
-// set.
+// mcp_change.entity (spec "Overwrites and the change log"). The check
+// constraint on mcp_change.entity, last set by migration 112, is the
+// database's one copy of this set.
 type Entity string
 
 const (
@@ -29,12 +29,26 @@ const (
 	EntityHousehold       Entity = "household"
 	EntityHouseholdMember Entity = "household_member"
 	EntityHolidayCard     Entity = "holiday_card"
+	EntityNote            Entity = "note"
+	EntityInteraction     Entity = "interaction"
 )
 
 // The fields a change row may name, by entity (arc section 4). A field a
 // service's overwrite names is that service's constant, so the field a tool
 // records is the one the service writes.
 const (
+	// FieldRow is the field of a change row that records a whole row: one a
+	// call created, with previous null and current the row as the call wrote
+	// it, or one a revert_call call removed, with previous the row and
+	// current null. Every entity but household_member and holiday_card may
+	// name it; the row's value is the entity's type in rows.go.
+	FieldRow = "row"
+
+	// FieldNoteBody is the field of EntityNote that records a notepad body an
+	// append changed. Its previous value is null when the append created the
+	// notepad.
+	FieldNoteBody = "body"
+
 	// FieldContactFullName and FieldContactCadence are fields of EntityContact.
 	FieldContactFullName = service.ContactFieldFullName
 	FieldContactCadence  = service.ContactFieldCadence

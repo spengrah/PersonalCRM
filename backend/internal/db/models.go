@@ -712,22 +712,24 @@ type McpAgent struct {
 }
 
 type McpCall struct {
-	ID              uuid.UUID  `json:"id"`
-	Seq             *int64     `json:"seq"`
-	AgentID         uuid.UUID  `json:"agent_id"`
-	CredentialID    uuid.UUID  `json:"credential_id"`
-	Tool            string     `json:"tool"`
-	Intent          *string    `json:"intent"`
-	Arguments       []byte     `json:"arguments"`
-	RequestID       *string    `json:"request_id"`
-	ArgumentsSha256 []byte     `json:"arguments_sha256"`
-	Outcome         string     `json:"outcome"`
-	ErrorCode       *string    `json:"error_code"`
-	ReplayOf        *uuid.UUID `json:"replay_of"`
-	ParentCallID    *uuid.UUID `json:"parent_call_id"`
-	Result          []byte     `json:"result"`
-	DurationMs      int32      `json:"duration_ms"`
-	CreatedAt       time.Time  `json:"created_at"`
+	ID               uuid.UUID  `json:"id"`
+	Seq              *int64     `json:"seq"`
+	AgentID          uuid.UUID  `json:"agent_id"`
+	CredentialID     uuid.UUID  `json:"credential_id"`
+	Tool             string     `json:"tool"`
+	Intent           *string    `json:"intent"`
+	Arguments        []byte     `json:"arguments"`
+	RequestID        *string    `json:"request_id"`
+	ArgumentsSha256  []byte     `json:"arguments_sha256"`
+	Outcome          string     `json:"outcome"`
+	ErrorCode        *string    `json:"error_code"`
+	ReplayOf         *uuid.UUID `json:"replay_of"`
+	ParentCallID     *uuid.UUID `json:"parent_call_id"`
+	Result           []byte     `json:"result"`
+	DurationMs       int32      `json:"duration_ms"`
+	CreatedAt        time.Time  `json:"created_at"`
+	RecordsCreations bool       `json:"records_creations"`
+	Reverts          *uuid.UUID `json:"reverts"`
 }
 
 type McpChange struct {

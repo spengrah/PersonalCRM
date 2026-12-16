@@ -28,14 +28,15 @@ type coreHandlers struct {
 	ContactMethod     *handlers.ContactMethodHandler
 	Household         *handlers.HouseholdHandler
 
-	// The services behind ContactMethod, Household, Note and Interaction,
-	// which the MCP tools call too. ManualInteractions is nil in
+	// The services behind ContactMethod, Household, Note, Interaction and
+	// Correction, which the MCP tools call too. ManualInteractions is nil in
 	// interaction-mode off.
 	ContactMethods     *service.ContactMethodService
 	Households         *service.HouseholdService
 	Notes              *service.NoteService
 	InteractionContent *service.InteractionContentService
 	ManualInteractions *service.ManualInteractionHandler
+	Corrections        *service.InteractionCorrectionService
 }
 
 // buildCoreHandlers constructs the contact / note / interaction / interaction
@@ -109,5 +110,6 @@ func buildCoreHandlers(
 		Notes:              noteService,
 		InteractionContent: contentService,
 		ManualInteractions: manualHandler,
+		Corrections:        correctionService,
 	}
 }

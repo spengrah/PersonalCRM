@@ -232,3 +232,34 @@ ON CONFLICT (household_id, year) DO NOTHING;
 SELECT * FROM holiday_card
 WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year)
 FOR UPDATE;
+
+-- name: RemoveHouseholdMember :execrows
+-- Takes a contact out of the household, when it belongs to it.
+DELETE FROM household_member
+WHERE contact_id = sqlc.arg(contact_id) AND household_id = sqlc.arg(household_id);
+
+-- name: CountHouseholdMemberships :one
+-- How many contacts, live or not, belong to the household.
+SELECT COUNT(*) FROM household_member WHERE household_id = sqlc.arg(household_id);
+
+-- name: ListStoredHolidayCardYears :many
+-- The years for which the household's card row stores anything: a Sending
+-- choice, I sent or They sent.
+SELECT year FROM holiday_card
+WHERE household_id = sqlc.arg(household_id)
+  AND (sending IS NOT NULL OR sent OR received)
+ORDER BY year;
+
+-- name: DeleteHousehold :exec
+-- Deletes a household; its card rows and memberships go with it.
+DELETE FROM household WHERE id = sqlc.arg(id);
+
+-- name: SetHolidayCardStored :exec
+-- Sets the stored values of a household's card row for a year, which must
+-- exist, exactly as given: a NULL sending stores no Sending choice.
+UPDATE holiday_card SET
+    sending = sqlc.narg(sending)::boolean,
+    sent = sqlc.arg(sent),
+    received = sqlc.arg(received),
+    updated_at = NOW()
+WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year);

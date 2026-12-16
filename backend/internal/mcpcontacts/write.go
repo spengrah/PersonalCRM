@@ -168,8 +168,24 @@ func createContact(contacts *service.ContactService) func(context.Context, mcp.W
 		if err != nil {
 			return contactResult{}, err
 		}
+		recordCreatedContact(env, c)
 		return toContactResult(c), nil
 	}
+}
+
+// recordCreatedContact records a contact a call created and each method it
+// created with it, the contact first, so revert_call removes the methods
+// before the contact.
+func recordCreatedContact(env mcp.WriteEnv, c *repository.Contact) {
+	env.Record(mcp.Change{Entity: mcp.EntityContact, EntityID: c.ID, Field: mcp.FieldRow, Current: mcp.ContactRowOf(c)})
+	for _, m := range c.Methods {
+		recordCreatedMethod(env, m)
+	}
+}
+
+// recordCreatedMethod records a method a call created.
+func recordCreatedMethod(env mcp.WriteEnv, m repository.ContactMethod) {
+	env.Record(mcp.Change{Entity: mcp.EntityContactMethod, EntityID: m.ID, Field: mcp.FieldRow, Current: mcp.MethodRowOf(m)})
 }
 
 // updateContactInput is update_contact's input. A field left out keeps its
@@ -257,7 +273,11 @@ func addContactMethod(methods *service.ContactMethodService) func(context.Contex
 			return methodResult{}, methodError(err)
 		}
 		recordMethods(env, overwrites)
-		return toMethodResult(result)
+		out, err := toMethodResult(result)
+		if err == nil && out.Outcome == service.MethodOutcomeCreated {
+			recordCreatedMethod(env, *result.Results[0].Method)
+		}
+		return out, err
 	}
 }
 

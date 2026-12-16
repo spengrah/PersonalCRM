@@ -1318,7 +1318,7 @@ behaviors:
     type: invariant
     status: current
     surface: api
-    statement: the HTTP routes that expose assertions, graph nodes, edges, predicates or provenance are the read-only timeline item assertions read, the bench's judgment routes (KNW-049, KNW-050), and the MCP tools at /mcp that read facts (MCP-010), assert them (MCP-017), and list and review proposals (MCP-020); no MCP tool returns provenance quotes; the contact payload's derived location, birthday and how-met fields remain a client-visible projection of the store.
+    statement: the HTTP routes that expose assertions, graph nodes, edges, predicates or provenance are the read-only timeline item assertions read, the bench's judgment routes (KNW-049, KNW-050), and the MCP tools at /mcp that read facts (MCP-010), assert them (MCP-017), list and review proposals (MCP-020), and retract or reject the facts an agent's own write created (MCP-040); no MCP tool returns provenance quotes; the contact payload's derived location, birthday and how-met fields remain a client-visible projection of the store.
     provenance: [MCP server design (2026-12-13)]
     notes: Replaces KNW-038.
 
@@ -1369,5 +1369,7 @@ behaviors:
         text: the result lists every existing assertion the call superseded, bounded, widened, merged, corroborated with a changed confidence or trust tier, or moved out of proposed, beside the resulting row
       - key: prior-state
         text: each listed assertion carries its status, confidence, trust tier, valid_from and valid_to as they were before the call
+      - key: inserted-flagged
+        text: the result says whether the call inserted the resulting row, and a row the call inserted is never listed as changed
     provenance: [MCP server design (2026-12-13), AssertService.closeConflicts, AssertService.resolveAcceptConflicts, AssertService.RejectTx]
     notes: The MCP change log (MCP-027) records these.

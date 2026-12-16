@@ -123,7 +123,7 @@ func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContact
 	if err != nil {
 		return service.AssertOutcome{}, err
 	}
-	recordAssertionChanges(env, out.Changed)
+	recordAssertionChanges(env, out)
 	return out, nil
 }
 
@@ -326,10 +326,14 @@ func refuse(format string, args ...any) *mcp.ToolError {
 	return &mcp.ToolError{Code: "invalid_fact", Message: fmt.Sprintf(format, args...)}
 }
 
-// recordAssertionChanges records each existing assertion a call changed, with
-// its state before and after (MCP-027.kinds for assertions).
-func recordAssertionChanges(env mcp.WriteEnv, changed []service.AssertionChange) {
-	for _, c := range changed {
+// recordAssertionChanges records the assertion a call created, when it
+// created one, and each existing assertion it changed, with its state before
+// and after (MCP-027.kinds for assertions).
+func recordAssertionChanges(env mcp.WriteEnv, out service.AssertOutcome) {
+	if out.Created {
+		env.Record(mcp.Change{Entity: mcp.EntityAssertion, EntityID: out.Assertion.ID, Field: mcp.FieldRow, Current: mcp.AssertionRowOf(out.Assertion)})
+	}
+	for _, c := range out.Changed {
 		env.Record(mcp.Change{Entity: mcp.EntityAssertion, EntityID: c.AssertionID, Field: mcp.FieldAssertionState, Previous: c.Before, Current: c.After})
 	}
 }

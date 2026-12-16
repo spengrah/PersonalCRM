@@ -123,7 +123,9 @@ func TestSetHolidayCard(t *testing.T) {
 		assert.Equal(t, []uuid.UUID{c.ID}, memberIDs(h))
 		assert.Equal(t, h.ID, got.HouseholdID)
 		assert.True(t, got.Received)
-		assert.ElementsMatch(t, []mcptest.Change{
+		// spec: MCP-027.creations
+		assert.Equal(t, []mcptest.Change{
+			createdChange(h.ID, c.FullName, service.Address{}),
 			cardChange(h.ID, mcp.FieldHolidayCardReceived, year, ptr(false), ptr(true)),
 			{Entity: string(mcp.EntityHouseholdMember), EntityID: c.ID, Field: mcp.FieldHouseholdMemberHouseholdID, Previous: nil, Current: h.ID.String()},
 		}, call.Changes)

@@ -267,7 +267,9 @@ func ToolDeps(t *testing.T, h *synthetic.Harness, calls *repository.MCPRepositor
 			Content:  InteractionContentService(h),
 			Log:      h.ManualInteractionHandler(),
 		},
-		Knowledge: KnowledgeToolDeps(t, h),
-		Research:  ResearchToolDeps(t, h),
+		Knowledge:   KnowledgeToolDeps(t, h),
+		Research:    ResearchToolDeps(t, h),
+		Corrections: h.InteractionCorrectionService(),
+		Assert:      AssertService(t, h),
 	}
 }

@@ -119,18 +119,41 @@ func (s *NoteService) AddNoteTx(ctx context.Context, tx pgx.Tx, contactID uuid.U
 // edit saved since the caller read the notepad. Empty text is
 // ErrEmptyNoteText; an append that would leave the notepad over
 // MaxNotepadChars characters is ErrNotepadTooLong; neither changes anything.
-// It never replaces or deletes the notepad.
-func (s *NoteService) AppendToNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, text string) (*repository.Note, error) {
+// It never replaces or deletes the notepad. It returns the notepad and its
+// body before the append, nil when the append created the notepad.
+func (s *NoteService) AppendToNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, text string) (*repository.Note, *string, error) {
 	body := strings.TrimSpace(text)
 	if body == "" {
-		return nil, ErrEmptyNoteText
+		return nil, nil, ErrEmptyNoteText
 	}
 	if _, err := s.contactRepo.GetContactTx(ctx, tx, contactID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	note, err := repository.NewNoteRepository(db.New(tx)).AppendToNotepad(ctx, contactID, body, MaxNotepadChars)
+	note, created, err := repository.NewNoteRepository(db.New(tx)).AppendToNotepad(ctx, contactID, notepadSeparator, body, MaxNotepadChars)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, ErrNotepadTooLong
+		return nil, nil, ErrNotepadTooLong
 	}
-	return note, err
+	if err != nil || created {
+		return note, nil, err
+	}
+	// The statement appended the separator and body to the body it found.
+	previous := strings.TrimSuffix(note.Body, notepadSeparator+body)
+	return note, &previous, nil
+}
+
+// notepadSeparator is what an append puts between the notepad's body and the
+// appended paragraph.
+const notepadSeparator = "\n\n"
+
+// RestoreNotepadTx sets a live contact's notepad body to body inside tx, as
+// the GUI's notepad save stores it, or deletes the notepad when body is nil,
+// as the save of an empty body does (NTS-002). It restores a body an append
+// changed, so it neither trims body nor refuses it.
+func (s *NoteService) RestoreNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, body *string) error {
+	repo := repository.NewNoteRepository(db.New(tx))
+	if body == nil {
+		return repo.DeleteContactNotepad(ctx, contactID)
+	}
+	_, err := repo.UpsertNotepad(ctx, contactID, *body)
+	return err
 }

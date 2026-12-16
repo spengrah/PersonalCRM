@@ -1180,3 +1180,16 @@ func contactByMatchesStoredDate(stored *time.Time, expected time.Time) bool {
 	eY, eM, eD := expectedDate.Date()
 	return sY == eY && sM == eM && sD == eD
 }
+
+// ContactHoldings counts what a contact holds beyond its own row.
+type ContactHoldings = db.CountContactHoldingsRow
+
+// CountHoldings counts the contact's methods, notes, live interactions,
+// household memberships, and accepted or proposed assertions that name it.
+func (r *ContactRepository) CountHoldings(ctx context.Context, id uuid.UUID) (ContactHoldings, error) {
+	row, err := r.queries.CountContactHoldings(ctx, id)
+	if err != nil {
+		return ContactHoldings{}, err
+	}
+	return *row, nil
+}

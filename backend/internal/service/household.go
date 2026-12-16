@@ -117,6 +117,9 @@ type Household struct {
 	Address      Address
 }
 
+// HouseholdOf is the household h stores.
+func HouseholdOf(h *db.Household) Household { return householdOf(h) }
+
 func householdOf(h *db.Household) Household {
 	return Household{ID: h.ID, EnvelopeName: h.EnvelopeName, Address: addressOf(h)}
 }

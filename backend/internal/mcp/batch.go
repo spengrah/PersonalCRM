@@ -27,7 +27,7 @@ type batchInput struct {
 }
 
 type batchOperation struct {
-	Tool      string          `json:"tool" jsonschema:"The name of a write tool you can call, other than batch and send_feedback."`
+	Tool      string          `json:"tool" jsonschema:"The name of a write tool you can call, other than batch, send_feedback and revert_call."`
 	Arguments json.RawMessage `json:"arguments" jsonschema:"That tool's arguments as a JSON object, without intent and request_id."`
 }
 

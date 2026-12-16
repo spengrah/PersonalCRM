@@ -282,12 +282,6 @@ func (s *InteractionCorrectionService) merge(ctx context.Context, req Interactio
 // interaction as it stands, so it covers every later re-observation of those
 // source objects and never a source object merged in afterwards.
 func (s *InteractionCorrectionService) Remove(ctx context.Context, req InteractionRemovalRequest) (err error) {
-	if req.Everyone == (req.ContactIDs != nil) || (req.ContactIDs != nil && len(req.ContactIDs) == 0) {
-		return refused("a removal names exactly one scope: a non-empty contact list or everyone")
-	}
-	if !IsRemovalReason(req.Reason) {
-		return refused("reason %q is not duplicate, did_not_attend or did_not_happen", req.Reason)
-	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -297,6 +291,23 @@ func (s *InteractionCorrectionService) Remove(ctx context.Context, req Interacti
 			err = rbErr
 		}
 	}()
+	if err := s.RemoveTx(ctx, tx, req); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// RemoveTx is Remove inside the caller's transaction: it writes the removal,
+// recomputes the removed contacts' cadence fields and follow-up tasks, and
+// publishes interaction.corrected in tx, and never begins, commits or rolls
+// back a transaction.
+func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, req InteractionRemovalRequest) error {
+	if req.Everyone == (req.ContactIDs != nil) || (req.ContactIDs != nil && len(req.ContactIDs) == 0) {
+		return refused("a removal names exactly one scope: a non-empty contact list or everyone")
+	}
+	if !IsRemovalReason(req.Reason) {
+		return refused("reason %q is not duplicate, did_not_attend or did_not_happen", req.Reason)
+	}
 
 	// The not_participant_in assertions name each selected contact's node, on
 	// which AssertService takes the correction lock too; it is taken with the
@@ -400,10 +411,7 @@ func (s *InteractionCorrectionService) Remove(ctx context.Context, req Interacti
 	if err := s.recompute(ctx, tx, act, before); err != nil {
 		return err
 	}
-	if err := s.publish(ctx, tx, act, events.CorrectionRemoval, tree.Root, removed); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return s.publish(ctx, tx, act, events.CorrectionRemoval, tree.Root, removed)
 }
 
 // InteractionParticipant is one effective participant of an interaction: the

@@ -232,7 +232,7 @@ behaviors:
       - key: change
         text: update_contact_method changes a method's value or makes it primary
       - key: no-removal
-        text: no tool removes a method or clears a primary without setting another
+        text: no tool removes a method or clears a primary without setting another, except revert_call reversing its agent's own write (MCP-040)
     provenance: [MCP server design (2026-12-13), ContactMethodService.ApplyOperations]
 
   - id: MCP-016
@@ -265,7 +265,7 @@ behaviors:
       - key: refuses-empty-and-oversize
         text: empty text, and an append that would take the notepad past 50,000 characters, are refused and change nothing
       - key: never-replaces-or-deletes
-        text: no tool replaces the notepad's body or deletes it (NTS-002's empty-body delete is not reachable through MCP)
+        text: no tool replaces the notepad's body or deletes it (NTS-002's empty-body delete is not reachable through MCP), except revert_call restoring the body its agent's own append changed or deleting a notepad that append created (MCP-040)
     provenance: [MCP server design (2026-12-13), UpsertContactNoteByCategory]
 
   - id: MCP-017
@@ -346,11 +346,11 @@ behaviors:
     provenance: [MCP server design (2026-12-13), AssertService.AcceptTx, AssertService.RejectTx]
 
   - id: MCP-021
-    title: No tool deletes, merges, retracts or clears
+    title: No tool deletes, merges, retracts or clears, except to revert its agent's own write
     type: invariant
     status: current
     surface: api
-    statement: no MCP tool soft-deletes or hard-deletes a row, merges contacts, retracts an assertion, removes a contact method or a household member, replaces the notepad, or clears a field; the change log's previous values guide any correction, made as a new write
+    statement: no MCP tool soft-deletes or hard-deletes a row, merges contacts, retracts an assertion, removes a contact method or a household member, replaces the notepad, or clears a field, except revert_call, which does so only to reverse a write of the calling agent's own (MCP-040); the change log's previous values guide any other correction, made as a new write
     waivers:
       - then: statement
         reason: an absence of every such act across every tool, which no route test proves whole; the registry-wide route tests TestNoToolRemovesAMethod, TestNoToolRemovesAHouseholdMember and TestNoToolReplacesOrDeletesTheNotepad (backend/tests/mcpserver) prove its parts, and the rest is accepted by reading each tool group's inputs and handlers
@@ -463,11 +463,11 @@ behaviors:
   # --- Change log, call log, idempotency ---
 
   - id: MCP-027
-    title: Every overwrite records the value it replaced
+    title: Every overwrite records the value it replaced, and every creation the row it wrote
     type: data
     status: current
     surface: none
-    given: a write tool call that changes an existing value
+    given: a write tool call that changes an existing value or creates a row
     when: it commits
     then:
       - key: same-transaction
@@ -478,7 +478,13 @@ behaviors:
         text: changed contact name or cadence, changed method value or primary (with the demoted method), each assertion changed (KNW-095), a changed household envelope name or address field, a contact moved from another household (with the household it left), and a changed stored Sending choice, I sent or They sent are each recorded
       - key: readable-whole
         text: get_call and crm-admin mcp-calls show print a call's change rows whole, untruncated
-    provenance: [MCP server design (2026-12-13)]
+      - key: creations
+        text: each row a call creates (a contact, a contact method, a note, an interaction, a household, an assertion) is recorded by a change row with field row, previous null and current the row as the call wrote it
+      - key: notepad-body
+        text: an append to the notepad records the notepad's body before it, null when the append created the notepad, and after it
+      - key: creations-recorded-flag
+        text: each call row says whether its change rows record the rows the call created; a row written before they did says they do not
+    provenance: [MCP server design (2026-12-13), revert_call plan (2026-12-15)]
 
   - id: MCP-028
     title: Every authenticated call attempt is recorded
@@ -583,7 +589,7 @@ behaviors:
       - key: update-patch
         text: update_household changes only the envelope name and address fields present in the call; no field is cleared
       - key: members-added-only
-        text: update_household adds the contacts it names and never removes a member; no tool replaces a household's whole membership
+        text: update_household adds the contacts it names and never removes a member; no tool replaces a household's whole membership, and only revert_call takes a member out, one its agent's own write put in (MCP-040)
       - key: adding-moves
         text: adding a contact that belongs to another household moves it, since a contact belongs to at most one household (OCC-003)
       - key: no-interaction
@@ -603,7 +609,7 @@ behaviors:
       - key: same-rules-as-single
         text: each operation passes the same permission check, input schema and handler as a single call of its tool, so a batch can do nothing a series of single calls could not
       - key: no-reads-no-nesting
-        text: an operation naming a read tool, batch or send_feedback is refused
+        text: an operation naming a read tool, batch, send_feedback or revert_call is refused
       - key: checked-before-running
         text: an operation naming an unknown or forbidden tool denies the whole batch, and one failing its schema makes the whole batch malformed; either error gives the operation's index, and nothing runs
       - key: all-or-nothing
@@ -620,6 +626,64 @@ behaviors:
       - then: named-targets-only
         reason: a structural property of the registry's write-tool inputs, each batchable tool naming its target by id, by a submitted person's identifiers, or creating one; no Go route test distinguishes it, so it is accepted by reading the inputs
     provenance: [MCP server design (2026-12-13)]
+
+  # --- Reverting a write ---
+
+  - id: MCP-040
+    title: An agent reverts one of its own writes whole
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write, and one of its own successful write calls, named by the request id the agent sent with it
+    when: the agent calls revert_call with that request id
+    then:
+      - key: values-restored
+        text: each value the call changed returns to its value before the call, an empty or unset value included
+      - key: created-rows-removed
+        text: each row the call created is removed as the GUI removes it, through the services the GUI's routes use — a contact soft-deleted, a contact method removed, a household deleted, an added note deleted, a notepad the call created deleted as an empty save deletes it, and an interaction's participation removed as did not happen
+      - key: facts-ended
+        text: an assertion the call created is retracted when accepted and rejected when proposed, and a proposal the call accepted is retracted; no assertion is deleted
+      - key: batch-whole
+        text: a batch's operations are reverted together, newest change first, in one transaction
+      - key: interaction-side-effects
+        text: removing an interaction recomputes last contacted, cadence and follow-up as the GUI's removal does
+      - key: recorded-as-a-call
+        text: the revert is a call in the call log that names the call it reverted, with a change row for each value it restored and each row it removed
+      - key: result-names-changes
+        text: the result names the reverted call's tool and each value restored or row removed
+    provenance: [revert_call plan (2026-12-15), mcp.RevertCall, mcprevert.Reverser]
+    notes: Spencer chose a general reversal over a clear argument on the address tools (decision 20261216T030535Z-27cc8d6d6035). The revert learns what to reverse from the call's change rows alone, the only input mcp.Reverser takes, never by re-deriving what a tool did. A retry of the reverted write with its old request id replays its stored result without writing; the agent sends the write again with a new request id.
+
+  - id: MCP-041
+    title: A revert changes nothing unless the whole write can be reverted
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls revert_call
+    then:
+      - key: changed-since-refused
+        text: if any row or value the call changed or created holds something other than what the call left there, whoever changed it, the revert is refused as a tool error naming each such row, and nothing changes
+      - key: created-row-holdings-refused
+        text: a contact the call created that has since gained methods, notes, interactions, a household or facts, or a household the call created that has since gained members or card state, is not removed, and the revert is refused
+      - key: unknown-or-other-agent-refused
+        text: a request id that names no call of the agent, another agent's call included, is refused
+      - key: read-refused
+        text: a request id the agent gave only a read call is refused as a read, which changes nothing
+      - key: failed-refused
+        text: a request id whose calls all failed is refused, since a failed call changed nothing
+      - key: already-reverted-refused
+        text: a call already reverted is refused, and the call log admits one revert per call
+      - key: not-revertible-refused
+        text: a revert_call call and a submit_research call, alone or in a batch, are refused
+      - key: existing-facts-refused
+        text: a call that changed an assertion that existed before it, other than accepting a proposal, is refused, since the knowledge store has no inverse for a supersession, bound, widening, corroboration, merge or rejection
+      - key: before-recording-refused
+        text: a call whose row says its change rows do not record the rows it created is refused
+      - key: nothing-to-revert-refused
+        text: a call that changed nothing is refused
+    provenance: [revert_call plan (2026-12-15), mcp.RevertCall, mcprevert.Reverser]
+    notes: The rule for existing facts is Spencer's (decision 20261216T030914Z-1707534a1518).
 
   # --- Tool text ---
 

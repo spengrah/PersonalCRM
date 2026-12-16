@@ -182,6 +182,7 @@ func logInteraction(log Logger) func(context.Context, mcp.WriteEnv, logInput) (l
 		if err != nil {
 			return logged{}, err
 		}
+		env.Record(mcp.Change{Entity: mcp.EntityInteraction, EntityID: row.ID, Field: mcp.FieldRow, Current: mcp.InteractionRowOf(row)})
 		return logged{ID: row.ID, ContactID: row.ContactID, OccurredAt: row.OccurredAt, Direction: row.Direction, Description: row.Description}, nil
 	}
 }

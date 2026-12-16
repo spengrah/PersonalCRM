@@ -191,20 +191,23 @@ func (r *NoteRepository) CreateNoteWithSourceRef(ctx context.Context, contactID 
 	return &note, nil
 }
 
-// AppendToNotepad appends text to the contact's notepad as a new paragraph,
-// or creates the notepad holding text, in one statement. It returns
+// AppendToNotepad appends separator and text to the contact's notepad, or
+// creates the notepad holding text, in one statement. It returns
 // db.ErrNotFound, and changes nothing, when the notepad would hold more than
-// maxChars characters.
-func (r *NoteRepository) AppendToNotepad(ctx context.Context, contactID uuid.UUID, text string, maxChars int32) (*Note, error) {
+// maxChars characters. created says whether it created the notepad.
+func (r *NoteRepository) AppendToNotepad(ctx context.Context, contactID uuid.UUID, separator, text string, maxChars int32) (note *Note, created bool, err error) {
 	row, err := r.queries.AppendToContactNotepad(ctx, db.AppendToContactNotepadParams{
-		ContactID: contactID, Text: text, MaxChars: maxChars,
+		ContactID: contactID, Text: text, Separator: separator, MaxChars: maxChars,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, db.ErrNotFound
+		return nil, false, db.ErrNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	note := convertDbNote(row)
-	return &note, nil
+	n := convertDbNote(&db.Note{
+		ID: row.ID, ContactID: row.ContactID, Body: row.Body, Category: row.Category,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, SourceRef: row.SourceRef,
+	})
+	return &n, row.Created, nil
 }
