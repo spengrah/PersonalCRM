@@ -67,6 +67,7 @@ type cadenceWriter interface {
 	ApplyContactByOverride(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, contactBy *time.Time) error
 	ApplySkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, nextContactBy, skippedAt time.Time, reason string) error
 	ApplyUndoSkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID) error
+	ApplyRestoredSkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, contactBy, skippedAt time.Time, skippedContactBy *time.Time, reason string) error
 	correctionCadence
 }
 
@@ -696,17 +697,15 @@ const (
 	ContactFieldClock    = "clock"
 )
 
-// ContactClock is a contact's clock as a cadence change or a logged
-// interaction rewrites it: the due date, the skip state (CAD-045), which
-// every writer of the clock but a skip clears, and the awaiting-reply
-// window. revert_call compares all of it and restores the due date and the
-// skip state, which are what a cadence change replaces.
+// ContactClock is the part of a contact's clock a cadence change rewrites:
+// the due date and the skip state (CAD-045), which every writer of the clock
+// but a skip clears. A cadence change never writes the awaiting-reply
+// window, so it is not part of it.
 type ContactClock struct {
 	ContactBy            *time.Time `json:"contact_by"`
 	LastSkippedAt        *time.Time `json:"last_skipped_at"`
 	LastSkippedContactBy *time.Time `json:"last_skipped_contact_by"`
 	LastSkipReason       *string    `json:"last_skip_reason"`
-	AwaitingReplyUntil   *time.Time `json:"awaiting_reply_until"`
 }
 
 // ContactClockOf is c's clock, each time in UTC.
@@ -714,14 +713,14 @@ func ContactClockOf(c *repository.Contact) ContactClock {
 	return ContactClock{
 		ContactBy: UTCPtr(c.ContactBy), LastSkippedAt: UTCPtr(c.LastSkippedAt),
 		LastSkippedContactBy: UTCPtr(c.LastSkippedContactBy), LastSkipReason: c.LastSkipReason,
-		AwaitingReplyUntil: UTCPtr(c.AwaitingReplyUntil),
 	}
 }
 
 // RestoreClockTx sets the contact's clock back to clock inside tx through
-// the cadence writer: the due date through ApplyContactByOverride, and a
-// skip through ApplySkip from the pre-skip date it records, so the restored
-// skip can be undone as the GUI's own can. It returns the clock it replaced.
+// the cadence writer: the due date through ApplyContactByOverride, or a skip
+// through ApplyRestoredSkip, exactly as it stood, so the restored skip can
+// be undone as the GUI's own can. Neither touches the awaiting-reply window.
+// It returns the clock it replaced.
 // revert_call restores the clock a cadence change it reverts replaced.
 func (s *ContactService) RestoreClockTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, clock ContactClock) (ContactClock, error) {
 	if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
@@ -738,15 +737,7 @@ func (s *ContactService) RestoreClockTx(ctx context.Context, tx pgx.Tx, id uuid.
 	if clock.ContactBy == nil || clock.LastSkipReason == nil {
 		return ContactClock{}, errors.New("restore clock: a skip records its skipped-to date and reason")
 	}
-	// A skip ends the awaiting-reply window (ApplyContactSkip), and a clock
-	// with a skip in effect has none, so the skip below restores it too.
-	if clock.AwaitingReplyUntil != nil {
-		return ContactClock{}, errors.New("restore clock: a skip in effect leaves no awaiting-reply window")
-	}
-	if err := s.cadence.ApplyContactByOverride(ctx, tx, id, clock.LastSkippedContactBy); err != nil {
-		return ContactClock{}, err
-	}
-	return stored, s.cadence.ApplySkip(ctx, tx, id, *clock.ContactBy, *clock.LastSkippedAt, *clock.LastSkipReason)
+	return stored, s.cadence.ApplyRestoredSkip(ctx, tx, id, *clock.ContactBy, *clock.LastSkippedAt, clock.LastSkippedContactBy, *clock.LastSkipReason)
 }
 
 // ContactOverwrite is one contact field a patch changed. Field is

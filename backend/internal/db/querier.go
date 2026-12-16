@@ -2374,6 +2374,12 @@ type Querier interface {
 	// idempotent under overlapping ticks: a concurrent run that already resolved
 	// the row affects zero rows here.
 	ResolveStalenessBreach(ctx context.Context, arg ResolveStalenessBreachParams) (int64, error)
+	// revert_call's restoration of a skip a reverted cadence change cleared
+	// (CAD-045): writes contact_by and the three skip-state columns exactly as
+	// they stood, so the restored skip can be undone as before. Unlike the skip
+	// itself it leaves awaiting_reply_until alone: a cadence change never wrote
+	// it. Cadence-owned: the caller declares crm.derived_writer=cadence first.
+	RestoreContactSkip(ctx context.Context, arg RestoreContactSkipParams) error
 	// Clears deleted_at on a tombstoned row. Defensive WHERE deleted_at IS NOT
 	// NULL keeps the statement idempotent across concurrent revive races.
 	// Preserves crm_contact_id, match_status, and all content columns.

@@ -139,7 +139,7 @@ func TestRevertOfABatchThatChangedTheCadenceAndLoggedAConversation(t *testing.T)
 			}
 		}
 	}
-	assert.Equal(t, []string{"contact/clock", "interaction/row"}, logged, "the clock the conversation moved comes before the interaction")
+	assert.Equal(t, []string{"contact/interaction_clock", "interaction/row"}, logged, "the clock the conversation left comes before the interaction")
 
 	// spec: MCP-041.batch-whole, MCP-041.clock-restored
 	f.revert(t, call)
@@ -149,24 +149,127 @@ func TestRevertOfABatchThatChangedTheCadenceAndLoggedAConversation(t *testing.T)
 	assert.Equal(t, before, service.ContactClockOf(contact))
 }
 
-// TestRevertRefusesACadenceChangeAfterAnAwaitedMessage observes that a
-// message awaiting a reply, logged after a cadence change, refuses the
-// revert, which would otherwise end its window by restoring a skip.
-func TestRevertRefusesACadenceChangeAfterAnAwaitedMessage(t *testing.T) {
+// TestRevertKeepsAnAwaitingReplyWindow reverts cadence changes around a
+// message awaiting a reply: the due date and the skip come back, and the
+// window, which no cadence change writes, stays as the message left it.
+func TestRevertKeepsAnAwaitingReplyWindow(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	c := f.seed(t, factory.WithCadence("monthly"))
-	_, err := f.h.ContactService().SkipCycle(f.ctx, c.ID)
-	require.NoError(t, err)
-	call := f.write(t, "update_contact", `"contact_id":"`+c.ID.String()+`","cadence":"weekly"`, &struct{}{})
-	_, err = f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionOutbound,
-		accelerated.GetCurrentTime().UTC().Add(-time.Hour).Truncate(time.Second), "A message")
-	require.NoError(t, err)
-	window := f.contact(t, c.ID).AwaitingReplyUntil
-	require.NotNil(t, window, "the message awaits a reply")
+	message := func(t *testing.T, contactID uuid.UUID) *time.Time {
+		t.Helper()
+		_, err := f.h.ManualInteractionHandler().Run(f.ctx, contactID, repository.InteractionDirectionOutbound,
+			accelerated.GetCurrentTime().UTC().Add(-time.Hour).Truncate(time.Second), "A message")
+		require.NoError(t, err)
+		window := f.contact(t, contactID).AwaitingReplyUntil
+		require.NotNil(t, window, "the message awaits a reply")
+		return window
+	}
 
-	// spec: MCP-042.changed-since-refused
-	message := f.refused(t, call)
-	assert.Contains(t, message, "the clock of contact "+c.ID.String())
-	assert.Equal(t, window, f.contact(t, c.ID).AwaitingReplyUntil, "the window stays")
+	t.Run("a message sent after the cadence change", func(t *testing.T) {
+		// spec: MCP-041.clock-restored
+		c := f.seed(t, factory.WithCadence("monthly"))
+		_, err := f.h.ContactService().SkipCycle(f.ctx, c.ID)
+		require.NoError(t, err)
+		before := service.ContactClockOf(f.contact(t, c.ID))
+		call := f.write(t, "update_contact", `"contact_id":"`+c.ID.String()+`","cadence":"weekly"`, &struct{}{})
+		window := message(t, c.ID)
+		require.Nil(t, f.contact(t, c.ID).LastSkippedAt)
+
+		f.revert(t, call)
+		contact := f.contact(t, c.ID)
+		assert.Equal(t, before, service.ContactClockOf(contact), "the due date and the skip are back")
+		assert.Equal(t, window, contact.AwaitingReplyUntil, "the window stays")
+	})
+
+	t.Run("a skip and a window before the cadence change", func(t *testing.T) {
+		// spec: MCP-041.clock-restored, MCP-041.batch-whole
+		c := f.seed(t, factory.WithCadence("monthly"))
+		_, err := f.h.ContactService().SkipCycle(f.ctx, c.ID)
+		require.NoError(t, err)
+		window := message(t, c.ID)
+		before := service.ContactClockOf(f.contact(t, c.ID))
+		require.NotNil(t, before.LastSkippedAt, "the message left the skip in effect")
+		contactID := `"contact_id":"` + c.ID.String() + `"`
+		call := f.write(t, "batch", `"operations":[
+			{"tool":"update_contact","arguments":{`+contactID+`,"cadence":"weekly"}},
+			{"tool":"append_to_notepad","arguments":{`+contactID+`,"text":"Weekly now."}}
+		]`, &struct{}{})
+
+		f.revert(t, call)
+		contact := f.contact(t, c.ID)
+		assert.Equal(t, before, service.ContactClockOf(contact))
+		assert.Equal(t, window, contact.AwaitingReplyUntil)
+	})
+}
+
+// TestRevertOfALoggedConversationAndTheClock observes how reverting a logged
+// conversation treats the contact's clock: a skip made since refuses it, and
+// otherwise the clock is what the GUI's removal recomputes, recorded in the
+// revert's call.
+func TestRevertOfALoggedConversationAndTheClock(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	now := accelerated.GetCurrentTime().UTC().Truncate(time.Second)
+	// seeded is a monthly contact Spencer last talked with two weeks ago.
+	seeded := func(t *testing.T) uuid.UUID {
+		t.Helper()
+		c := f.seed(t, factory.WithCadence("monthly"))
+		_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionMutual, now.Add(-14*24*time.Hour), "Lunch")
+		require.NoError(t, err)
+		return c.ID
+	}
+	logConversation := func(t *testing.T, id uuid.UUID, at time.Time) string {
+		t.Helper()
+		return f.write(t, "log_interaction", `"contact_id":"`+id.String()+`","direction":"mutual","occurred_at":"`+at.Format(time.RFC3339)+`","description":"Coffee"`, &struct{}{})
+	}
+
+	t.Run("a skip made since", func(t *testing.T) {
+		// spec: MCP-042.changed-since-refused, MCP-027.clock
+		id := seeded(t)
+		call := logConversation(t, id, now.Add(-3*time.Hour))
+		_, err := f.h.ContactService().SkipCycle(f.ctx, id)
+		require.NoError(t, err)
+		message := f.refused(t, call)
+		assert.Contains(t, message, "the interaction_clock of contact "+id.String())
+		assert.NotNil(t, f.contact(t, id).LastSkippedAt, "Spencer's skip stays")
+	})
+
+	t.Run("a later conversation sets the date", func(t *testing.T) {
+		// spec: MCP-041.interaction-side-effects
+		id := seeded(t)
+		call := logConversation(t, id, now.Add(-3*time.Hour))
+		_, err := f.h.ManualInteractionHandler().Run(f.ctx, id, repository.InteractionDirectionMutual, now, "Dinner")
+		require.NoError(t, err)
+		before := f.contact(t, id)
+
+		f.revert(t, call)
+		after := f.contact(t, id)
+		assert.Equal(t, service.ContactClockOf(before), service.ContactClockOf(after), "the later conversation still sets the due date")
+		require.NotNil(t, after.LastContacted)
+		assert.True(t, now.Equal(*after.LastContacted))
+	})
+
+	t.Run("the recomputed clock is recorded", func(t *testing.T) {
+		// spec: MCP-041.recorded-as-a-call, MCP-041.result-names-changes
+		id := seeded(t)
+		before := service.ContactClockOf(f.contact(t, id))
+		call := logConversation(t, id, now.Add(-3*time.Hour))
+		moved := service.ContactClockOf(f.contact(t, id))
+		require.NotEqual(t, before, moved, "the conversation moved the due date")
+
+		got := f.revert(t, call)
+		assert.Equal(t, before, service.ContactClockOf(f.contact(t, id)))
+		var fields []string
+		for _, ch := range got.Changes {
+			fields = append(fields, ch.Entity+"/"+ch.Field)
+		}
+		assert.Contains(t, fields, "contact/clock", "the result names the recomputed clock")
+		var recorded bool
+		for _, ch := range f.LastCall(t).Changes {
+			if ch.Entity == "contact" && ch.Field == "clock" && ch.EntityID == id {
+				recorded = true
+			}
+		}
+		assert.True(t, recorded, "the revert's call records the recomputed clock")
+	})
 }

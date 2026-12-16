@@ -739,6 +739,40 @@ func (q *Queries) LockContactForDateRecompute(ctx context.Context, id uuid.UUID)
 	return id, err
 }
 
+const RestoreContactSkip = `-- name: RestoreContactSkip :exec
+UPDATE contact SET
+    contact_by              = $1::date,
+    last_skipped_at         = $2::timestamptz,
+    last_skipped_contact_by = $3::date,
+    last_skip_reason        = $4::text,
+    updated_at = NOW()
+WHERE id = $5 AND deleted_at IS NULL
+`
+
+type RestoreContactSkipParams struct {
+	ContactBy        time.Time  `json:"contact_by"`
+	SkippedAt        time.Time  `json:"skipped_at"`
+	SkippedContactBy *time.Time `json:"skipped_contact_by"`
+	Reason           string     `json:"reason"`
+	ID               uuid.UUID  `json:"id"`
+}
+
+// revert_call's restoration of a skip a reverted cadence change cleared
+// (CAD-045): writes contact_by and the three skip-state columns exactly as
+// they stood, so the restored skip can be undone as before. Unlike the skip
+// itself it leaves awaiting_reply_until alone: a cadence change never wrote
+// it. Cadence-owned: the caller declares crm.derived_writer=cadence first.
+func (q *Queries) RestoreContactSkip(ctx context.Context, arg RestoreContactSkipParams) error {
+	_, err := q.db.Exec(ctx, RestoreContactSkip,
+		arg.ContactBy,
+		arg.SkippedAt,
+		arg.SkippedContactBy,
+		arg.Reason,
+		arg.ID,
+	)
+	return err
+}
+
 const SetDerivedWriter = `-- name: SetDerivedWriter :exec
 SELECT set_config('crm.derived_writer', $1::text, true)
 `

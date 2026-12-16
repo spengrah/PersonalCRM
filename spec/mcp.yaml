@@ -512,7 +512,7 @@ behaviors:
       - key: reviewed
         text: an acceptance through review_proposal also records the accepted proposal, whom it is about and its state, before and after, with field reviewed
       - key: clock
-        text: a cadence change, and a logged interaction that moved the contact's clock, also record the clock — the due date, the skip state and the awaiting-reply window — before and after, with field clock, before the cadence or interaction row; a cadence change records it whenever the cadence changed, even when the due date did not
+        text: a cadence change records the contact's clock — the due date and the skip state — before and after, with field clock, before the cadence row, whenever the cadence changed, even when the due date did not; a logged interaction records the clock before and after, moved or not, with field interaction_clock, before the interaction row
       - key: creations-recorded-flag
         text: each call row says whether its change rows record the rows the call created; a row written before they did says they do not
     provenance: [MCP server design (2026-12-13), revert_call plan (2026-12-15)]
@@ -673,7 +673,7 @@ behaviors:
       - key: values-restored
         text: each value the call changed returns to its value before the call, an empty or unset value included
       - key: clock-restored
-        text: a clock the call moved returns to its due date and skip state before the call through the cadence writer, after the cadence is set back or the interaction removed, so a restored skip can be undone as the GUI's own can
+        text: a cadence change's clock returns to its due date and skip state before the call through the cadence writer, after the cadence is set back, so a restored skip can be undone as the GUI's own can; the awaiting-reply window, which no cadence change writes, is left as it is
       - key: created-rows-removed
         text: each row the call created is removed as the GUI removes it, through the services the GUI's routes use — a contact soft-deleted, a contact method removed, a household deleted, an added note deleted, a notepad the call created deleted as an empty save deletes it, while an empty notepad that existed before the call is kept, a holiday card row the call created deleted once its values are back, so the household leaves that year's list, and an interaction's participation removed as did not happen
       - key: facts-ended
@@ -681,7 +681,7 @@ behaviors:
       - key: batch-whole
         text: a batch's operations are reverted together, newest change first, in one transaction
       - key: interaction-side-effects
-        text: removing an interaction recomputes last contacted, cadence and follow-up as the GUI's removal does, and records the correction assertions the removal writes
+        text: removing an interaction recomputes last contacted, cadence and follow-up as the GUI's removal does, a later interaction's due date included, and records the correction assertions the removal writes and the clock it recomputed
       - key: recorded-as-a-call
         text: the revert is a call in the call log that names the call it reverted, with a change row for each value it restored and each row it removed
       - key: result-names-changes

@@ -7,7 +7,6 @@ package mcpinteractions
 import (
 	"context"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -176,6 +175,14 @@ func logInteraction(log Logger) func(context.Context, mcp.WriteEnv, logInput) (l
 		case err != nil:
 			return logged{}, err
 		}
+		// The clock before is read under the contact's cadence lock, which the
+		// log then takes again in the same transaction, so a change committed
+		// between the read and the write cannot be misrecorded.
+		if err := repository.LockContactCadenceTx(ctx, env.Tx, in.ContactID); errors.Is(err, db.ErrNotFound) {
+			return logged{}, mcpcontacts.ErrContactNotFound
+		} else if err != nil {
+			return logged{}, err
+		}
 		contacts := repository.NewContactRepository(db.New(env.Tx))
 		before, err := contacts.GetContact(ctx, in.ContactID)
 		if errors.Is(err, db.ErrNotFound) {
@@ -195,13 +202,11 @@ func logInteraction(log Logger) func(context.Context, mcp.WriteEnv, logInput) (l
 		if err != nil {
 			return logged{}, err
 		}
-		// The clock the interaction moved is recorded before the interaction,
-		// so a revert removes the interaction first and then sets the clock
-		// back, and a later operation of the same batch is compared with the
-		// clock this one left.
-		if previous, current := service.ContactClockOf(before), service.ContactClockOf(after); !reflect.DeepEqual(previous, current) {
-			env.Record(mcp.Change{Entity: mcp.EntityContact, EntityID: in.ContactID, Field: mcp.FieldContactClock, Previous: previous, Current: current})
-		}
+		// The clock the interaction left is recorded, moved or not, so a
+		// revert compares the clock this call left, a later batch
+		// operation's included, and refuses a skip made since.
+		env.Record(mcp.Change{Entity: mcp.EntityContact, EntityID: in.ContactID, Field: mcp.FieldContactInteractionClock,
+			Previous: service.ContactClockOf(before), Current: service.ContactClockOf(after)})
 		env.Record(mcp.Change{Entity: mcp.EntityInteraction, EntityID: row.ID, Field: mcp.FieldRow, Current: mcp.InteractionRowOf(row)})
 		return logged{ID: row.ID, ContactID: row.ContactID, OccurredAt: row.OccurredAt, Direction: row.Direction, Description: row.Description}, nil
 	}

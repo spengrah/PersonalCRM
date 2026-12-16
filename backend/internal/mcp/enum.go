@@ -60,6 +60,12 @@ const (
 	// recomputed clock is recorded under. Its previous and current values
 	// are service.ContactClock.
 	FieldContactClock = service.ContactFieldClock
+	// FieldContactInteractionClock is the field of EntityContact a logged
+	// interaction records the clock under, before and after, whether or not
+	// it moved. revert_call compares it as the contact's clock but does not
+	// restore it: removing the interaction recomputes the clock as the GUI's
+	// removal does.
+	FieldContactInteractionClock = "interaction_clock"
 
 	// FieldMethodValue and FieldMethodIsPrimary are fields of
 	// EntityContactMethod.

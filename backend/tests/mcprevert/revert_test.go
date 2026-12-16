@@ -132,10 +132,13 @@ func TestRevertRemovesALoggedInteraction(t *testing.T) {
 
 	// spec: MCP-041.created-rows-removed, MCP-041.interaction-side-effects
 	got := f.revert(t, call)
-	require.Len(t, got.Changes, 1)
-	assert.Equal(t, "interaction", got.Changes[0].Entity)
-	assert.Equal(t, logged.ID, got.Changes[0].ID)
-	assert.True(t, got.Changes[0].Removed)
+	var removed []uuid.UUID
+	for _, ch := range got.Changes {
+		if ch.Entity == "interaction" && ch.Removed {
+			removed = append(removed, ch.ID)
+		}
+	}
+	assert.Equal(t, []uuid.UUID{logged.ID}, removed)
 	after := repository.ContactCadenceFieldsFromContact(f.contact(t, c.ID))
 	require.NotNil(t, after.LastContacted)
 	assert.True(t, earlier.Equal(*after.LastContacted), "last contacted is the earlier conversation again")

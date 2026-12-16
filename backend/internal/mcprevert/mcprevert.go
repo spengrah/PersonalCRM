@@ -57,7 +57,13 @@ type change struct {
 // two changes of one value, and only the newer one's current value is what
 // the row must still hold.
 func (c change) key() string {
-	k := fmt.Sprintf("%s/%s/%s", c.Entity, c.EntityID, c.Field)
+	field := c.Field
+	if field == mcp.FieldContactInteractionClock {
+		// The clock a logged interaction left is the contact's clock, so the
+		// newest of it and a cadence change's clock is the one compared.
+		field = mcp.FieldContactClock
+	}
+	k := fmt.Sprintf("%s/%s/%s", c.Entity, c.EntityID, field)
 	if mcp.Entity(c.Entity) == mcp.EntityHolidayCard {
 		var v mcp.CardValue
 		// best-effort: an undecodable value keys without a year, and check reports the decode error.
@@ -314,7 +320,7 @@ func contactValue(contact *repository.Contact, field string) any {
 		return contact.FullName
 	case mcp.FieldContactCadence:
 		return contact.Cadence
-	case mcp.FieldContactClock:
+	case mcp.FieldContactClock, mcp.FieldContactInteractionClock:
 		return service.ContactClockOf(contact)
 	}
 	return mcp.ContactRowOf(contact)
@@ -497,6 +503,11 @@ func (r *Reverser) reverseContact(ctx context.Context, env mcp.WriteEnv, c chang
 	if c.Field == mcp.FieldRow {
 		return r.removeContact(ctx, env, c, contact)
 	}
+	if c.Field == mcp.FieldContactInteractionClock {
+		// Removing the interaction recomputes the clock as the GUI's removal
+		// does; the revert records what it recomputed there.
+		return nil
+	}
 	if c.Field == mcp.FieldContactClock {
 		previous, err := decode[service.ContactClock](c.Previous)
 		if err != nil {
@@ -658,6 +669,11 @@ func (r *Reverser) reverseInteraction(ctx context.Context, env mcp.WriteEnv, c c
 	if i.InteractionNodeID == nil {
 		return fmt.Errorf("interaction %s has no interaction node", i.ID)
 	}
+	contacts := repository.NewContactRepository(c.q)
+	before, err := contacts.GetContact(ctx, i.ContactID)
+	if err != nil {
+		return err
+	}
 	corrections, err := r.d.Corrections.RemoveTx(ctx, env.Tx, service.InteractionRemovalRequest{
 		InteractionID: *i.InteractionNodeID,
 		Everyone:      true,
@@ -665,6 +681,13 @@ func (r *Reverser) reverseInteraction(ctx context.Context, env mcp.WriteEnv, c c
 	})
 	if err != nil {
 		return err
+	}
+	after, err := contacts.GetContact(ctx, i.ContactID)
+	if err != nil {
+		return err
+	}
+	if previous, current := service.ContactClockOf(before), service.ContactClockOf(after); !reflect.DeepEqual(previous, current) {
+		record(env, mcp.EntityContact, i.ContactID, mcp.FieldContactClock, previous, current)
 	}
 	record(env, mcp.EntityInteraction, i.ID, mcp.FieldRow, mcp.InteractionRowOf(i), nil)
 	// The removal is recorded as the GUI's is, by correction assertions,
