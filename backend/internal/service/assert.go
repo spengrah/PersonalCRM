@@ -81,6 +81,14 @@ type AssertRequest struct {
 	// human/agent wants to review it before it lands accepted).
 	ForceConfirm bool
 
+	// WriterReviews marks a writer that may itself review proposals, such as
+	// an MCP agent holding crm:write. Its write of a predicate whose review
+	// policy is always-confirm lands accepted, since a proposal would await
+	// only the writer's own review. It does not change a judgment predicate's
+	// landing; ForceConfirm still lands a write proposed, and NoDisplace a
+	// write that would displace.
+	WriterReviews bool
+
 	// KnowledgeFromOverride preserves historical knowledge-time for a backfill /
 	// migration (the source row's created_at). Live producers leave it nil →
 	// knowledge_from = now. This is the ONLY caller permitted to override.
@@ -545,13 +553,14 @@ func (s *AssertService) assertTx(ctx context.Context, tx pgx.Tx, req AssertReque
 // judgment predicate's landing is the catalog's alone (migration 093): its
 // default_review_policy, and for an auto-if-confident one with a confidence
 // threshold, whether the write's confidence reaches it. No request field
-// changes it, ForceConfirm included, so loosening the apply rule is a catalog
-// edit. Any other predicate lands accepted under auto-if-confident unless the
+// changes it, ForceConfirm and WriterReviews included, so loosening the
+// apply rule is a catalog edit. Any other predicate lands accepted under
+// auto-if-confident, or from a writer that reviews proposals, unless the
 // caller forces confirmation.
 func landsAccepted(predicate *repository.Predicate, req *AssertRequest) bool {
 	auto := predicate.DefaultReviewPolicy == repository.PredicateReviewAutoIfConfident
 	if !predicate.Judgment {
-		return auto && !req.ForceConfirm
+		return (auto || req.WriterReviews) && !req.ForceConfirm
 	}
 	threshold := predicate.JudgmentConfidenceThreshold
 	return auto && (threshold == nil || req.Confidence >= *threshold)

@@ -119,6 +119,68 @@ func TestAssertionChanges(t *testing.T) {
 		requireStates(t, call, map[uuid.UUID][2]service.AssertionState{proposal.ID: {before, after}})
 	})
 
+	t.Run("an always-confirm fact that accepts a pending proposal", func(t *testing.T) {
+		// spec: MCP-040.pending-proposal-accepted, MCP-027.kinds
+		t.Parallel()
+		f := f.own(t)
+		c := f.seed(t)
+		proposal := f.direct(t, text(c, "health_condition", "asthma", extractorLocator("they mentioned their asthma")))
+		require.Equal(t, repository.AssertionStatusProposed, proposal.Status, "the extractor's always-confirm fact awaits review")
+		before := stored(t, proposal.ID)
+		got := f.assertFact(t, c, `"predicate":"health_condition","value":"asthma"`)
+		require.Equal(t, proposal.ID, got.ID, "the agent's fact corroborates the proposal")
+		assert.Equal(t, repository.AssertionStatusAccepted, got.Status)
+
+		call := f.lastCall(t)
+		require.Equal(t, "assert_fact", call.Tool)
+		after := stored(t, proposal.ID)
+		assert.Equal(t, repository.AssertionStatusAccepted, after.Status)
+		requireStates(t, call, map[uuid.UUID][2]service.AssertionState{proposal.ID: {before, after}})
+	})
+
+	t.Run("a fact that absorbs a pending proposal into the accepted value", func(t *testing.T) {
+		// spec: MCP-040.pending-proposal-accepted, MCP-027.kinds
+		t.Parallel()
+		f := f.own(t)
+		c := f.seed(t)
+		// The accepted title holds from 2024; the proposal, as research
+		// leaves one, holds the same title with no dates.
+		current := f.assertFact(t, c, `"predicate":"job_title","value":"Engineer","valid_from":"2024-01-01"`)
+		proposal := f.propose(t, text(c, "job_title", "Engineer", agentLocator(uuid.New())))
+		currentBefore, proposalBefore := stored(t, current.ID), stored(t, proposal.ID)
+		got := f.assertFact(t, c, `"predicate":"job_title","value":"Engineer"`)
+		assert.Equal(t, current.ID, got.ID, "the accepted title absorbs the proposal")
+		assert.Equal(t, repository.AssertionStatusAccepted, got.Status)
+
+		call := f.lastCall(t)
+		require.Equal(t, "assert_fact", call.Tool)
+		currentAfter, proposalAfter := stored(t, current.ID), stored(t, proposal.ID)
+		assert.Equal(t, repository.AssertionStatusAccepted, currentAfter.Status)
+		assert.NotEqual(t, repository.AssertionStatusProposed, proposalAfter.Status)
+		requireStates(t, call, map[uuid.UUID][2]service.AssertionState{
+			current.ID:  {currentBefore, currentAfter},
+			proposal.ID: {proposalBefore, proposalAfter},
+		})
+	})
+
+	t.Run("a partner_of superseding the current partner", func(t *testing.T) {
+		// spec: MCP-040.lands-accepted, MCP-027.kinds
+		t.Parallel()
+		f := f.own(t)
+		c := f.seed(t)
+		old := f.assertFact(t, c, `"predicate":"partner_of","object_contact_id":"`+f.seed(t).String()+`"`)
+		require.Equal(t, repository.AssertionStatusAccepted, old.Status)
+		before := stored(t, old.ID)
+		got := f.assertFact(t, c, `"predicate":"partner_of","object_contact_id":"`+f.seed(t).String()+`"`)
+		assert.Equal(t, repository.AssertionStatusAccepted, got.Status)
+
+		call := f.lastCall(t)
+		require.Equal(t, "assert_fact", call.Tool)
+		after := stored(t, old.ID)
+		assert.Equal(t, repository.AssertionStatusSuperseded, after.Status)
+		requireStates(t, call, map[uuid.UUID][2]service.AssertionState{old.ID: {before, after}})
+	})
+
 	t.Run("a corroboration that changes nothing records no row", func(t *testing.T) {
 		// spec: MCP-027.kinds
 		t.Parallel()

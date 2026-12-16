@@ -14,15 +14,18 @@ type assertFactInput struct {
 	FactInput
 }
 
-// assertion is the assertion a write left: accepted, or proposed for review.
+// assertion is the assertion a write left and its status.
 type assertion struct {
 	ID     uuid.UUID `json:"id"`
 	Status string    `json:"status"`
 }
 
+// assertFact asserts one fact as a writer that reviews proposals: the tool
+// requires crm:write, which carries review_proposal, so a proposal would
+// await only the caller's own review.
 func assertFact(facts *Facts) func(context.Context, mcp.WriteEnv, assertFactInput) (assertion, error) {
 	return func(ctx context.Context, env mcp.WriteEnv, in assertFactInput) (assertion, error) {
-		out, err := facts.AssertFact(ctx, env, in.ContactID, in.FactInput, AssertFactOptions{})
+		out, err := facts.AssertFact(ctx, env, in.ContactID, in.FactInput, AssertFactOptions{reviewer: true})
 		if err != nil {
 			return assertion{}, err
 		}
