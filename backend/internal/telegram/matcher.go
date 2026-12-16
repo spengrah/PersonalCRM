@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/identity"
@@ -217,25 +218,13 @@ func (m *PeerMatcher) UpdateDiscoveryCandidates(ctx context.Context) error {
 		displayName := buildDisplayName(firstName, lastName)
 		sourceID := strconv.FormatInt(count.PeerUserID, 10)
 
-		metadata := map[string]any{
-			"message_count":  count.TotalCount,
-			"outbound_count": count.OutboundCount,
-			"inbound_count":  count.InboundCount,
-		}
-		if !count.LastMessageAt.IsZero() {
-			metadata["last_message_at"] = count.LastMessageAt.Format("2006-01-02T15:04:05Z")
-		}
-		if username != nil {
-			metadata["username"] = "@" + *username
-		}
-
 		_, err := m.externalContactRepo.UpsertDiscoveryCandidate(ctx, repository.UpsertDiscoveryCandidateRequest{
 			Source:      "telegram",
 			SourceID:    sourceID,
 			DisplayName: displayName,
 			FirstName:   firstName,
 			LastName:    lastName,
-			Metadata:    metadata,
+			Metadata:    discoveryMetadata(count, username),
 			SyncedAt:    &now,
 		})
 		if err != nil {
@@ -273,18 +262,6 @@ func (m *PeerMatcher) UpdateDiscoveryCandidatesForPeer(ctx context.Context, peer
 	displayName := buildDisplayName(firstName, lastName)
 	sourceID := strconv.FormatInt(peerUserID, 10)
 
-	metadata := map[string]any{
-		"message_count":  count.TotalCount,
-		"outbound_count": count.OutboundCount,
-		"inbound_count":  count.InboundCount,
-	}
-	if !count.LastMessageAt.IsZero() {
-		metadata["last_message_at"] = count.LastMessageAt.Format("2006-01-02T15:04:05Z")
-	}
-	if username != nil {
-		metadata["username"] = "@" + *username
-	}
-
 	now := accelerated.GetCurrentTime()
 	if _, err := m.externalContactRepo.UpsertDiscoveryCandidate(ctx, repository.UpsertDiscoveryCandidateRequest{
 		Source:      "telegram",
@@ -292,11 +269,30 @@ func (m *PeerMatcher) UpdateDiscoveryCandidatesForPeer(ctx context.Context, peer
 		DisplayName: displayName,
 		FirstName:   firstName,
 		LastName:    lastName,
-		Metadata:    metadata,
+		Metadata:    discoveryMetadata(*count, username),
 		SyncedAt:    &now,
 	}); err != nil {
 		log.Warn().Err(err).Int64("peer_user_id", peerUserID).Msg("telegram: failed to upsert discovery candidate for live peer")
 	}
+}
+
+// discoveryMetadata is a discovery candidate's metadata: the peer's message
+// counts, the last message's time in UTC (RFC 3339), and the @username when
+// there is one. The time is converted to UTC because a stored time decodes in
+// time.Local.
+func discoveryMetadata(count repository.PeerMessageCount, username *string) map[string]any {
+	metadata := map[string]any{
+		"message_count":  count.TotalCount,
+		"outbound_count": count.OutboundCount,
+		"inbound_count":  count.InboundCount,
+	}
+	if !count.LastMessageAt.IsZero() {
+		metadata["last_message_at"] = count.LastMessageAt.UTC().Format(time.RFC3339)
+	}
+	if username != nil {
+		metadata["username"] = "@" + *username
+	}
+	return metadata
 }
 
 // nilIfEmpty returns nil if the pointer is nil or dereferences to "".
