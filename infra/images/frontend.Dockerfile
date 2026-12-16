@@ -10,7 +10,7 @@
 # secret; the X-API-Key is injected at the Caddy edge (see infra/caddy/Caddyfile).
 #
 # Build context = repo root:  docker buildx build -f infra/images/frontend.Dockerfile .
-FROM node:22-bookworm-slim
+FROM mirror.gcr.io/library/node:22-bookworm-slim
 
 WORKDIR /app
 ENV NODE_ENV=production \
