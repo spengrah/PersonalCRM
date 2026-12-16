@@ -413,3 +413,45 @@ func TestBatchRefusesRevertCall(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a write tool you can batch")
 }
+
+// TestRevertOfAProposalReview observes ruling (2) and (3): an acceptance
+// that replaced nothing is retracted, and a rejection, which the knowledge
+// store cannot undo, is refused.
+func TestRevertOfAProposalReview(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+	propose := func(t *testing.T, value string) uuid.UUID {
+		t.Helper()
+		a, err := f.deps.Assert.Assert(f.ctx, service.AssertRequest{
+			SubjectNodeID: c.ID, PredicateKey: "job_title", ValueText: &value, Confidence: 90, ForceConfirm: true,
+			Locators: []service.ProvenanceLocator{{SourceKind: repository.SourceKindUser, SourceID: "user:" + uuid.NewString(), ProducerKind: repository.ProducerKindUser}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, repository.AssertionStatusProposed, a.Status)
+		return a.ID
+	}
+	status := func(t *testing.T, id uuid.UUID) string {
+		t.Helper()
+		a, err := repository.NewAssertionRepository(f.h.Database().Queries).GetAssertion(f.ctx, id)
+		require.NoError(t, err)
+		return a.Status
+	}
+
+	t.Run("an acceptance that replaced nothing", func(t *testing.T) {
+		// spec: MCP-040.facts-ended
+		id := propose(t, "Engineer")
+		call := f.write(t, "review_proposal", `"proposal_id":"`+id.String()+`","accept":true,"replaces":[]`, &struct{}{})
+		require.Equal(t, repository.AssertionStatusAccepted, status(t, id))
+		f.revert(t, call)
+		assert.Equal(t, repository.AssertionStatusRetracted, status(t, id))
+	})
+
+	t.Run("a rejection", func(t *testing.T) {
+		// spec: MCP-041.existing-facts-refused
+		id := propose(t, "Manager")
+		call := f.write(t, "review_proposal", `"proposal_id":"`+id.String()+`","accept":false`, &struct{}{})
+		f.refused(t, call)
+		assert.Equal(t, repository.AssertionStatusRejected, status(t, id))
+	})
+}
