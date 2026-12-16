@@ -146,6 +146,8 @@ behaviors:
       - a timestamp column is rolled back only if the deleted interaction was its source
       - the column is recomputed to the newest remaining live interaction of the matching direction, or cleared
       - contact_by is re-derived only when the contact has a cadence, the recompute actually moved last_contacted, and no user or provider override is in effect; otherwise it is preserved
+      - key: utc-written-contact-by-not-override
+        text: a contact_by that is the last contact plus the interval read in UTC, as the CRM wrote it before it read calendar days in its timezone (CAD-062), is not an override
       - the recompute runs under a row lock in a single transaction
     provenance: [RecomputeContactDatesAfterDeleteTx, CalendarDeclineHandler]
 

@@ -1136,8 +1136,7 @@ func decideContactByAfterDelete(row *db.ComputeContactDatesAfterDeleteRow, newLa
 	// would have produced for the old last_contacted, a Todoist/user override
 	// landed since the interaction; preserve it.
 	if oldLastContacted != nil && row.OldContactBy != nil {
-		expectedOldCb := cadence.CalculateContactBy(*oldLastContacted, cadenceType)
-		if !contactByMatchesStoredDate(row.OldContactBy, expectedOldCb) {
+		if !contactByMatchesStoredDate(row.OldContactBy, oldLastContacted.Add(cadence.GetCadenceDuration(cadenceType))) {
 			return oldContactBy
 		}
 	}
@@ -1171,23 +1170,20 @@ func lastContactedMoved(old, new *time.Time) bool {
 	return !old.Equal(*new)
 }
 
-// contactByMatchesStoredDate reports whether the stored contact_by DATE
-// equals the cadence-derived expected value, compared at DATE precision.
-// contact_by is a DATE column, so the stored value is always day-precision
-// regardless of mode; the expected value is reduced to its date via
-// cadence.DateOnly (the same truncation the forward writer applies when it
-// stores contact_by). Comparing the resulting Y/M/D components mirrors the
-// existing contact_by parity tests (TestContactBy_* in backend/tests) and is
-// environment-independent. A mismatch means a Todoist/user override landed
-// since the interaction.
-func contactByMatchesStoredDate(stored *time.Time, expected time.Time) bool {
+// contactByMatchesStoredDate reports whether the stored contact_by DATE is
+// the date the cadence gives for due, the instant last_contacted plus the
+// cadence interval, compared at DATE precision. The forward writer stores
+// due's date in time.Local (cadence.CalculateContactBy). A contact_by written
+// while the CRM read calendar days in UTC, before the backend image set TZ,
+// holds due's UTC date, which differs when due falls between midnight UTC and
+// midnight in time.Local; it is no override either, so both dates match. A
+// mismatch means a Todoist/user override landed since the interaction.
+func contactByMatchesStoredDate(stored *time.Time, due time.Time) bool {
 	if stored == nil {
 		return false
 	}
-	sY, sM, sD := stored.Date()
-	expectedDate := cadence.DateOnly(expected)
-	eY, eM, eD := expectedDate.Date()
-	return sY == eY && sM == eM && sD == eD
+	date := cadence.CalendarDate(*stored)
+	return date.Equal(cadence.CalendarDate(cadence.DateOnly(due))) || date.Equal(cadence.CalendarDate(due.UTC()))
 }
 
 // ContactHoldings counts what a contact holds beyond its own row.
