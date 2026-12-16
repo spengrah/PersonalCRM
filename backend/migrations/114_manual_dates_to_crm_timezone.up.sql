@@ -28,7 +28,7 @@ BEGIN;
 
 SET LOCAL crm.derived_writer = 'cadence';
 
-CREATE TEMP TABLE manual_date_move ON COMMIT DROP AS
+CREATE TEMP TABLE manual_date_move AS
 SELECT
     i.id,
     i.contact_id,
@@ -50,7 +50,7 @@ ALTER TABLE interaction ENABLE TRIGGER set_interaction_recorded_at;
 
 -- One new time per contact and old time: every moved interaction with the same
 -- old time has the same date, so the same new time.
-CREATE TEMP TABLE manual_date_shift ON COMMIT DROP AS
+CREATE TEMP TABLE manual_date_shift AS
 SELECT DISTINCT contact_id, old_at, new_at FROM manual_date_move;
 
 UPDATE contact c
@@ -102,5 +102,10 @@ UPDATE contact_task t
 SET metadata = t.metadata || m.keys
 FROM moved m
 WHERE t.id = m.id;
+
+-- Dropped by name, not ON COMMIT, so sqlc, which reads migrations as the
+-- schema, sees no table remain.
+DROP TABLE manual_date_shift;
+DROP TABLE manual_date_move;
 
 COMMIT;
