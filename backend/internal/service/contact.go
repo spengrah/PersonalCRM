@@ -1005,9 +1005,11 @@ func (s *ContactService) RecordInteractionTx(
 			return &RecordInteractionResult{Interaction: existing, IsReplay: true}, nil
 		}
 	} else {
-		existing, err := s.interactionRepo.FindInWindowTx(ctx, tx, req.ContactID, req.Source, req.Direction, req.OccurredAt, 30*time.Minute)
+		// A hit counts the log on the row it folds into, so a revert of the
+		// row's own write sees it (MCP-042.changed-since-refused).
+		existing, err := s.interactionRepo.FoldInWindowTx(ctx, tx, req.ContactID, req.Source, req.Direction, req.OccurredAt, 30*time.Minute)
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return nil, fmt.Errorf("check existing interaction in window: %w", err)
+			return nil, fmt.Errorf("fold interaction in window: %w", err)
 		}
 		if existing != nil {
 			logger.Debug().

@@ -705,9 +705,9 @@ behaviors:
     when: it calls revert_call
     then:
       - key: changed-since-refused
-        text: if any row or value the call changed or created holds something other than what the call left there, whoever changed it, the revert is refused as a tool error naming each such row, and nothing changes; so is a value that can no longer be restored, such as a method's earlier value that its type no longer admits or that another method of the contact holds since
+        text: if any row or value the call changed or created holds something other than what the call left there, whoever changed it, the revert is refused as a tool error naming each such row, and nothing changes; an interaction the call logged into which another writer's log has folded since (ING-018.window-hit-folds) is refused as logged again, so the revert never removes another writer's log; so is a value that can no longer be restored, such as a method's earlier value that its type no longer admits or that another method of the contact holds since
       - key: created-row-holdings-refused
-        text: a contact the call created that has since gained methods, notes, interactions, a household or facts, or a household the call created that has since gained members or any holiday card row, is not removed, and the revert is refused
+        text: a contact the call created that has since gained methods, notes, interactions, a household or facts, or been removed from an interaction, or a household the call created that has since gained members or any holiday card row, is not removed, and the revert is refused, naming what it gained; a removal from an interaction is named as one, never as a fact, since list_facts does not show it
       - key: unknown-or-other-agent-refused
         text: a request id that names no call of the agent, another agent's call included, is refused
       - key: read-refused

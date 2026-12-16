@@ -198,8 +198,9 @@ func (s *ManualInteractionHandler) RunTx(
 
 // buildManualEnvelope constructs the interaction.manual envelope. SourceID
 // is left empty because manual interactions have no stable external key —
-// consumer dedup uses FindInWindow (30 min window) instead of the
-// (source, source_id) unique index, unless the payload carries a sourceRef.
+// consumer dedup folds the entry into an interaction within the 30-minute
+// window (FoldInWindowTx) instead of using the (source, source_id) unique
+// index, unless the payload carries a sourceRef.
 func buildManualEnvelope(
 	contactID uuid.UUID,
 	direction string,
