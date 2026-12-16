@@ -170,7 +170,14 @@ func TestInteractionRemoval_SurvivesContactMergeIntoObservedContact(t *testing.T
 		removed, survivor := removedFromLaterReply(t)
 		awaitingX := live(t, removed)
 		require.Len(t, awaitingX, 1)
+		// The survivor's inbound Y answers any earlier outbound of its own, so
+		// no recording opens a follow-up for one (CAD-012). Its live follow-up
+		// is one such an outbound opened before the CRM checked that an
+		// outbound is the contact's latest, as production may still hold.
 		e.call(t, survivor, e.ref("call"), repository.InteractionDirectionOutbound, e.at(-24))
+		require.Empty(t, live(t, survivor))
+		_, err := e.harness.SeedPendingFollowUp(e.ctx, survivor, "Survivor")
+		require.NoError(t, err)
 		awaitingZ := live(t, survivor)
 		require.Len(t, awaitingZ, 1)
 		require.NotEqual(t, awaitingX[0].Metadata["due_date"], awaitingZ[0].Metadata["due_date"])

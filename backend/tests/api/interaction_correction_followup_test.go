@@ -301,11 +301,12 @@ func TestInteractionCorrection_ReconcilesFollowUps(t *testing.T) {
 		require.Contains(t, e.ops(t, created.ID), consumerjobs.TaskOpCreate)
 	})
 
-	t.Run("merging an outbound with its later inbound closes the follow-up the outbound opened", func(t *testing.T) {
+	t.Run("merging an outbound with an earlier inbound that left its follow-up open closes the follow-up", func(t *testing.T) {
 		// spec: CAD-048.unwarranted-follow-up-closed
 		a := e.contact(t, "monthly")
-		inbound := e.call(t, a, e.ref("call"), repository.InteractionDirectionInbound, e.at(30))
 		outbound, task := e.liveFollowUp(t, a, e.ref("call"), e.at(20))
+		inbound := e.call(t, a, e.ref("call"), repository.InteractionDirectionInbound, e.at(10))
+		require.Equal(t, repository.ContactTaskStateManaged, e.task(t, task.ID).State, "an inbound earlier than the awaited outbound leaves the follow-up open (CAD-015)")
 
 		e.merge(t, a, outbound, inbound)
 

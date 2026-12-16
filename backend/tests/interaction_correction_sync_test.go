@@ -501,10 +501,12 @@ func TestInteractionCorrection_HoldsThroughGmailSync(t *testing.T) {
 		first := e.mail("r-1", "thr-removed", addr, []string{e.me}, day.Add(time.Hour))
 		e.sync(t, first)
 		threadDay := e.observation(t, contact.ID, "thr-removed", day)
+		// The outbound follows the thread-day's first mail, so it is the
+		// contact's latest participation and opens a follow-up (CAD-012).
 		ref := "call-" + uuid.NewString()
 		_, err := e.contactService.RecordInteraction(e.ctx, repository.RecordInteractionRequest{
 			ContactID: contact.ID, Source: repository.InteractionSourcePhoneCalls, SourceRef: &ref,
-			Direction: repository.InteractionDirectionOutbound, OccurredAt: day,
+			Direction: repository.InteractionDirectionOutbound, OccurredAt: day.Add(90 * time.Minute),
 		})
 		require.NoError(t, err)
 		require.Len(t, e.liveFollowUps(t, contact.ID), 1)

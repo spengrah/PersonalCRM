@@ -316,7 +316,7 @@ func (h *FollowUpManager) HandleEvent(ctx context.Context, tx pgx.Tx, env *event
 	case repository.InteractionDirectionOutbound:
 		return h.handleOutbound(ctx, tx, env, p, cadenceStr)
 	case repository.InteractionDirectionInbound, repository.InteractionDirectionMutual:
-		return h.handleInboundMutual(ctx, tx, p)
+		return h.applyInboundMutual(ctx, tx, p)
 	default:
 		logger.Debug().
 			Str("event_id", envIDString(env)).
@@ -338,12 +338,14 @@ func envIDString(env *events.Envelope) string {
 }
 
 // ApplyInteraction is the direct-invoke entry point for
-// ContactService's non-bus RecordInteraction wrapper (Todoist
-// completion path) + PromoteInteractionToMutual / ExtendInteraction.
+// ContactService's non-bus recordings (Todoist completions, Anarlog
+// sessions) + PromoteInteractionToMutual / ExtendInteraction.
 // No event is published, so no claim is taken. Synthesizes the payload
 // from the contact row (inside the caller's tx) and dispatches to the
-// same create / refresh / complete branches the event-driven path
-// uses. Every remote effect leaves via an op job; no post-commit closure.
+// same applyOutbound / applyInboundMutual the event-driven path uses, so
+// the out-of-order and awaited-outbound rules (CAD-012, CAD-015) hold for
+// every source. Every remote effect leaves via an op job; no post-commit
+// closure.
 func (h *FollowUpManager) ApplyInteraction(ctx context.Context, tx pgx.Tx, req repository.ApplyInteractionRequest) error {
 	if tx == nil {
 		return errors.New("followup_manager: nil tx")
@@ -381,7 +383,8 @@ func (h *FollowUpManager) ApplyInteraction(ctx context.Context, tx pgx.Tx, req r
 }
 
 // handleOutbound is the event-driven entry to the outbound branch. It
-// runs the three skip guards and dispatches to applyOutbound.
+// runs the suppression, cadence and backdated guards and dispatches to
+// applyOutbound, which runs the out-of-order guard every source shares.
 func (h *FollowUpManager) handleOutbound(
 	ctx context.Context, tx pgx.Tx, env *events.Envelope,
 	p events.InteractionRecordedPayload, cadenceStr string,
@@ -414,20 +417,6 @@ func (h *FollowUpManager) handleOutbound(
 		}
 	}
 
-	// Guard 2: out of order (CAD-012). An outbound opens or refreshes a
-	// follow-up only when it is the contact's latest outbound and no
-	// response is later: a later participation in any direction means a
-	// follow-up for this outbound would be stale, or would move the live
-	// one's deadline back.
-	hasLater, err := h.interactionRepo.HasParticipationAfterTx(ctx, tx, p.ContactID, p.OccurredAt)
-	if err != nil {
-		return fmt.Errorf("later-participation check: %w", err)
-	}
-	if hasLater {
-		h.emit(Decision{Action: repository.FollowUpActionSkip, SkipReason: repository.FollowUpSkipReasonOutOfOrder})
-		return nil
-	}
-
 	contact, err := h.contacts.GetContactTx(ctx, tx, p.ContactID)
 	if err != nil {
 		return fmt.Errorf("get contact for outbound: %w", err)
@@ -435,8 +424,9 @@ func (h *FollowUpManager) handleOutbound(
 	return h.applyOutbound(ctx, tx, env, contact, p, cadenceStr)
 }
 
-// applyOutbound dispatches guard 3 (find pending) and then create or
-// refresh. env may be nil on the ApplyInteraction path.
+// applyOutbound is the outbound branch HandleEvent and ApplyInteraction
+// share. It runs the out-of-order guard, then guard 3 (find pending), then
+// create or refresh. env may be nil on the ApplyInteraction path.
 func (h *FollowUpManager) applyOutbound(
 	ctx context.Context, tx pgx.Tx, env *events.Envelope,
 	contact *repository.Contact, p events.InteractionRecordedPayload, cadenceStr string,
@@ -445,6 +435,19 @@ func (h *FollowUpManager) applyOutbound(
 	if days == 0 {
 		// ApplyInteraction short-circuit: direct-invoke callers may get
 		// here when the contact has no cadence.
+		return nil
+	}
+	// Out of order (CAD-012). An outbound opens or refreshes a follow-up
+	// only when it is the contact's latest outbound and no response is
+	// later: a later participation in any direction means a follow-up for
+	// this outbound would be stale, or would move the live one's deadline
+	// and awaited outbound back.
+	hasLater, err := h.interactionRepo.HasParticipationAfterTx(ctx, tx, p.ContactID, p.OccurredAt)
+	if err != nil {
+		return fmt.Errorf("later-participation check: %w", err)
+	}
+	if hasLater {
+		h.emit(Decision{Action: repository.FollowUpActionSkip, SkipReason: repository.FollowUpSkipReasonOutOfOrder})
 		return nil
 	}
 	pending, err := h.taskRepo.FindPendingFollowUpTx(ctx, tx, p.ContactID)
@@ -653,7 +656,7 @@ func (h *FollowUpManager) applyRefresh(
 
 // metadataKeyAwaitedOutboundAt names the follow-up metadata key that holds
 // the time of the outbound the follow-up awaits a reply to (RFC 3339, UTC).
-// applyCreate and applyRefresh write it; handleInboundMutual reads it.
+// applyCreate and applyRefresh write it; applyInboundMutual reads it.
 const metadataKeyAwaitedOutboundAt = "awaited_outbound_at"
 
 // awaitedOutboundAt returns the time of the outbound the follow-up awaits a
@@ -675,18 +678,23 @@ func awaitedOutboundAt(task *repository.ContactTask) (time.Time, bool) {
 	return at, true
 }
 
-// handleInboundMutual is the event-driven entry to the inbound/mutual
-// branch. An inbound or mutual completes the live follow-up only when it is
-// later than the outbound the follow-up awaits (CAD-015): an earlier one
-// answers nothing that follow-up waits for, so it stays open. A follow-up
-// created before awaited_outbound_at was written is completed by any
-// inbound or mutual.
-func (h *FollowUpManager) handleInboundMutual(
+// applyInboundMutual is the inbound/mutual branch HandleEvent and
+// ApplyInteraction share. An inbound or mutual completes the live follow-up
+// only when it is later than the outbound the follow-up awaits (CAD-015): an
+// earlier one answers nothing that follow-up waits for, so it stays open. A
+// follow-up created before awaited_outbound_at was written is completed by
+// any inbound or mutual. Completion transitions the row to 'completed' (in
+// tx) and — under single-owner semantics — enqueues TodoistFollowUpCloseJob
+// only when the row was fully finalized (state='managed' AND
+// external_task_id != ”). When the row is still pending_remote_create the
+// create worker handles the close-while-pending race itself
+// (create-then-close).
+func (h *FollowUpManager) applyInboundMutual(
 	ctx context.Context, tx pgx.Tx, p events.InteractionRecordedPayload,
 ) error {
-	pending, err := h.findPendingForComplete(ctx, tx, p.ContactID)
-	if err != nil {
-		return err
+	pending, err := h.taskRepo.FindPendingFollowUpTx(ctx, tx, p.ContactID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return fmt.Errorf("find pending follow-up for complete: %w", err)
 	}
 	if pending == nil {
 		h.emit(Decision{Action: repository.FollowUpActionSkip})
@@ -697,36 +705,6 @@ func (h *FollowUpManager) handleInboundMutual(
 		return nil
 	}
 	return h.completePending(ctx, tx, pending)
-}
-
-// applyInboundMutual is ApplyInteraction's inbound/mutual branch, for a
-// promotion to mutual or an extension: it completes any live follow-up.
-// Completion transitions the row to 'completed' (in tx) and — under
-// single-owner semantics — enqueues TodoistFollowUpCloseJob only when the
-// row was fully finalized (state='managed' AND external_task_id != ”).
-// When the row is still pending_remote_create the create worker handles
-// the close-while-pending race itself (create-then-close).
-func (h *FollowUpManager) applyInboundMutual(
-	ctx context.Context, tx pgx.Tx, p events.InteractionRecordedPayload,
-) error {
-	pending, err := h.findPendingForComplete(ctx, tx, p.ContactID)
-	if err != nil {
-		return err
-	}
-	if pending == nil {
-		h.emit(Decision{Action: repository.FollowUpActionSkip})
-		return nil
-	}
-	return h.completePending(ctx, tx, pending)
-}
-
-// findPendingForComplete reads the contact's live follow-up, nil when none.
-func (h *FollowUpManager) findPendingForComplete(ctx context.Context, tx pgx.Tx, contactID uuid.UUID) (*repository.ContactTask, error) {
-	pending, err := h.taskRepo.FindPendingFollowUpTx(ctx, tx, contactID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return nil, fmt.Errorf("find pending follow-up for complete: %w", err)
-	}
-	return pending, nil
 }
 
 // completePending completes the live follow-up pending in tx and enqueues its
