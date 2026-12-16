@@ -312,6 +312,7 @@ func TestContactByOverdueInZone(t *testing.T) {
 // midnight.
 func TestContactByOverdueInZoneChild(t *testing.T) {
 	zone := mcptest.Zone(t)
+	t.Parallel()
 	date := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 	// 20:00 in the zone, when the UTC date is already the next day.
 	evening := time.Date(2026, time.December, 16, 20, 0, 0, 0, zone)
@@ -331,6 +332,7 @@ func TestContactByOverdueInZoneChild(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			// spec: CAD-062.today-in-crm-timezone, CAD-062.stored-date-reads-as-itself, CAD-062.days-overdue-counts-calendar-days
 			assert.Equal(t, test.overdue, cadence.IsContactByOverdue(test.contactBy, test.now))
 			assert.Equal(t, test.days, cadence.GetContactByOverdueDays(test.contactBy, test.now))
