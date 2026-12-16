@@ -193,7 +193,7 @@ case "\$url" in
   *contacts*) echo -n "\${STUB_CADDY_CODE:-200}"; exit 0 ;;
   *8080/health*)
     if [ "\${STUB_HEALTH_OK:-1}" = "1" ]; then
-      echo "{\"status\":\"healthy\",\"probe\":\"liveness\",\"timestamp\":\"t\",\"version\":{\"version\":\"dev\",\"build_time\":\"t\",\"git_commit\":\"\${STUB_HEALTH_GIT_COMMIT:-$VALID_SHA}\"},\"components\":{\"database\":{\"status\":\"healthy\",\"response_time\":\"1ms\"},\"river\":{\"status\":\"healthy\",\"details\":{\"discarded_count\":0}},\"sync\":{\"status\":\"healthy\",\"details\":{\"active_breach_count\":0}},\"disk\":{\"status\":\"healthy\",\"details\":{\"path\":\"/\",\"free_percent\":42.0,\"free_bytes\":1,\"total_bytes\":2}}}}"
+      echo "{\"status\":\"healthy\",\"probe\":\"liveness\",\"timestamp\":\"t\",\"version\":{\"version\":\"dev\",\"build_time\":\"t\",\"git_commit\":\"\${STUB_HEALTH_GIT_COMMIT:-$VALID_SHA}\"},\"components\":{\"database\":{\"status\":\"healthy\",\"response_time\":\"1ms\"},\"river\":{\"status\":\"healthy\",\"details\":{\"discarded_count\":0}},\"sync\":{\"status\":\"healthy\",\"details\":{\"active_breach_count\":0}},\"disk\":{\"status\":\"healthy\",\"details\":{\"path\":\"/\",\"free_percent\":42.0,\"free_bytes\":1,\"total_bytes\":2}}},\"system\":{\"timezone\":\"\${STUB_HEALTH_TIMEZONE:-Europe/Berlin}\"}}"
       exit 0
     fi
     # Unhealthy: handler returns 503; with -sf curl writes nothing and non-zeroes.
@@ -519,6 +519,20 @@ test_health_gate_unknown_warns_and_passes() {
     if grep -qF -- 'build not stamped (git_commit=unknown); skipping commit verification' <<<"$OUT"; then ok
     else fail "expected the unknown-skip warning in the deploy output"; fi
     cleanup_sandbox
+}
+
+test_health_gate_utc_timezone_fails() {
+    local zone
+    for zone in UTC Etc/UTC; do
+        echo "test: forward gate FAILS when /health reports system.timezone=$zone"
+        # The image lost TZ or a host .env overrides it: the backend reads days
+        # in UTC. The forward gate must fail -> rollback the image.
+        make_sandbox latest latest
+        STUB_MIGRATE_CHECK_RC=0 STUB_HEALTH_OK=1 STUB_HEALTH_TIMEZONE="$zone" run_deploy "$VALID_SHA"
+        if [ "$RC" -eq 1 ]; then ok; else fail "timezone $zone should fail the gate -> rollback (exit 1), got $RC ($OUT)"; fi
+        if grep -qF -- 'backend reads calendar days in UTC' <<<"$OUT"; then ok; else fail "expected the UTC-timezone log line for $zone"; fi
+        cleanup_sandbox
+    done
 }
 
 test_rollback_gate_does_not_enforce_commit() {
@@ -933,6 +947,7 @@ main() {
     test_health_gate_matches_real_payload
     test_health_gate_commit_mismatch_fails
     test_health_gate_unknown_warns_and_passes
+    test_health_gate_utc_timezone_fails
     test_rollback_gate_does_not_enforce_commit
     test_exit0_uptodate_no_db
     test_exit1_abort_no_touch
