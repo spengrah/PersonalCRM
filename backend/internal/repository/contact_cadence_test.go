@@ -110,6 +110,8 @@ func TestDecideContactByAfterDeleteInZoneChild(t *testing.T) {
 		name      string
 		old       time.Time
 		contactBy *time.Time
+		directSet *time.Time
+		skippedAt *time.Time
 		remaining time.Time
 		want      *time.Time
 	}{
@@ -136,6 +138,24 @@ func TestDecideContactByAfterDeleteInZoneChild(t *testing.T) {
 			want:      date(2026, time.December, 20),
 		},
 		{
+			// The cadence gives 12-16 in Chicago; the user moved the Todoist
+			// deadline one day later, to the date UTC would give.
+			name:      "a deadline the user set one day later is kept",
+			old:       time.Date(2026, time.December, 10, 2, 30, 0, 0, time.UTC),
+			contactBy: date(2026, time.December, 17),
+			directSet: date(2026, time.December, 17),
+			remaining: time.Date(2026, time.December, 1, 15, 0, 0, 0, time.UTC),
+			want:      date(2026, time.December, 17),
+		},
+		{
+			name:      "a skip's date is kept on the day the UTC date names",
+			old:       time.Date(2026, time.December, 10, 2, 30, 0, 0, time.UTC),
+			contactBy: date(2026, time.December, 17),
+			skippedAt: at(time.Date(2026, time.December, 10, 15, 0, 0, 0, time.UTC)),
+			remaining: time.Date(2026, time.December, 1, 15, 0, 0, 0, time.UTC),
+			want:      date(2026, time.December, 17),
+		},
+		{
 			// A date-only entry migration 114 moved to Chicago midnight (05:00Z,
 			// CDT); its contact-by was written in UTC from 00:00Z, across the
 			// autumn change.
@@ -150,7 +170,10 @@ func TestDecideContactByAfterDeleteInZoneChild(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			// spec: CAD-010.utc-written-contact-by-not-override
-			row := &db.ComputeContactDatesAfterDeleteRow{OldLastContacted: at(test.old), OldContactBy: test.contactBy, Cadence: &weekly}
+			row := &db.ComputeContactDatesAfterDeleteRow{
+				OldLastContacted: at(test.old), OldContactBy: test.contactBy, Cadence: &weekly,
+				ContactByDirectSetValue: test.directSet, LastSkippedAt: test.skippedAt,
+			}
 			got := decideContactByAfterDelete(row, at(test.remaining))
 			require.NotNil(t, got)
 			assert.Equal(t, test.want.Format(time.DateOnly), got.Format(time.DateOnly))

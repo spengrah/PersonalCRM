@@ -311,7 +311,8 @@ FOR UPDATE NOWAIT;
 -- @deleted_at_ts → MAX(remaining live interactions of its subset), NULL when
 -- none remain; otherwise the existing value is preserved) plus the fields the
 -- Go caller needs to decide contact_by (old_last_contacted, old_contact_by,
--- cadence, created_at). Direction subsets mirror CadenceApplyFlagsByDirection
+-- cadence, created_at, and the skip and direct-set state that mark an
+-- override). Direction subsets mirror CadenceApplyFlagsByDirection
 -- in reverse. NO cadence/contact_by arithmetic here — that is computed in Go
 -- via cadence.CalculateContactBy to match the forward writer exactly.
 -- MUST be preceded in the same tx by LockContactForDateRecompute so the
@@ -331,7 +332,8 @@ WITH agg AS (
 ),
 locked AS (
   SELECT id, last_contacted, last_interaction_at, last_response_at,
-         last_outreach_at, contact_by, cadence, created_at
+         last_outreach_at, contact_by, cadence, created_at,
+         last_skipped_at, contact_by_direct_set_value
   FROM contact
   WHERE id = sqlc.arg(id) AND deleted_at IS NULL
   FOR UPDATE
@@ -345,7 +347,9 @@ SELECT
   c.last_outreach_at   AS old_last_outreach_at,
   c.contact_by     AS old_contact_by,
   c.cadence        AS cadence,
-  c.created_at     AS created_at
+  c.created_at     AS created_at,
+  c.last_skipped_at AS last_skipped_at,
+  c.contact_by_direct_set_value AS contact_by_direct_set_value
 FROM locked c, agg;
 
 -- name: WriteContactDatesAfterDelete :exec

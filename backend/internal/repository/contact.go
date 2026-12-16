@@ -1135,10 +1135,9 @@ func decideContactByAfterDelete(row *db.ComputeContactDatesAfterDeleteRow, newLa
 	// Override guard: if the stored contact_by differs from what the cadence
 	// would have produced for the old last_contacted, a Todoist/user override
 	// landed since the interaction; preserve it.
-	if oldLastContacted != nil && row.OldContactBy != nil {
-		if !contactByMatchesStoredDate(row.OldContactBy, oldLastContacted.Add(cadence.GetCadenceDuration(cadenceType))) {
-			return oldContactBy
-		}
+	if oldLastContacted != nil && row.OldContactBy != nil &&
+		!contactByIsDerived(row, oldLastContacted.Add(cadence.GetCadenceDuration(cadenceType))) {
+		return oldContactBy
 	}
 
 	// Override-free: re-derive contact_by from the new base. When
@@ -1170,20 +1169,27 @@ func lastContactedMoved(old, new *time.Time) bool {
 	return !old.Equal(*new)
 }
 
-// contactByMatchesStoredDate reports whether the stored contact_by DATE is
-// the date the cadence gives for due, the instant last_contacted plus the
-// cadence interval, compared at DATE precision. The forward writer stores
-// due's date in time.Local (cadence.CalculateContactBy). A contact_by written
-// while the CRM read calendar days in UTC, before the backend image set TZ,
-// holds due's UTC date, which differs when due falls between midnight UTC and
-// midnight in time.Local; it is no override either, so both dates match. A
-// mismatch means a Todoist/user override landed since the interaction.
-func contactByMatchesStoredDate(stored *time.Time, due time.Time) bool {
-	if stored == nil {
+// contactByIsDerived reports whether the stored contact_by DATE is the date
+// the cadence gives for due, the instant the old last_contacted plus the
+// cadence interval, compared at DATE precision; otherwise a Todoist/user
+// override landed since the interaction. The forward writer stores due's date
+// in time.Local (cadence.CalculateContactBy). A contact_by written while the
+// CRM read calendar days in UTC, before the backend image set TZ, holds due's
+// UTC date instead, which differs when due falls between midnight UTC and
+// midnight in time.Local, so the UTC date also reads as derived. It does not
+// when the contact's skip is in effect or contact_by is the date the user set
+// directly (contact_by_direct_set_value): either one is an override, even on
+// the day the UTC date names.
+func contactByIsDerived(row *db.ComputeContactDatesAfterDeleteRow, due time.Time) bool {
+	stored := cadence.CalendarDate(*row.OldContactBy)
+	if stored.Equal(cadence.CalendarDate(cadence.DateOnly(due))) {
+		return true
+	}
+	if row.LastSkippedAt != nil ||
+		(row.ContactByDirectSetValue != nil && stored.Equal(cadence.CalendarDate(*row.ContactByDirectSetValue))) {
 		return false
 	}
-	date := cadence.CalendarDate(*stored)
-	return date.Equal(cadence.CalendarDate(cadence.DateOnly(due))) || date.Equal(cadence.CalendarDate(due.UTC()))
+	return stored.Equal(cadence.CalendarDate(due.UTC()))
 }
 
 // ContactHoldings counts what a contact holds beyond its own row.
