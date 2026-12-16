@@ -132,7 +132,7 @@ func (f *Facts) AssertFact(ctx context.Context, env mcp.WriteEnv, subjectContact
 	if err != nil {
 		return service.AssertOutcome{}, err
 	}
-	recordAssertionChanges(env, out)
+	mcp.RecordAssertion(env, out)
 	return out, nil
 }
 
@@ -234,9 +234,13 @@ func (f *Facts) object(ctx context.Context, env mcp.WriteEnv, predicate *reposit
 		req.ObjectNodeID = in.ObjectContactID
 		return nil
 	}
-	object, err := f.assert.EnsureEntityTx(ctx, env.Tx, *predicate.ObjectType, *in.Label)
+	object, created, err := f.assert.EnsureEntityCreatedTx(ctx, env.Tx, *predicate.ObjectType, *in.Label)
 	if err != nil {
 		return fmt.Errorf("resolve %s label: %w", predicate.Key, err)
+	}
+	if created {
+		env.Record(mcp.Change{Entity: mcp.EntityKnowledgeEntity, EntityID: object, Field: mcp.FieldRow,
+			Current: mcp.KnowledgeEntityRow{Subtype: *predicate.ObjectType, Label: strings.TrimSpace(*in.Label)}})
 	}
 	req.ObjectNodeID = &object
 	return nil
@@ -333,16 +337,4 @@ func parseDay(s string) (time.Time, error) {
 // refuse is an invalid_fact refusal.
 func refuse(format string, args ...any) *mcp.ToolError {
 	return &mcp.ToolError{Code: "invalid_fact", Message: fmt.Sprintf(format, args...)}
-}
-
-// recordAssertionChanges records the assertion a call created, when it
-// created one, and each existing assertion it changed, with its state before
-// and after (MCP-027.kinds for assertions).
-func recordAssertionChanges(env mcp.WriteEnv, out service.AssertOutcome) {
-	if out.Created {
-		env.Record(mcp.Change{Entity: mcp.EntityAssertion, EntityID: out.Assertion.ID, Field: mcp.FieldRow, Current: mcp.AssertionRowOf(out.Assertion)})
-	}
-	for _, c := range out.Changed {
-		env.Record(mcp.Change{Entity: mcp.EntityAssertion, EntityID: c.AssertionID, Field: mcp.FieldAssertionState, Previous: c.Before, Current: c.After})
-	}
 }

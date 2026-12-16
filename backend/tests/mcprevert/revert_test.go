@@ -3,11 +3,16 @@
 package mcprevert
 
 import (
+	"encoding/json"
+	"math/rand/v2"
+	"strconv"
 	"testing"
 	"time"
 
 	"personal-crm/backend/internal/accelerated"
 	"personal-crm/backend/internal/db"
+	"personal-crm/backend/internal/mcp"
+	"personal-crm/backend/internal/mcprevert"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
@@ -138,6 +143,17 @@ func TestRevertRemovesALoggedInteraction(t *testing.T) {
 	participation, err := f.h.InteractionRepo().ListEffectiveParticipation(f.ctx, c.ID)
 	require.NoError(t, err)
 	require.Len(t, participation, 2, "only the earlier conversation and message remain")
+	// spec: MCP-041.interaction-side-effects, MCP-027.creations
+	var corrections []mcptest.Change
+	for _, ch := range f.LastCall(t).Changes {
+		if ch.Entity == "assertion" && ch.Field == "row" {
+			corrections = append(corrections, ch)
+		}
+	}
+	require.NotEmpty(t, corrections, "the revert records the correction assertions its removal wrote")
+	for _, ch := range corrections {
+		assert.Equal(t, "removed_for_everyone", ch.Current.(map[string]any)["predicate_key"])
+	}
 	restored, err := tasks.FindPendingFollowUp(f.ctx, c.ID)
 	require.NoError(t, err)
 	require.NotNil(t, restored, "the follow-up awaits a reply again")
@@ -439,7 +455,8 @@ func TestRevertRefusesResearch(t *testing.T) {
 	researcher := f.srv.Agent(t, "research:submit")
 	session := researcher.Client(t)
 	requestID := uuid.NewString()
-	session.OK(t, "submit_research", `{"intent":"research","request_id":"`+requestID+`","person":{"name":"Research Person","emails":["research-`+uuid.NewString()[:8]+`@example.com"]}}`, &struct{}{})
+	email := "research-" + uuid.NewString()[:8] + "@example.com"
+	session.OK(t, "submit_research", `{"intent":"research","request_id":"`+requestID+`","person":{"name":"Research Person","emails":["`+email+`"]}}`, &struct{}{})
 	require.NoError(t, f.srv.Calls().SetGrants(f.ctx, researcher.ID, []string{"crm:read", "crm:write"}))
 
 	// spec: MCP-027.creations
@@ -452,6 +469,29 @@ func TestRevertRefusesResearch(t *testing.T) {
 	assert.Equal(t, "contact", detail.Changes[0].Entity)
 	assert.Equal(t, "row", detail.Changes[0].Field)
 	assert.Equal(t, "contact_method", detail.Changes[1].Entity)
+
+	t.Run("a matched contact's method and the note", func(t *testing.T) {
+		// spec: MCP-027.creations
+		require.NoError(t, f.srv.Calls().SetGrants(f.ctx, researcher.ID, []string{"research:submit"}))
+		defer func() {
+			require.NoError(t, f.srv.Calls().SetGrants(f.ctx, researcher.ID, []string{"crm:read", "crm:write"}))
+		}()
+		var got struct {
+			Status string `json:"status"`
+		}
+		session.OK(t, "submit_research", `{"intent":"research","request_id":"`+uuid.NewString()+`","person":{"name":"Research Person","emails":["`+email+`"],"phones":["+1 415 555 `+strconv.Itoa(1000+rand.IntN(8999))+`"]},"note":"Met at a conference."}`, &got)
+		assert.Equal(t, "received", got.Status, "the response is unchanged")
+		calls, err := f.srv.Calls().ListCalls(f.ctx, repository.MCPCallFilter{AgentID: &researcher.ID, Tool: ptr("submit_research"), Limit: 1})
+		require.NoError(t, err)
+		detail, err := f.srv.Calls().GetCall(f.ctx, calls[0].ID)
+		require.NoError(t, err)
+		var entities []string
+		for _, ch := range detail.Changes {
+			assert.Equal(t, "row", ch.Field)
+			entities = append(entities, ch.Entity)
+		}
+		assert.Equal(t, []string{"contact_method", "note"}, entities, "the phone the matched contact lacked and the note")
+	})
 
 	t.Run("alone", func(t *testing.T) {
 		// spec: MCP-042.not-revertible-refused
@@ -554,5 +594,81 @@ func TestRevertOfAProposalReview(t *testing.T) {
 		call := f.write(t, "review_proposal", `"proposal_id":"`+id.String()+`","accept":false`, &struct{}{})
 		f.refused(t, call)
 		assert.Equal(t, repository.AssertionStatusRejected, status(t, id))
+	})
+
+	t.Run("an acceptance that replaced a current fact", func(t *testing.T) {
+		// spec: MCP-042.existing-facts-refused
+		other := f.seed(t)
+		value := "Engineer"
+		current, err := f.deps.Assert.Assert(f.ctx, service.AssertRequest{
+			SubjectNodeID: other.ID, PredicateKey: "job_title", ValueText: &value, Confidence: 90,
+			Locators: []service.ProvenanceLocator{{SourceKind: repository.SourceKindUser, SourceID: "user:" + uuid.NewString(), ProducerKind: repository.ProducerKindUser}},
+		})
+		require.NoError(t, err)
+		require.Equal(t, repository.AssertionStatusAccepted, current.Status)
+		next := "Director"
+		proposal, err := f.deps.Assert.Assert(f.ctx, service.AssertRequest{
+			SubjectNodeID: other.ID, PredicateKey: "job_title", ValueText: &next, Confidence: 90, ForceConfirm: true,
+			Locators: []service.ProvenanceLocator{{SourceKind: repository.SourceKindUser, SourceID: "user:" + uuid.NewString(), ProducerKind: repository.ProducerKindUser}},
+		})
+		require.NoError(t, err)
+		call := f.write(t, "review_proposal", `"proposal_id":"`+proposal.ID.String()+`","accept":true,"replaces":["`+current.ID.String()+`"]`, &struct{}{})
+		replaced, accepted := status(t, current.ID), status(t, proposal.ID)
+		require.NotEqual(t, repository.AssertionStatusAccepted, replaced, "the acceptance replaced the current fact")
+		message := f.refused(t, call)
+		assert.Contains(t, message, current.ID.String())
+		assert.Equal(t, replaced, status(t, current.ID), "nothing was reverted")
+		assert.Equal(t, accepted, status(t, proposal.ID))
+	})
+
+	t.Run("an acceptance a later operation widened", func(t *testing.T) {
+		// spec: MCP-042.existing-facts-refused
+		other := f.seed(t)
+		value := "Analyst"
+		from := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		proposal, err := f.deps.Assert.Assert(f.ctx, service.AssertRequest{
+			SubjectNodeID: other.ID, PredicateKey: "job_title", ValueText: &value, ValidFrom: &from, Confidence: 90, ForceConfirm: true,
+			Locators: []service.ProvenanceLocator{{SourceKind: repository.SourceKindUser, SourceID: "user:" + uuid.NewString(), ProducerKind: repository.ProducerKindUser}},
+		})
+		require.NoError(t, err)
+		var out struct {
+			Results []struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"results"`
+		}
+		call := f.write(t, "batch", `"operations":[
+			{"tool":"review_proposal","arguments":{"proposal_id":"`+proposal.ID.String()+`","accept":true,"replaces":[]}},
+			{"tool":"assert_fact","arguments":{"contact_id":"`+other.ID.String()+`","predicate":"job_title","value":"Analyst","valid_from":"2018-01-01"}}
+		]`, &out)
+		require.Equal(t, proposal.ID, out.Results[1].ID, "the second operation widened the accepted proposal")
+		message := f.refused(t, call)
+		assert.Contains(t, message, proposal.ID.String())
+		assert.Contains(t, message, "existed before it", "refused as a change to an existing fact")
+		assert.Equal(t, repository.AssertionStatusAccepted, status(t, proposal.ID), "nothing was reverted")
+	})
+
+	t.Run("a proposal the call created", func(t *testing.T) {
+		// An agent with crm:write lands its facts accepted (MCP-040), so the
+		// reverser is given a creation change row for a real proposal.
+		// spec: MCP-041.facts-ended
+		id := propose(t, "Consultant")
+		a, err := repository.NewAssertionRepository(f.h.Database().Queries).GetAssertion(f.ctx, id)
+		require.NoError(t, err)
+		row, err := json.Marshal(mcp.AssertionRowOf(a))
+		require.NoError(t, err)
+		reverser := mcprevert.New(mcprevert.Deps{
+			Contacts: f.deps.Contacts.Contacts, Methods: f.deps.Contacts.Methods, Notes: f.deps.Notes,
+			Corrections: f.deps.Corrections, Assert: f.deps.Assert, Households: f.deps.Contacts.Households,
+		})
+		tx, err := f.h.Database().Pool.Begin(f.ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(f.ctx) }()
+		var recorded []mcp.Change
+		require.NoError(t, reverser.Revert(f.ctx, mcp.WriteEnv{Tx: tx, Record: func(c mcp.Change) { recorded = append(recorded, c) }},
+			[]repository.MCPChange{{Entity: string(mcp.EntityAssertion), EntityID: id, Field: mcp.FieldRow, Previous: json.RawMessage("null"), Current: row}}))
+		require.NoError(t, tx.Commit(f.ctx))
+		assert.Equal(t, repository.AssertionStatusRejected, status(t, id))
+		require.Len(t, recorded, 1)
+		assert.Equal(t, mcp.FieldAssertionState, recorded[0].Field)
 	})
 }

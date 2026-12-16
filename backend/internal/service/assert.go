@@ -2870,16 +2870,23 @@ func assertionAsRequest(a *repository.Assertion) *AssertRequest {
 // usable), re-finds the winner's node, and returns it — no caller-visible
 // error. The backfill command is single-threaded, so it never races itself.
 func (s *AssertService) EnsureEntityTx(ctx context.Context, tx pgx.Tx, subtype string, label string) (uuid.UUID, error) {
+	id, _, err := s.EnsureEntityCreatedTx(ctx, tx, subtype, label)
+	return id, err
+}
+
+// EnsureEntityCreatedTx is EnsureEntityTx that also reports whether it
+// created the entity, so an MCP write can record the entity it created.
+func (s *AssertService) EnsureEntityCreatedTx(ctx context.Context, tx pgx.Tx, subtype string, label string) (uuid.UUID, bool, error) {
 	normalized := strings.ToLower(strings.TrimSpace(label))
 	if normalized == "" {
-		return uuid.Nil, validationError("%s label is empty", subtype)
+		return uuid.Nil, false, validationError("%s label is empty", subtype)
 	}
 	existing, err := s.entityRepo.FindEntityBySubtypeNameTx(ctx, tx, subtype, normalized)
 	if err == nil {
-		return existing.NodeID, nil
+		return existing.NodeID, false, nil
 	}
 	if !errors.Is(err, db.ErrNotFound) {
-		return uuid.Nil, fmt.Errorf("find %s entity: %w", subtype, err)
+		return uuid.Nil, false, fmt.Errorf("find %s entity: %w", subtype, err)
 	}
 
 	// Create node + entity inside a nested savepoint so a concurrent writer that
@@ -2889,11 +2896,11 @@ func (s *AssertService) EnsureEntityTx(ctx context.Context, tx pgx.Tx, subtype s
 	id := uuid.New()
 	sp, err := tx.Begin(ctx)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("begin %s savepoint: %w", subtype, err)
+		return uuid.Nil, false, fmt.Errorf("begin %s savepoint: %w", subtype, err)
 	}
 	if _, err := s.nodeRepo.CreateNodeTx(ctx, sp, id, repository.NodeTypeEntity, strings.TrimSpace(label)); err != nil {
 		_ = sp.Rollback(ctx)
-		return uuid.Nil, fmt.Errorf("create %s node: %w", subtype, err)
+		return uuid.Nil, false, fmt.Errorf("create %s node: %w", subtype, err)
 	}
 	if _, err := s.entityRepo.CreateEntityTx(ctx, sp, repository.CreateEntityRequest{
 		NodeID:         id,
@@ -2906,16 +2913,16 @@ func (s *AssertService) EnsureEntityTx(ctx context.Context, tx pgx.Tx, subtype s
 			// re-find on the outer tx and return its node id.
 			winner, findErr := s.entityRepo.FindEntityBySubtypeNameTx(ctx, tx, subtype, normalized)
 			if findErr != nil {
-				return uuid.Nil, fmt.Errorf("re-find %s after conflict: %w", subtype, findErr)
+				return uuid.Nil, false, fmt.Errorf("re-find %s after conflict: %w", subtype, findErr)
 			}
-			return winner.NodeID, nil
+			return winner.NodeID, false, nil
 		}
-		return uuid.Nil, fmt.Errorf("create %s entity: %w", subtype, err)
+		return uuid.Nil, false, fmt.Errorf("create %s entity: %w", subtype, err)
 	}
 	if err := sp.Commit(ctx); err != nil {
-		return uuid.Nil, fmt.Errorf("commit %s savepoint: %w", subtype, err)
+		return uuid.Nil, false, fmt.Errorf("commit %s savepoint: %w", subtype, err)
 	}
-	return id, nil
+	return id, true, nil
 }
 
 // isEntityNameViolation reports whether err is a 23505 on the entity

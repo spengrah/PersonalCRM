@@ -31,6 +31,10 @@ const (
 	EntityHolidayCard     Entity = "holiday_card"
 	EntityNote            Entity = "note"
 	EntityInteraction     Entity = "interaction"
+	// EntityKnowledgeEntity is a knowledge store entity, the node a fact's
+	// label names. revert_call leaves one a call created in place: no GUI
+	// path removes an entity, and assertion history names it.
+	EntityKnowledgeEntity Entity = "entity"
 )
 
 // The fields a change row may name, by entity (arc section 4). A field a
@@ -52,6 +56,10 @@ const (
 	// FieldContactFullName and FieldContactCadence are fields of EntityContact.
 	FieldContactFullName = service.ContactFieldFullName
 	FieldContactCadence  = service.ContactFieldCadence
+	// FieldContactClock is the field of EntityContact a cadence change's
+	// recomputed clock is recorded under. Its previous and current values
+	// are service.ContactClock.
+	FieldContactClock = service.ContactFieldClock
 
 	// FieldMethodValue and FieldMethodIsPrimary are fields of
 	// EntityContactMethod.

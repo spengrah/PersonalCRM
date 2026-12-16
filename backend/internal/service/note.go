@@ -53,27 +53,24 @@ func (s *NoteService) GetContactNotepad(ctx context.Context, contactID uuid.UUID
 // If body is empty or whitespace-only, deletes the note and returns nil
 // Otherwise, creates or updates the note atomically and returns the note
 func (s *NoteService) SaveContactNotepad(ctx context.Context, contactID uuid.UUID, body string) (*repository.Note, error) {
-	// Verify the contact exists
-	_, err := s.contactRepo.GetContact(ctx, contactID)
-	if err != nil {
+	// Normalize the body - treat whitespace-only as empty
+	return saveNotepad(ctx, s.contactRepo.GetContact, s.noteRepo, contactID, strings.TrimSpace(body))
+}
+
+// saveNotepad stores body as a live contact's notepad, verbatim, or deletes
+// the notepad when body is empty: the one persistence of a notepad save,
+// which SaveContactNotepad and RestoreNotepadTx share.
+func saveNotepad(ctx context.Context, getContact func(context.Context, uuid.UUID) (*repository.Contact, error), notes *repository.NoteRepository, contactID uuid.UUID, body string) (*repository.Note, error) {
+	if _, err := getContact(ctx, contactID); err != nil {
 		return nil, err
 	}
-
-	// Normalize the body - treat whitespace-only as empty
-	trimmedBody := strings.TrimSpace(body)
-
-	// If body is empty, delete the note
-	if trimmedBody == "" {
+	if body == "" {
 		// Delete any existing note (safe to call even if none exists)
-		if err := s.noteRepo.DeleteContactNotepad(ctx, contactID); err != nil {
-			return nil, err
-		}
-		return nil, nil
+		return nil, notes.DeleteContactNotepad(ctx, contactID)
 	}
-
 	// Use atomic upsert to create or update the note
 	// This prevents race conditions where concurrent requests could create duplicates
-	return s.noteRepo.UpsertNotepad(ctx, contactID, trimmedBody)
+	return notes.UpsertNotepad(ctx, contactID, body)
 }
 
 // ListContactNotesPage returns at most limit of a live contact's notes of
@@ -151,13 +148,13 @@ const notepadSeparator = "\n\n"
 // changed, so it neither trims body nor refuses it. It returns db.ErrNotFound
 // for a contact that is not live, as the save does.
 func (s *NoteService) RestoreNotepadTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, body *string) error {
-	if _, err := s.contactRepo.GetContactTx(ctx, tx, contactID); err != nil {
-		return err
+	getContact := func(ctx context.Context, id uuid.UUID) (*repository.Contact, error) {
+		return s.contactRepo.GetContactTx(ctx, tx, id)
 	}
-	repo := repository.NewNoteRepository(db.New(tx))
-	if body == nil {
-		return repo.DeleteContactNotepad(ctx, contactID)
+	var value string
+	if body != nil {
+		value = *body
 	}
-	_, err := repo.UpsertNotepad(ctx, contactID, *body)
+	_, err := saveNotepad(ctx, getContact, repository.NewNoteRepository(db.New(tx)), contactID, value)
 	return err
 }

@@ -228,6 +228,16 @@ func (r *HouseholdRepository) LockCard(ctx context.Context, householdID uuid.UUI
 	return card, inserted > 0, err
 }
 
+// LockExistingCard locks a household's card row for a year without
+// inserting one, and returns db.ErrNotFound when it has none.
+func (r *HouseholdRepository) LockExistingCard(ctx context.Context, householdID uuid.UUID, year int32) (*db.HolidayCard, error) {
+	card, err := r.queries.LockHolidayCard(ctx, db.LockHolidayCardParams{HouseholdID: householdID, Year: year})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, db.ErrNotFound
+	}
+	return card, err
+}
+
 // DeleteCard deletes the household's card row for a year.
 func (r *HouseholdRepository) DeleteCard(ctx context.Context, householdID uuid.UUID, year int32) error {
 	return r.queries.DeleteHolidayCard(ctx, db.DeleteHolidayCardParams{HouseholdID: householdID, Year: year})

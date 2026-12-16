@@ -443,19 +443,68 @@ func patchCardTx(ctx context.Context, repo *repository.HouseholdRepository, hous
 		CardCreated: cardCreated,
 		Card:        CardState{Year: year, SendingChoice: after.Sending, Sending: card.Sending, Sent: card.Sent, Received: card.Received},
 	}
-	for _, field := range []struct {
-		name          string
-		before, after *bool
-	}{
-		{CardFieldSending, before.Sending, after.Sending},
-		{CardFieldSent, &before.Sent, &after.Sent},
-		{CardFieldReceived, &before.Received, &after.Received},
-	} {
-		if !equalBool(field.before, field.after) {
-			w.Changes = append(w.Changes, CardChange{Field: field.name, Previous: field.before, Current: field.after})
+	for _, field := range cardFieldNames {
+		previous, current := cardFieldValues(before)[field], cardFieldValues(after)[field]
+		if !equalBool(previous, current) {
+			w.Changes = append(w.Changes, CardChange{Field: field, Previous: previous, Current: current})
 		}
 	}
 	return w, nil
+}
+
+// cardFieldNames are the card fields a CardChange names, in the order a
+// write reports them.
+var cardFieldNames = []string{CardFieldSending, CardFieldSent, CardFieldReceived}
+
+// cardFieldValues maps each card field a CardChange names to its value in
+// card: the one mapping from card field names to columns. Sending is nil
+// when no Sending choice is stored.
+func cardFieldValues(card *db.HolidayCard) map[string]*bool {
+	return map[string]*bool{CardFieldSending: card.Sending, CardFieldSent: &card.Sent, CardFieldReceived: &card.Received}
+}
+
+// CardFieldValue is the value card stores in the named card field, and
+// whether the name is a card field.
+func CardFieldValue(card *db.HolidayCard, field string) (*bool, bool) {
+	v, ok := cardFieldValues(card)[field]
+	return v, ok
+}
+
+// RestoreCardFieldTx sets one field of the household's existing card row
+// for year to value inside tx, an unset Sending choice included, which no
+// GUI path stores, and returns the value it replaced. revert_call restores a
+// card value an agent's write changed with it. It returns db.ErrNotFound
+// when the household has no card row for year.
+func (s *HouseholdService) RestoreCardFieldTx(ctx context.Context, tx pgx.Tx, householdID uuid.UUID, year int, field string, value *bool) (*bool, error) {
+	repo := repository.NewHouseholdRepository(db.New(tx))
+	card, err := repo.LockExistingCard(ctx, householdID, int32(year))
+	if err != nil {
+		return nil, err
+	}
+	stored, ok := CardFieldValue(card, field)
+	if !ok {
+		return nil, fmt.Errorf("unknown holiday card field %q", field)
+	}
+	if equalBool(stored, value) {
+		return stored, nil
+	}
+	if stored != nil {
+		v := *stored
+		stored = &v
+	}
+	restored := *card
+	switch field {
+	case CardFieldSending:
+		restored.Sending = value
+	case CardFieldSent:
+		restored.Sent = value != nil && *value
+	case CardFieldReceived:
+		restored.Received = value != nil && *value
+	}
+	if err := repo.SetCardStored(ctx, householdID, int32(year), restored.Sending, restored.Sent, restored.Received); err != nil {
+		return nil, err
+	}
+	return stored, nil
 }
 
 func equalBool(a, b *bool) bool {

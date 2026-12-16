@@ -151,14 +151,28 @@ func leftByCall(changes []change, i int) (json.RawMessage, error) {
 // or a proposal it accepted through review_proposal, is the call's own to
 // end.
 func refuseExistingAssertions(changes []change) error {
-	own := map[uuid.UUID]bool{}
+	created := map[uuid.UUID]bool{}
+	accepted := map[uuid.UUID][2]service.AssertionState{}
 	for _, c := range changes {
-		if mcp.Entity(c.Entity) == mcp.EntityAssertion && (c.Field == mcp.FieldRow || c.Field == mcp.FieldAssertionReviewed) {
-			own[c.EntityID] = true
+		if mcp.Entity(c.Entity) != mcp.EntityAssertion {
+			continue
+		}
+		switch c.Field {
+		case mcp.FieldRow:
+			created[c.EntityID] = true
+		case mcp.FieldAssertionReviewed:
+			var before, after mcp.AssertionRow
+			if err := json.Unmarshal(c.Previous, &before); err != nil {
+				return fmt.Errorf("decode reviewed proposal %s: %w", c.EntityID, err)
+			}
+			if err := json.Unmarshal(c.Current, &after); err != nil {
+				return fmt.Errorf("decode reviewed proposal %s: %w", c.EntityID, err)
+			}
+			accepted[c.EntityID] = [2]service.AssertionState{before.AssertionState, after.AssertionState}
 		}
 	}
 	for _, c := range changes {
-		if mcp.Entity(c.Entity) != mcp.EntityAssertion || c.Field != mcp.FieldAssertionState || own[c.EntityID] {
+		if mcp.Entity(c.Entity) != mcp.EntityAssertion || c.Field != mcp.FieldAssertionState || created[c.EntityID] {
 			continue
 		}
 		var before, after service.AssertionState
@@ -167,6 +181,11 @@ func refuseExistingAssertions(changes []change) error {
 		}
 		if err := json.Unmarshal(c.Current, &after); err != nil {
 			return fmt.Errorf("decode assertion %s current state: %w", c.EntityID, err)
+		}
+		// A reviewed proposal's own acceptance is the call's to end; any other
+		// change to it, such as a later operation widening it, is not.
+		if review, ok := accepted[c.EntityID]; ok && reflect.DeepEqual(review, [2]service.AssertionState{before, after}) {
+			continue
 		}
 		return &mcp.ToolError{
 			Code: "not_revertible",
@@ -250,6 +269,9 @@ func (r *Reverser) changedSince(ctx context.Context, c change) (string, error) {
 		return unchanged(c, name, noteValue(n, c.Field))
 	case mcp.EntityInteraction:
 		return r.interactionChangedSince(ctx, c, name)
+	case mcp.EntityKnowledgeEntity:
+		// A created entity is left in place, so nothing about it is checked.
+		return "", nil
 	case mcp.EntityHousehold:
 		h, err := repository.NewHouseholdRepository(c.q).Get(ctx, c.EntityID)
 		if err != nil {
@@ -287,6 +309,8 @@ func contactValue(contact *repository.Contact, field string) any {
 		return contact.FullName
 	case mcp.FieldContactCadence:
 		return contact.Cadence
+	case mcp.FieldContactClock:
+		return service.ContactClockOf(contact)
 	}
 	return mcp.ContactRowOf(contact)
 }
@@ -391,43 +415,34 @@ func memberChangedSince(ctx context.Context, c change) (string, error) {
 }
 
 // card reads, under its row lock, the card row a holiday card change row
-// names, and the year it records.
+// names, without inserting one, and the year it records. It returns
+// db.ErrNotFound when the household or its card row for the year is gone.
 func card(ctx context.Context, c change) (*db.HolidayCard, int, error) {
 	v, err := decode[mcp.CardValue](c.Current)
 	if err != nil {
 		return nil, 0, err
 	}
-	repo := repository.NewHouseholdRepository(c.q)
-	if _, err := repo.Get(ctx, c.EntityID); err != nil {
-		return nil, 0, err
-	}
-	row, _, err := repo.LockCard(ctx, c.EntityID, int32(v.Year))
+	row, err := repository.NewHouseholdRepository(c.q).LockExistingCard(ctx, c.EntityID, int32(v.Year))
 	return row, v.Year, err
 }
 
-// cardField is a card row's stored value of field.
-func cardField(row *db.HolidayCard, field string) *bool {
-	switch field {
-	case mcp.FieldHolidayCardSending:
-		return row.Sending
-	case mcp.FieldHolidayCardSent:
-		return &row.Sent
-	}
-	return &row.Received
-}
-
-// cardChangedSince checks a card value the call changed. A card row the
-// call created is checked by its values' own change rows, and when it is
-// removed, by what it stores then.
+// cardChangedSince checks a card row the call created or a card value it
+// changed. A created row records only its year: the values the call stored
+// in it are checked by their own change rows, and removing it refuses a
+// value set since.
 func cardChangedSince(ctx context.Context, c change) (string, error) {
 	row, year, err := card(ctx, c)
 	if errors.Is(err, db.ErrNotFound) {
-		return fmt.Sprintf("household %s was deleted", c.EntityID), nil
+		return fmt.Sprintf("the %d holiday card of household %s was deleted", year, c.EntityID), nil
 	}
 	if err != nil || c.Field == mcp.FieldRow {
 		return "", err
 	}
-	return unchanged(c, fmt.Sprintf("%s for %d of household %s", c.Field, year, c.EntityID), mcp.CardValue{Year: year, Value: cardField(row, c.Field)})
+	value, ok := service.CardFieldValue(row, c.Field)
+	if !ok {
+		return "", fmt.Errorf("unknown holiday card field %q", c.Field)
+	}
+	return unchanged(c, fmt.Sprintf("%s for %d of household %s", c.Field, year, c.EntityID), mcp.CardValue{Year: year, Value: value})
 }
 
 // record records one value or row the revert changed.
@@ -454,9 +469,11 @@ func (r *Reverser) reverse(ctx context.Context, env mcp.WriteEnv, c change) erro
 	case mcp.EntityHouseholdMember:
 		err = reverseMember(ctx, env, c)
 	case mcp.EntityHolidayCard:
-		err = reverseCard(ctx, env, c)
+		err = r.reverseCard(ctx, env, c)
 	case mcp.EntityAssertion:
 		err = r.reverseAssertion(ctx, env, c)
+	case mcp.EntityKnowledgeEntity:
+		// No GUI path removes an entity, and assertion history names it.
 	default:
 		err = fmt.Errorf("unknown entity %q", c.Entity)
 	}
@@ -474,6 +491,21 @@ func (r *Reverser) reverseContact(ctx context.Context, env mcp.WriteEnv, c chang
 	}
 	if c.Field == mcp.FieldRow {
 		return r.removeContact(ctx, env, c, contact)
+	}
+	if c.Field == mcp.FieldContactClock {
+		previous, err := decode[service.ContactClock](c.Previous)
+		if err != nil {
+			return err
+		}
+		if reflect.DeepEqual(service.ContactClockOf(contact), previous) {
+			return nil
+		}
+		stored, err := r.d.Contacts.RestoreClockTx(ctx, env.Tx, c.EntityID, previous)
+		if err != nil {
+			return err
+		}
+		record(env, mcp.EntityContact, c.EntityID, mcp.FieldContactClock, stored, previous)
+		return nil
 	}
 	var patch service.ContactPatch
 	switch c.Field {
@@ -611,14 +643,20 @@ func (r *Reverser) reverseInteraction(ctx context.Context, env mcp.WriteEnv, c c
 	if i.InteractionNodeID == nil {
 		return fmt.Errorf("interaction %s has no interaction node", i.ID)
 	}
-	if err := r.d.Corrections.RemoveTx(ctx, env.Tx, service.InteractionRemovalRequest{
+	corrections, err := r.d.Corrections.RemoveTx(ctx, env.Tx, service.InteractionRemovalRequest{
 		InteractionID: *i.InteractionNodeID,
 		Everyone:      true,
 		Reason:        service.RemovalReasonDidNotHappen,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
 	record(env, mcp.EntityInteraction, i.ID, mcp.FieldRow, mcp.InteractionRowOf(i), nil)
+	// The removal is recorded as the GUI's is, by correction assertions,
+	// which the revert created.
+	for _, out := range corrections {
+		mcp.RecordAssertion(env, out)
+	}
 	return nil
 }
 
@@ -700,7 +738,7 @@ func reverseMember(ctx context.Context, env mcp.WriteEnv, c change) error {
 // the year's card row the call created once its values are back, so the
 // household leaves that year's list. A created row that stores a value set
 // since is refused.
-func reverseCard(ctx context.Context, env mcp.WriteEnv, c change) error {
+func (r *Reverser) reverseCard(ctx context.Context, env mcp.WriteEnv, c change) error {
 	row, year, err := card(ctx, c)
 	if err != nil {
 		return err
@@ -719,22 +757,8 @@ func reverseCard(ctx context.Context, env mcp.WriteEnv, c change) error {
 	if err != nil {
 		return err
 	}
-	stored := cardField(row, c.Field)
-	if reflect.DeepEqual(stored, previous.Value) {
-		return nil
-	}
-	sending, sent, received := row.Sending, row.Sent, row.Received
-	switch c.Field {
-	case mcp.FieldHolidayCardSending:
-		sending = previous.Value
-	case mcp.FieldHolidayCardSent:
-		sent = previous.Value != nil && *previous.Value
-	case mcp.FieldHolidayCardReceived:
-		received = previous.Value != nil && *previous.Value
-	default:
-		return fmt.Errorf("unknown holiday card field %q", c.Field)
-	}
-	if err := repository.NewHouseholdRepository(c.q).SetCardStored(ctx, c.EntityID, int32(year), sending, sent, received); err != nil {
+	stored, err := r.d.Households.RestoreCardFieldTx(ctx, env.Tx, c.EntityID, year, c.Field, previous.Value)
+	if err != nil || reflect.DeepEqual(stored, previous.Value) {
 		return err
 	}
 	record(env, mcp.EntityHolidayCard, c.EntityID, c.Field, mcp.CardValue{Year: year, Value: stored}, previous)
@@ -756,6 +780,11 @@ func (r *Reverser) reverseAssertion(ctx context.Context, env mcp.WriteEnv, c cha
 	}
 	before := service.AssertionStateOf(a)
 	switch a.Status {
+	case repository.AssertionStatusSuperseded, repository.AssertionStatusRetracted, repository.AssertionStatusRejected:
+		// The call itself ended the assertion it created, as when a later
+		// operation of one batch superseded it: the untouched check found it
+		// as the call left it, and nothing is restored around the store.
+		return nil
 	case repository.AssertionStatusAccepted:
 		a, err = r.d.Assert.RetractTx(ctx, env.Tx, a.ID)
 	case repository.AssertionStatusProposed:

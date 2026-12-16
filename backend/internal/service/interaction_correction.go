@@ -291,7 +291,7 @@ func (s *InteractionCorrectionService) Remove(ctx context.Context, req Interacti
 			err = rbErr
 		}
 	}()
-	if err := s.RemoveTx(ctx, tx, req); err != nil {
+	if _, err := s.RemoveTx(ctx, tx, req); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -300,13 +300,14 @@ func (s *InteractionCorrectionService) Remove(ctx context.Context, req Interacti
 // RemoveTx is Remove inside the caller's transaction: it writes the removal,
 // recomputes the removed contacts' cadence fields and follow-up tasks, and
 // publishes interaction.corrected in tx, and never begins, commits or rolls
-// back a transaction.
-func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, req InteractionRemovalRequest) error {
+// back a transaction. It returns the outcome of each correction assertion
+// it wrote, so revert_call can record the assertions it created.
+func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, req InteractionRemovalRequest) ([]AssertOutcome, error) {
 	if req.Everyone == (req.ContactIDs != nil) || (req.ContactIDs != nil && len(req.ContactIDs) == 0) {
-		return refused("a removal names exactly one scope: a non-empty contact list or everyone")
+		return nil, refused("a removal names exactly one scope: a non-empty contact list or everyone")
 	}
 	if !IsRemovalReason(req.Reason) {
-		return refused("reason %q is not duplicate, did_not_attend or did_not_happen", req.Reason)
+		return nil, refused("reason %q is not duplicate, did_not_attend or did_not_happen", req.Reason)
 	}
 
 	// The not_participant_in assertions name each selected contact's node, on
@@ -314,7 +315,7 @@ func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, 
 	// trees' locks in their one ordered acquisition.
 	trees, err := s.lockTrees(ctx, tx, []uuid.UUID{req.InteractionID}, req.ContactIDs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tree := trees[0]
 
@@ -323,14 +324,14 @@ func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, 
 	// effective participation is read.
 	observed, err := s.interactions.ListLiveContactsObservedOnNodesTx(ctx, tx, tree.Nodes)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	candidates := observed
 	if !req.Everyone {
 		candidates = nil
 		for _, contactID := range req.ContactIDs {
 			if !slices.Contains(observed, contactID) {
-				return refused("contact %s is not a participant of interaction %s", contactID, tree.Root)
+				return nil, refused("contact %s is not a participant of interaction %s", contactID, tree.Root)
 			}
 			if !slices.Contains(candidates, contactID) {
 				candidates = append(candidates, contactID)
@@ -339,15 +340,15 @@ func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, 
 	}
 	locked, err := s.lockAndRead(ctx, tx, candidates, []uuid.UUID{tree.Root})
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	participants, err := s.interactions.ListInteractionParticipantsTx(ctx, tx, tree.Root)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(participants) == 0 {
-		return refused("interaction %s has no participation to remove", tree.Root)
+		return nil, refused("interaction %s has no participation to remove", tree.Root)
 	}
 	participates := func(contactID uuid.UUID) bool {
 		return slices.ContainsFunc(participants, func(p repository.EffectiveParticipation) bool { return p.ContactID == contactID })
@@ -359,18 +360,19 @@ func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, 
 			removed = append(removed, b.contactID)
 			before = append(before, b)
 		} else if !req.Everyone {
-			return refused("contact %s is not a participant of interaction %s", b.contactID, tree.Root)
+			return nil, refused("contact %s is not a participant of interaction %s", b.contactID, tree.Root)
 		}
 	}
 
 	act := uuid.New()
+	var outcomes []AssertOutcome
 	reason := req.Reason
 	nodes := slices.Clone(tree.Nodes)
 	slices.SortFunc(nodes, compareUUID)
 	for _, node := range nodes {
 		existing, err := s.assertions.ListAssertionsTouchingNodeTx(ctx, tx, node)
 		if err != nil {
-			return fmt.Errorf("list corrections of node %s: %w", node, err)
+			return nil, fmt.Errorf("list corrections of node %s: %w", node, err)
 		}
 		// A member an earlier act removed for everyone, or removed a selected
 		// contact from, stays judged by that act, and this act writes nothing
@@ -380,15 +382,17 @@ func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, 
 		}
 		if req.Everyone {
 			yes := true
-			if _, err := s.asserts.AssertTx(ctx, tx, AssertRequest{
+			out, err := s.asserts.AssertTx(ctx, tx, AssertRequest{
 				SubjectNodeID: node,
 				PredicateKey:  correctionPredicateAll,
 				ValueBool:     &yes,
 				Confidence:    100,
 				Locators:      []ProvenanceLocator{correctionLocator(act, &reason)},
-			}); err != nil {
-				return fmt.Errorf("assert %s: %w", correctionPredicateAll, err)
+			})
+			if err != nil {
+				return nil, fmt.Errorf("assert %s: %w", correctionPredicateAll, err)
 			}
+			outcomes = append(outcomes, out)
 			continue
 		}
 		for _, contactID := range removed {
@@ -396,22 +400,24 @@ func (s *InteractionCorrectionService) RemoveTx(ctx context.Context, tx pgx.Tx, 
 				continue
 			}
 			object := node
-			if _, err := s.asserts.AssertTx(ctx, tx, AssertRequest{
+			out, err := s.asserts.AssertTx(ctx, tx, AssertRequest{
 				SubjectNodeID: contactID,
 				PredicateKey:  correctionPredicateRemoved,
 				ObjectNodeID:  &object,
 				Confidence:    100,
 				Locators:      []ProvenanceLocator{correctionLocator(act, &reason)},
-			}); err != nil {
-				return fmt.Errorf("assert %s: %w", correctionPredicateRemoved, err)
+			})
+			if err != nil {
+				return nil, fmt.Errorf("assert %s: %w", correctionPredicateRemoved, err)
 			}
+			outcomes = append(outcomes, out)
 		}
 	}
 
 	if err := s.recompute(ctx, tx, act, before); err != nil {
-		return err
+		return nil, err
 	}
-	return s.publish(ctx, tx, act, events.CorrectionRemoval, tree.Root, removed)
+	return outcomes, s.publish(ctx, tx, act, events.CorrectionRemoval, tree.Root, removed)
 }
 
 // InteractionParticipant is one effective participant of an interaction: the

@@ -8,11 +8,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/matching"
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/mcpcontacts"
 	"personal-crm/backend/internal/mcpknowledge"
+	"personal-crm/backend/internal/mcpnotes"
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 
@@ -238,11 +238,9 @@ func (r *research) submit(ctx context.Context, env mcp.WriteEnv, in submitResear
 		}
 	}
 	if note := strings.TrimSpace(in.Note); note != "" {
-		n, err := repository.NewNoteRepository(db.New(env.Tx)).CreateNoteWithSourceRef(ctx, contactID, note, repository.NoteCategoryNote, mcp.SourceRef(env.CallID))
-		if err != nil {
+		if _, err := mcpnotes.AddNote(ctx, env, r.deps.Notes, contactID, note); err != nil {
 			return result{}, fmt.Errorf("insert note: %w", err)
 		}
-		env.Record(mcp.Change{Entity: mcp.EntityNote, EntityID: n.ID, Field: mcp.FieldRow, Current: mcp.NoteRowOf(n)})
 	}
 	return received, nil
 }

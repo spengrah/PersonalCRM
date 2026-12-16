@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"time"
 
@@ -692,12 +693,69 @@ type ContactPatch struct {
 const (
 	ContactFieldFullName = "full_name"
 	ContactFieldCadence  = "cadence"
+	ContactFieldClock    = "clock"
 )
 
+// ContactClock is a contact's clock as a cadence change rewrites it: the
+// due date and the skip state (CAD-045), which every writer of the clock but
+// a skip clears.
+type ContactClock struct {
+	ContactBy            *time.Time `json:"contact_by"`
+	LastSkippedAt        *time.Time `json:"last_skipped_at"`
+	LastSkippedContactBy *time.Time `json:"last_skipped_contact_by"`
+	LastSkipReason       *string    `json:"last_skip_reason"`
+}
+
+// ContactClockOf is c's clock, each time in UTC.
+func ContactClockOf(c *repository.Contact) ContactClock {
+	return ContactClock{
+		ContactBy: utcTime(c.ContactBy), LastSkippedAt: utcTime(c.LastSkippedAt),
+		LastSkippedContactBy: utcTime(c.LastSkippedContactBy), LastSkipReason: c.LastSkipReason,
+	}
+}
+
+// utcTime is t in UTC, or nil.
+func utcTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
+// RestoreClockTx sets the contact's clock back to clock inside tx through
+// the cadence writer: the due date through ApplyContactByOverride, and a
+// skip through ApplySkip from the pre-skip date it records, so the restored
+// skip can be undone as the GUI's own can. It returns the clock it replaced.
+// revert_call restores the clock a cadence change it reverts replaced.
+func (s *ContactService) RestoreClockTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, clock ContactClock) (ContactClock, error) {
+	if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
+		return ContactClock{}, err
+	}
+	existing, err := repository.NewContactRepository(db.New(tx)).GetContact(ctx, id)
+	if err != nil {
+		return ContactClock{}, err
+	}
+	stored := ContactClockOf(existing)
+	if clock.LastSkippedAt == nil {
+		return stored, s.cadence.ApplyContactByOverride(ctx, tx, id, clock.ContactBy)
+	}
+	if clock.ContactBy == nil || clock.LastSkipReason == nil {
+		return ContactClock{}, errors.New("restore clock: a skip records its skipped-to date and reason")
+	}
+	if err := s.cadence.ApplyContactByOverride(ctx, tx, id, clock.LastSkippedContactBy); err != nil {
+		return ContactClock{}, err
+	}
+	return stored, s.cadence.ApplySkip(ctx, tx, id, *clock.ContactBy, *clock.LastSkippedAt, *clock.LastSkipReason)
+}
+
 // ContactOverwrite is one contact field a patch changed. Field is
-// ContactFieldFullName or ContactFieldCadence. Previous is the stored value
-// read under the contact row lock the update takes, and Current the value
-// written: each a string, or nil for a cadence that is unset.
+// ContactFieldFullName, ContactFieldCadence or ContactFieldClock. Previous is
+// the stored value read under the contact row lock the update takes, and
+// Current the value written: a string, nil for a cadence that is unset, or a
+// ContactClock. A cadence change's clock overwrite comes before its cadence
+// overwrite, so a reversal that undoes them newest first sets the cadence
+// back before the clock.
 type ContactOverwrite struct {
 	Field    string
 	Previous any
@@ -766,6 +824,14 @@ func (s *ContactService) PatchContactTx(ctx context.Context, tx pgx.Tx, id uuid.
 	contact, err := contactRepo.GetContact(ctx, id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("refetch contact after patch: %w", err)
+	}
+	if previous, current := ContactClockOf(existing), ContactClockOf(contact); setsCadence && !reflect.DeepEqual(previous, current) {
+		clock := ContactOverwrite{Field: ContactFieldClock, Previous: previous, Current: current}
+		at := len(overwrites)
+		if at > 0 && overwrites[at-1].Field == ContactFieldCadence {
+			at--
+		}
+		overwrites = append(overwrites[:at], append([]ContactOverwrite{clock}, overwrites[at:]...)...)
 	}
 	methods, err := repository.NewContactMethodRepository(txQueries).ListContactMethodsByContact(ctx, id)
 	if err != nil {

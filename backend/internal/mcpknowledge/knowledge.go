@@ -206,7 +206,7 @@ func (k *Knowledge) Review(ctx context.Context, env mcp.WriteEnv, proposalID uui
 	case err != nil:
 		return service.AssertOutcome{}, err
 	}
-	recordAssertionChanges(env, out)
+	mcp.RecordAssertion(env, out)
 	if accept {
 		after, err := assertions.GetAssertionTx(ctx, env.Tx, proposalID)
 		if err != nil {

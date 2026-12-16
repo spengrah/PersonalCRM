@@ -48,6 +48,7 @@ func buildMCP(database *db.Database, contactService *service.ContactService, han
 				Facts:      facts,
 				Contacts:   contactService,
 				Methods:    handlersCore.ContactMethods,
+				Notes:      handlersCore.Notes,
 			},
 			Notes: handlersCore.Notes,
 			Interactions: mcpinteractions.InteractionToolDeps{

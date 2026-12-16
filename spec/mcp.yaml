@@ -506,11 +506,13 @@ behaviors:
       - key: readable-whole
         text: get_call and crm-admin mcp-calls show print a call's change rows whole, untruncated
       - key: creations
-        text: each row a call creates (a contact, a contact method, a note, an interaction, a household, a household's holiday card row for a year, an assertion), submit_research's included, is recorded by a change row with field row, previous null and current the row as the call wrote it
+        text: each row a call creates (a contact, a contact method, a note, an interaction, a household, a household's holiday card row for a year, an assertion, a knowledge entity a fact's label created), submit_research's and a revert's correction assertions included, is recorded by a change row with field row, previous null and current the row as the call wrote it; a notepad an append created is recorded by its body change row instead (notepad-body)
       - key: notepad-body
         text: an append to the notepad records the notepad's body before it, null when the append created the notepad, and after it
       - key: reviewed
         text: an acceptance through review_proposal also records the accepted proposal, whom it is about and its state, before and after, with field reviewed
+      - key: clock
+        text: a cadence change also records the contact's clock — the due date and the skip state — before and after, with field clock, when the cadence writer changed it
       - key: creations-recorded-flag
         text: each call row says whether its change rows record the rows the call created; a row written before they did says they do not
     provenance: [MCP server design (2026-12-13), revert_call plan (2026-12-15)]
@@ -670,14 +672,16 @@ behaviors:
     then:
       - key: values-restored
         text: each value the call changed returns to its value before the call, an empty or unset value included
+      - key: clock-restored
+        text: a cadence change's clock returns to its due date and skip state before the call through the cadence writer, after the cadence is set back, so a restored skip can be undone as the GUI's own can
       - key: created-rows-removed
         text: each row the call created is removed as the GUI removes it, through the services the GUI's routes use — a contact soft-deleted, a contact method removed, a household deleted, an added note deleted, a notepad the call created deleted as an empty save deletes it, a holiday card row the call created deleted once its values are back, so the household leaves that year's list, and an interaction's participation removed as did not happen
       - key: facts-ended
-        text: an assertion the call created is retracted when accepted and rejected when proposed, and a proposal the call accepted is retracted; no assertion is deleted
+        text: an assertion the call created is retracted when accepted and rejected when proposed, and a proposal the call accepted is retracted; one the call itself ended, as when a later operation of one batch superseded it, is left ended; no assertion is deleted, and a knowledge entity the call created is left in place
       - key: batch-whole
         text: a batch's operations are reverted together, newest change first, in one transaction
       - key: interaction-side-effects
-        text: removing an interaction recomputes last contacted, cadence and follow-up as the GUI's removal does
+        text: removing an interaction recomputes last contacted, cadence and follow-up as the GUI's removal does, and records the correction assertions the removal writes
       - key: recorded-as-a-call
         text: the revert is a call in the call log that names the call it reverted, with a change row for each value it restored and each row it removed
       - key: result-names-changes
@@ -696,25 +700,25 @@ behaviors:
       - key: changed-since-refused
         text: if any row or value the call changed or created holds something other than what the call left there, whoever changed it, the revert is refused as a tool error naming each such row, and nothing changes
       - key: created-row-holdings-refused
-        text: a contact the call created that has since gained methods, notes, interactions, a household or facts, or a household the call created that has since gained members or card state, is not removed, and the revert is refused
+        text: a contact the call created that has since gained methods, notes, interactions, a household or facts, or a household the call created that has since gained members or any holiday card row, is not removed, and the revert is refused
       - key: unknown-or-other-agent-refused
         text: a request id that names no call of the agent, another agent's call included, is refused
       - key: read-refused
-        text: a request id the agent gave only a read call is refused as a read, which changes nothing
+        text: a request id the agent gave only a read call is refused as a read, which changes nothing, with a message that says to give the request id of the write to revert
       - key: failed-refused
-        text: a request id whose calls all failed is refused, since a failed call changed nothing
+        text: a request id whose calls all failed is refused, since a failed call changed nothing, with a message that says to give the request id of a write that succeeded
       - key: already-reverted-refused
         text: a call already reverted is refused, and the call log admits one revert per call
       - key: not-revertible-refused
         text: a revert_call call and a submit_research call, alone or in a batch, are refused
       - key: existing-facts-refused
-        text: a call that changed an assertion that existed before it, other than a proposal it accepted through review_proposal, is refused, since the knowledge store has no inverse for a supersession, bound, widening, corroboration, promotion, merge or rejection
+        text: a call that changed an assertion that existed before it, other than the acceptance of a proposal through review_proposal, is refused, since the knowledge store has no inverse for a supersession, bound, widening, corroboration, promotion, merge or rejection
       - key: before-recording-refused
         text: a call whose row says its change rows do not record the rows it created is refused
       - key: nothing-to-revert-refused
         text: a call that changed nothing is refused
     provenance: [revert_call plan (2026-12-15), mcp.RevertCall, mcprevert.Reverser]
-    notes: The rule for existing facts is Spencer's (decision 20261216T030914Z-1707534a1518). A changed value is compared field by field, so an edit since to a field the call did not write leaves the revert free to restore the fields it did. A created row is compared whole, with any later change the same call made to it applied, and a created contact on every profile value the GUI edits.
+    notes: The rule for existing facts is Spencer's (decision 20261216T030914Z-1707534a1518). The comparison is the coordinator's (decision 20261216T041242Z-e1b1fbb0638e). A changed value is compared field by field, since the revert restores only the fields the call wrote, so an edit since to another field of the row is kept and blocks nothing. A created row is compared whole, owner included, since the revert removes it, with any later change the same call made to it applied; a created contact is compared on every profile value the GUI edits.
 
   # --- Tool text ---
 

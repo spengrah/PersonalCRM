@@ -105,7 +105,10 @@ func TestPatchContactTx(t *testing.T) {
 		require.Equal(t, "weekly", *after.Cadence)
 		require.Equal(t, before.FullName, after.FullName)
 		requireUnpatchedFieldsKept(t, before, after)
-		require.Equal(t, []service.ContactOverwrite{{Field: "cadence", Previous: "monthly", Current: "weekly"}}, overwrites)
+		require.Equal(t, []service.ContactOverwrite{
+			{Field: "clock", Previous: service.ContactClockOf(before), Current: service.ContactClockOf(after)},
+			{Field: "cadence", Previous: "monthly", Current: "weekly"},
+		}, overwrites, "the clock the cadence writer recomputed comes before the cadence")
 
 		// UpdateContact with the same profile and cadence recomputes contact_by
 		// from the same base, so it must leave the patch's contact_by as it is.
@@ -155,8 +158,9 @@ func TestPatchContactTx(t *testing.T) {
 		require.Equal(t, "annual", *after.Cadence)
 		requireUnpatchedFieldsKept(t, before, after)
 
-		require.ElementsMatch(t, []service.ContactOverwrite{
+		require.Equal(t, []service.ContactOverwrite{
 			{Field: "full_name", Previous: before.FullName, Current: renamed},
+			{Field: "clock", Previous: service.ContactClockOf(before), Current: service.ContactClockOf(after)},
 			{Field: "cadence", Previous: "monthly", Current: "annual"},
 		}, overwrites)
 	})

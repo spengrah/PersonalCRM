@@ -11,6 +11,7 @@ import (
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
+	"personal-crm/backend/tests/mcptest"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -267,6 +268,32 @@ func TestRevertOfABatchThatChangedWhatItCreated(t *testing.T) {
 		assert.Nil(t, ch.Household)
 	})
 
+	t.Run("a fact created, then superseded", func(t *testing.T) {
+		// spec: MCP-041.batch-whole, MCP-041.facts-ended
+		c := f.seed(t)
+		contactID := `"contact_id":"` + c.ID.String() + `"`
+		var out struct {
+			Results []struct {
+				ID uuid.UUID `json:"id"`
+			} `json:"results"`
+		}
+		call := f.write(t, "batch", `"operations":[
+			{"tool":"assert_fact","arguments":{`+contactID+`,"predicate":"job_title","value":"Engineer"}},
+			{"tool":"assert_fact","arguments":{`+contactID+`,"predicate":"job_title","value":"Manager"}}
+		]`, &out)
+		assertions := repository.NewAssertionRepository(f.h.Database().Queries)
+		first, err := assertions.GetAssertion(f.ctx, out.Results[0].ID)
+		require.NoError(t, err)
+		require.Equal(t, repository.AssertionStatusSuperseded, first.Status, "the second operation superseded the first one's fact")
+		f.revert(t, call)
+		first, err = assertions.GetAssertion(f.ctx, out.Results[0].ID)
+		require.NoError(t, err)
+		assert.Equal(t, repository.AssertionStatusSuperseded, first.Status, "the fact the batch ended stays ended")
+		second, err := assertions.GetAssertion(f.ctx, out.Results[1].ID)
+		require.NoError(t, err)
+		assert.Equal(t, repository.AssertionStatusRetracted, second.Status)
+	})
+
 	t.Run("a fact created, then widened", func(t *testing.T) {
 		// spec: MCP-041.batch-whole, MCP-041.facts-ended
 		c := f.seed(t)
@@ -310,4 +337,67 @@ func TestRevertKeepsAHouseholdWithACardRowAddedSince(t *testing.T) {
 	assert.Contains(t, message, created.ID.String())
 	_, err = households.GetHousehold(f.ctx, created.ID)
 	assert.NoError(t, err)
+}
+
+// TestRevertRefusesACardChangeWhoseRowWasDeleted observes that a card value
+// change whose card row a revert of an earlier write deleted is refused, and
+// that the check inserts no card row.
+func TestRevertRefusesACardChangeWhoseRowWasDeleted(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+	households := f.deps.Contacts.Households
+	h, err := households.CreateHousehold(f.ctx, service.HouseholdInput{EnvelopeName: "The Twice Carded Household", ContactIDs: []uuid.UUID{c.ID}})
+	require.NoError(t, err)
+	year := accelerated.GetCurrentTime().Year()
+	card := func(received bool) string {
+		return `"household_id":"` + h.ID.String() + `","year":` + strconv.Itoa(year) + `,"received":` + strconv.FormatBool(received)
+	}
+	created := f.write(t, "set_holiday_card", card(true), &struct{}{})
+	cleared := f.write(t, "set_holiday_card", card(false), &struct{}{})
+	_, err = households.SetCard(f.ctx, h.ID, year, service.CardPatch{Received: ptr(true)})
+	require.NoError(t, err)
+
+	f.revert(t, created)
+	// spec: MCP-042.changed-since-refused
+	message := f.refused(t, cleared)
+	assert.Contains(t, message, "holiday card of household "+h.ID.String()+" was deleted")
+	_, err = repository.NewHouseholdRepository(f.h.Database().Queries).LockExistingCard(f.ctx, h.ID, int32(year))
+	assert.ErrorIs(t, err, db.ErrNotFound, "the refused revert inserted no card row")
+}
+
+// TestFactWritesRecordTheEntitiesTheyCreate observes that assert_fact
+// records a knowledge entity its label created, and that a revert leaves it.
+func TestFactWritesRecordTheEntitiesTheyCreate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := f.seed(t)
+	label := "Kite surfing " + uuid.NewString()[:8]
+	call := f.write(t, "assert_fact", `"contact_id":"`+c.ID.String()+`","predicate":"interested_in","label":"`+label+`"`, &struct{}{})
+
+	// spec: MCP-027.creations
+	var entities []mcptest.Change
+	for _, ch := range f.LastCall(t).Changes {
+		if ch.Entity == "entity" {
+			entities = append(entities, ch)
+		}
+	}
+	require.Len(t, entities, 1)
+	assert.Equal(t, "row", entities[0].Field)
+	assert.Nil(t, entities[0].Previous)
+	assert.Equal(t, label, entities[0].Current.(map[string]any)["label"])
+
+	t.Run("a label it reused", func(t *testing.T) {
+		// spec: MCP-027.creations
+		other := f.seed(t)
+		f.write(t, "assert_fact", `"contact_id":"`+other.ID.String()+`","predicate":"interested_in","label":"`+label+`"`, &struct{}{})
+		for _, ch := range f.LastCall(t).Changes {
+			assert.NotEqual(t, "entity", ch.Entity, "a reused entity is not recorded as created")
+		}
+	})
+
+	// spec: MCP-041.facts-ended
+	f.revert(t, call)
+	_, err := repository.NewNodeRepository(f.h.Database().Queries).GetNode(f.ctx, entities[0].EntityID)
+	assert.NoError(t, err, "the entity stays")
 }

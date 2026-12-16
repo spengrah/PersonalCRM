@@ -139,3 +139,22 @@ func AssertionRowOf(a *repository.Assertion) AssertionRow {
 		AssertionState: service.AssertionStateOf(a),
 	}
 }
+
+// KnowledgeEntityRow is a knowledge store entity a call created, as a change
+// row records it: its subtype and its label as given.
+type KnowledgeEntityRow struct {
+	Subtype string `json:"subtype"`
+	Label   string `json:"label"`
+}
+
+// RecordAssertion records the assertion a write created, when it created
+// one, and each existing assertion it changed, with its state before and
+// after (MCP-027.kinds for assertions).
+func RecordAssertion(env WriteEnv, out service.AssertOutcome) {
+	if out.Created {
+		env.Record(Change{Entity: EntityAssertion, EntityID: out.Assertion.ID, Field: FieldRow, Current: AssertionRowOf(out.Assertion)})
+	}
+	for _, c := range out.Changed {
+		env.Record(Change{Entity: EntityAssertion, EntityID: c.AssertionID, Field: FieldAssertionState, Previous: c.Before, Current: c.After})
+	}
+}

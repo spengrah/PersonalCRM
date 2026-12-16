@@ -90,6 +90,12 @@ func RevertCall(calls *repository.MCPRepository, reverser Reverser, tools []Tool
 			w.reverts = &target.Call.ID
 			out := revertResult{Tool: target.Call.Tool, Changes: []revertedValue{}}
 			for _, c := range w.changes[before:] {
+				// A row the revert itself created, such as the correction
+				// assertions an interaction's removal writes, is in the call
+				// log but is neither a value restored nor a row removed.
+				if c.Field == FieldRow && string(c.Previous) == "null" {
+					continue
+				}
 				v := revertedValue{Entity: Entity(c.Entity), ID: c.EntityID, Field: c.Field}
 				if c.Field == FieldRow {
 					v.Field, v.Removed = "", true
