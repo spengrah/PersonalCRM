@@ -312,7 +312,7 @@ behaviors:
       - key: pending-proposal-accepted
         text: a fact equal to a pending proposal lands accepted through it, accepting the proposal or, when an accepted assertion already holds the same value, absorbing the proposal into it (KNW-014); the call records each assertion it changed, the proposal included (MCP-027)
       - key: long-text-refused
-        text: a text value or a label of up to 500 characters is stored whole; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
+        text: the tool accepts a text value or a label of up to 500 characters without truncating it, and resolves a label as object-resolution states; a longer one is refused as a tool error that says to shorten it and put the detail in a note, and nothing is asserted
     provenance: [MCP server design (2026-12-13), AssertService.AssertTx, AssertService.EnsurePlaceTx, AssertRequest.WriterReviews]
     notes: The store indexes a text value inside its assertion's proposition key and a label as its entity's normalized name, and a btree index entry holds at most 2,704 bytes; 500 characters of at most four bytes each always fit. Research facts (MCP-024) do not land this way.
 

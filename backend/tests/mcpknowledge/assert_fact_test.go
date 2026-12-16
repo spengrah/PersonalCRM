@@ -255,30 +255,21 @@ func TestAssertFactProvenance(t *testing.T) {
 	curated, err := repository.NewPredicateRepository(f.h.Database().Queries).ListCurated(f.ctx)
 	require.NoError(t, err)
 	// landsAccepted requires the result and the stored assertion to be
-	// accepted, list_facts to list it, and the stored assertion to be the
-	// fact the call stated: about contact, of predicate or its inverse, with
-	// object as its other end or value as its text.
+	// accepted, and list_facts to list it from contact's side as the fact
+	// the call stated: predicate p, with object as its other end or value
+	// as its text.
 	landsAccepted := func(t *testing.T, contact uuid.UUID, got asserted, p *repository.Predicate, object *uuid.UUID, value string) {
 		t.Helper()
 		assert.Equal(t, repository.AssertionStatusAccepted, got.Status)
-		assert.Contains(t, ids(f.facts(t, contact, `"limit":25`).Items), got.ID)
-		a, err := assertions.GetAssertion(f.ctx, got.ID)
-		require.NoError(t, err)
-		assert.Equal(t, repository.AssertionStatusAccepted, a.Status)
+		assert.Equal(t, repository.AssertionStatusAccepted, f.status(t, got.ID))
+		listed := byID(t, f.facts(t, contact, `"limit":25`).Items, got.ID)
+		assert.Equal(t, p.Key, listed.Predicate)
 		if object == nil {
-			assert.Equal(t, p.Key, a.PredicateKey)
-			assert.Equal(t, contact, a.SubjectNodeID)
-			require.NotNil(t, a.ValueText)
-			assert.Equal(t, value, *a.ValueText)
+			assert.Equal(t, value, listed.textValue(t))
 			return
 		}
-		keys := []string{p.Key}
-		if p.InversePredicate != nil {
-			keys = append(keys, *p.InversePredicate)
-		}
-		assert.Contains(t, keys, a.PredicateKey)
-		require.NotNil(t, a.ObjectNodeID)
-		assert.ElementsMatch(t, []uuid.UUID{contact, *object}, []uuid.UUID{a.SubjectNodeID, *a.ObjectNodeID})
+		require.NotNil(t, listed.Object)
+		assert.Equal(t, object, listed.Object.ContactID)
 	}
 	// stated is a fact of predicate p about a new contact, as assert_fact's
 	// fields: a person edge to another new contact, or a text value.
