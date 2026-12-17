@@ -8,7 +8,7 @@
 # The weights are fetched while the image builds and are read-only in it; the
 # container runs with no network (Network=none in its unit) and the hub offline.
 
-FROM python:3.12-slim-bookworm
+FROM mirror.gcr.io/library/python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
