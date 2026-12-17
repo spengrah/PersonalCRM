@@ -184,7 +184,8 @@ func TestAwaitingReplyDerivation_OlderOutboundLeavesEndedWait(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			// spec: CAD-063.earlier-outbound-keeps-awaiting-reply, CAD-041.set-by-outbound-forward-only
 			contact := e.createMonthlyContact(t, "ended wait "+source)
-			latest := accelerated.GetCurrentTime().AddDate(0, 0, -2)
+			// PostgreSQL keeps microseconds; Linux clocks give nanoseconds.
+			latest := accelerated.GetCurrentTime().AddDate(0, 0, -2).Truncate(time.Microsecond)
 			e.applyInteraction(t, contact.ID, repository.InteractionDirectionOutbound, repository.InteractionSourceTelegram, latest)
 			applyInTx(t, e.database, func(tx pgx.Tx) error { return e.cadenceUpdater.EndAwaitingReplyTx(e.ctx, tx, contact.ID) })
 
