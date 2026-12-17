@@ -382,7 +382,7 @@ jobs:
             --health-interval 10s \
             --health-timeout 5s \
             --health-retries 5 \
-            pgvector/pgvector:pg16 \
+            mirror.gcr.io/pgvector/pgvector:pg16 \
             -c max_connections=200 \
             -c fsync=off \
             -c synchronous_commit=off \
@@ -747,7 +747,7 @@ jobs:
             --health-interval 10s \
             --health-timeout 5s \
             --health-retries 5 \
-            pgvector/pgvector:pg16 \
+            mirror.gcr.io/pgvector/pgvector:pg16 \
             -c max_connections=200 \
             -c fsync=off \
             -c synchronous_commit=off \
