@@ -46,9 +46,8 @@ const (
 // the concrete *service.ContactService.
 //
 // `publishesEvent` is true for event-bus consumer callers: the service
-// populates the V2 InteractionRecordedPayload snapshot fields
-// (PrevCadence + CadenceAtEmit) on the returned result so the recorder
-// can emit them on interaction.recorded. False for the non-bus wrapper
+// populates CadenceAtEmit on the returned result so the recorder can emit
+// it on interaction.recorded. False for the non-bus wrapper
 // (Todoist completion path), which takes the direct
 // CadenceUpdater.ApplyInteraction route instead.
 type interactionWriter interface {
@@ -284,9 +283,8 @@ func (r *InteractionRecorder) HandleEvent(ctx context.Context, tx pgx.Tx, env *e
 
 	// Delegate to ContactService.RecordInteractionTx — single source of
 	// truth for dedup + insert + cadence updates. publishesEvent=true asks
-	// the service to populate the V2 payload snapshot (PrevCadence +
-	// CadenceAtEmit) on the returned result so we can attach them to
-	// the interaction.recorded event we publish below.
+	// the service to populate CadenceAtEmit on the returned result so we
+	// can attach it to the interaction.recorded event we publish below.
 	res, err := r.writer.RecordInteractionTx(ctx, tx, true, req)
 	if err != nil {
 		return nil, fmt.Errorf("record interaction tx: %w", err)
@@ -351,11 +349,10 @@ func (r *InteractionRecorder) HandleEvent(ctx context.Context, tx pgx.Tx, env *e
 	// Fresh-write: emit interaction.recorded atomically in the same tx.
 	// SourceID = interaction.ID so the event table's partial unique
 	// index (source, source_id) dedupes any retry that reaches this
-	// point. Payload is V3 — includes PrevCadenceSnapshot +
-	// PrevCadenceValue so CadenceUpdater can replay the pre-cadence
-	// state deterministically, plus SuppressFollowUp propagated from
-	// task.completed V2 for FollowUpManager.
-	recordedPayload, err := marshalRecordedPayload(res.Interaction, res.Verdict.Entry, req, res.PrevCadence, res.CadenceAtEmit, suppressFollowUp)
+	// point. Payload is V3 — includes PrevCadenceValue plus
+	// SuppressFollowUp propagated from task.completed V2 for
+	// FollowUpManager.
+	recordedPayload, err := marshalRecordedPayload(res.Interaction, res.Verdict.Entry, req, res.CadenceAtEmit, suppressFollowUp)
 	if err != nil {
 		return nil, fmt.Errorf("marshal interaction.recorded: %w", err)
 	}
@@ -636,20 +633,16 @@ func makeMessageRequest(source string, contactID *uuid.UUID, externalMessageID s
 
 // marshalRecordedPayload builds the JSON payload for the
 // interaction.recorded derived event emitted after a successful insert.
-// Payload is V3 — it includes PrevCadenceSnapshot + PrevCadenceValue so
-// CadenceUpdater can deterministically replay the pre-cadence state, plus
-// SuppressFollowUp propagated from upstream task.completed (V2+) so
-// FollowUpManager can short-circuit on kind=send completions.
+// Payload is V3 — it includes PrevCadenceValue, plus SuppressFollowUp
+// propagated from upstream task.completed (V2+) so FollowUpManager can
+// short-circuit on kind=send completions.
 // Direction and OccurredAt are those of effect, the contact's effective
 // participation the observation belongs to (its verdict entry): the
 // observation's own direction and time unless a merge combines it with
 // other members, so the consumers apply the merged participation's effect.
-// prev may be nil when the service wrapper was called without an
-// eventID (non-event-bus callers); in that case the snapshot fields stay
-// nil and downstream consumers fall back to a live re-read.
 func marshalRecordedPayload(
 	interaction *repository.Interaction, effect *repository.EffectiveParticipation, req repository.RecordInteractionRequest,
-	prev *repository.ContactCadenceFields, cadenceAtEmit *string, suppressFollowUp bool,
+	cadenceAtEmit *string, suppressFollowUp bool,
 ) (json.RawMessage, error) {
 	payload := events.InteractionRecordedPayload{
 		Version:          3,
@@ -661,14 +654,6 @@ func marshalRecordedPayload(
 		SourceRef:        req.SourceRef,
 		PrevCadenceValue: cadenceAtEmit,
 		SuppressFollowUp: suppressFollowUp,
-	}
-	if prev != nil {
-		payload.PrevCadenceSnapshot = &events.CadenceFieldsSnapshot{
-			LastContacted:  prev.LastContacted,
-			LastOutreachAt: prev.LastOutreachAt,
-			LastResponseAt: prev.LastResponseAt,
-			ContactBy:      prev.ContactBy,
-		}
 	}
 	return events.Marshal(events.KindInteractionRecorded, payload)
 }

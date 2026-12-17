@@ -102,7 +102,7 @@ behaviors:
   - id: CAD-007
     title: Automated sources move timestamps forward only; manual entries always win
     type: business-logic
-    status: current
+    status: retired
     surface: none
     given: an incoming timestamp update for a cadence column
     when: the update source is considered
@@ -110,6 +110,24 @@ behaviors:
       - an automated source (synced providers) advances a column only when the incoming value is strictly newer
       - a manual entry writes unconditionally, allowing backdating as user correction
     provenance: [cadence_branch.go, CadenceUpdater.buildInteractionWrite, .agents/rules/core.md forward-only row]
+    notes: Superseded by CAD-063, under which a manual entry moves the columns forward only, as a synced source does. A logged interaction older than the contact's latest one set every column back, and rescheduled contact_by from it.
+
+  - id: CAD-063
+    title: Every interaction moves the cadence timestamps forward only
+    type: business-logic
+    status: current
+    surface: none
+    given: a contact with a recorded interaction
+    when: an interaction of any source is recorded, a manual entry logged in the Log Interaction modal or by an agent's log_interaction included
+    then:
+      - key: column-advances-only-when-later
+        text: last_contacted, last_interaction_at, last_response_at and last_outreach_at each take the interaction's time only when it is strictly later than the column, among the columns its direction moves (CAD-006); an earlier interaction leaves the column as it is
+      - key: earlier-interaction-keeps-contact-by
+        text: contact_by is rescheduled only from a last_contacted the interaction advanced (CAD-008), so an interaction at or before last_contacted leaves it as it is
+      - key: earlier-outbound-keeps-awaiting-reply
+        text: an outbound sets the awaiting-reply expiry only when it advances last_outreach_at, so an earlier outbound neither moves the expiry back nor reopens a wait that ended (CAD-041)
+    provenance: [CadenceUpdater.buildInteractionWrite, UpdateContactCadenceForward, cadence_branch.go]
+    notes: A wrong timestamp is corrected by removing or correcting the interaction that set it, which recomputes the columns from effective participation (CAD-047), or by setting the due date directly. Only writers that decide a value, rather than record an interaction, write unconditionally (cadence_branch.go).
 
   - id: CAD-008
     title: Rescheduling gates on cadence and recency
@@ -120,9 +138,13 @@ behaviors:
     when: contact_by rescheduling is considered
     then:
       - contact_by is rescheduled only when the contact has a cadence
-      - automated interactions reschedule only on first contact or when the interaction is newer than the previous last_contacted
-      - the new contact_by is the interaction time plus the cadence interval
-    provenance: [ShouldApplyContactBy, cadence.CalculateContactBy]
+      - an interaction of any source reschedules only on first contact or when it is newer than the previous last_contacted
+      - key: derived-contact-by-follows
+        text: a contact_by the cadence derived from the previous base (last_contacted, else the contact's creation) becomes the interaction time plus the cadence interval, even when that date is earlier, so a newly added contact's first backdated interaction reschedules it (CON-001)
+      - key: user-set-contact-by-stands
+        text: a contact_by the user set, a due date set directly or a skip in effect, becomes the interaction time plus the cadence interval only when that date is later
+    provenance: [CadenceUpdater.buildInteractionWrite, repository.ContactByIsDerived, cadence.CalculateContactBy]
+    notes: Derived and user-set are told apart as the delete recompute tells them (CAD-010), by comparing the stored date with the date the cadence gives for the previous base.
 
   - id: CAD-009
     title: Cadence overrides never touch interaction history
@@ -178,10 +200,11 @@ behaviors:
       - a one-shot outbound (send-kind completion) is suppressed
       - a contact without a cadence gets no follow-up
       - an automated outbound older than the follow-up window is skipped as backdated; manual outbounds are exempt
-      - an outbound that already has a later response is skipped as out of order
+      - key: not-latest-outbound-out-of-order
+        text: an outbound that is not the contact's latest outbound, or that already has a later response, is skipped as out of order, whatever its source and whether it arrives as an event or as a direct recording, extension or promotion, so it neither opens a follow-up nor moves a live one's deadline
       - an existing live follow-up is refreshed instead of duplicated — the remote deadline is updated and any user-set remote due date is cleared, so a previously postponed task stops surfacing once the reply window restarts
       - if the remote task provider is unconfigured, the interaction still records and the follow-up is skipped with a warning
-    provenance: [FollowUpManager creation guards, HasResponseAfterTx, FindPendingFollowUpTx, deadlineUpdateVerb]
+    provenance: [FollowUpManager creation guards, FollowUpManager.applyOutbound, HasParticipationAfterTx, FindPendingFollowUpTx, deadlineUpdateVerb]
 
   - id: CAD-013
     title: At most one live follow-up per contact and provider
@@ -213,9 +236,12 @@ behaviors:
     given: a contact with a live follow-up
     when: an inbound or mutual interaction is recorded
     then:
-      - the follow-up is completed (the awaited reply arrived)
+      - key: later-reply-completes
+        text: the follow-up is completed (the awaited reply arrived) when the interaction is later than the outbound the follow-up awaits, even if another participation is later still
+      - key: earlier-reply-leaves-open
+        text: an inbound or mutual interaction at or before the awaited outbound, whatever its source and whether it arrives as an event or as a direct recording, extension or promotion, leaves the follow-up open; a follow-up opened before the CRM recorded which outbound it awaits is completed by any inbound or mutual
       - the close is propagated to the remote task only when a real remote id exists; otherwise the in-flight create handles it
-    provenance: [FollowUpManager.applyInboundMutual]
+    provenance: [FollowUpManager.applyInboundMutual, awaited_outbound_at]
 
   - id: CAD-016
     title: Dismissing a follow-up stops the loop silently
@@ -577,7 +603,7 @@ behaviors:
     when: its interaction timestamps change
     then:
       - key: set-by-outbound-forward-only
-        text: an outbound interaction sets awaiting_reply_until to the outbound's calendar date plus the cadence's watchdog days, forward-only — a later-ingested older outbound leaves it alone
+        text: an outbound interaction that advances last_outreach_at sets awaiting_reply_until to the outbound's calendar date plus the cadence's watchdog days, forward-only — a later-ingested older outbound leaves it alone, also after the wait ended
       - key: never-touched-by-response
         text: an inbound or mutual interaction never writes it
       - key: recomputed-on-interaction-delete
@@ -639,7 +665,9 @@ behaviors:
       - key: undo-restores-pre-skip-date
         text: undo restores the recorded pre-skip next-contact date exactly, even when that date is already past; the cadence task follows to that date or today, whichever is later; the awaiting-reply window stays ended and the follow-up reminder stays closed
       - key: undo-withdrawn-when-skip-ends
-        text: once today reaches the skipped-to date, or any other writer moves the clock (an inbound or mutual interaction, a cadence edit, a remote skip, an interaction deletion, a merge), undo is no longer offered and the page shows no trace of the skip
+        text: once today reaches the skipped-to date, or any other writer moves the clock (an inbound or mutual interaction that advances last_contacted, a cadence edit, a remote skip, an interaction deletion, a merge), undo is no longer offered and the page shows no trace of the skip
+      - key: earlier-interaction-keeps-skip
+        text: an inbound or mutual interaction of any source at or before last_contacted leaves the skip in effect, and undo stays offered
     waivers:
       - then: undo-control-offered-while-skip-in-effect
         reason: "not observable in the accelerated E2E lane (#645): contact_by is DATE-typed and a compressed-cadence skip writes today, so today is never before the skipped-to date and the control never renders there; proven in Go under production durations by TestSkipClock_* and TestUndoSkipClock_* (backend/tests) and at the API by TestContactAPI_SkipAndUndo"
@@ -647,6 +675,8 @@ behaviors:
         reason: "not observable in the accelerated E2E lane (#645): undo is never offered there; the restore, the max(restored, today) task date, the window staying ended and the reminder staying closed are proven in Go by TestUndoSkipClock_* and TestReconcile_AfterUndoPastDate_ClampsToToday"
       - then: undo-withdrawn-when-skip-ends
         reason: "not observable in the accelerated E2E lane (#645): withdrawal by date needs a skipped-to date after today, which a compressed-cadence skip cannot write; proven in Go per clearing path by TestUndoSkipClock_* under production durations"
+      - then: earlier-interaction-keeps-skip
+        reason: "not observable in the accelerated E2E lane (#645): undo is never offered there; proven in Go under production durations by TestUndoSkipClock_EarlierInteractionKeepsSkip"
     provenance: [ContactService.UndoSkip, CadenceUpdater.ApplyUndoSkip, cadence.UndoSkipAvailable, 'contacts/[id]/page.tsx cadence row', undo_skip_clock_integration_test.go]
     notes: Overrides #212's rule that undo is suppressed once the restored date has passed (charter 2026-09-15) — restoring an overdue contact to overdue is the state they were in. Skip state has one setter (the skip) and is cleared by every other writer of the clock; undo is offered while skip state is present and today is before contact_by. #645 stays open and out of scope.
 
@@ -688,7 +718,7 @@ behaviors:
       - key: recomputed-from-effective-participation
         text: last_contacted, last_interaction_at, last_response_at, last_outreach_at and the awaiting-reply expiry become what the contact would hold had its effective participation, as it now stands, been recorded through the normal recording rules, so a removed observation leaves the fields of a contact on which it was never recorded and removing the only participation returns last_contacted to empty
       - key: recording-order-kept
-        text: the recompute records the participations in the order their effects were recorded, an extension or a promotion to mutual when it was written, so a manual entry logged after a later automatic participation and backdated before it keeps the last_contacted it set, and an automatic extension recorded after that manual entry keeps last_contacted at the extension's time
+        text: the recompute records the participations in the order their effects were recorded, an extension or a promotion to mutual when it was written, through the forward-only recording rules (CAD-063), so a manual entry backdated before a later participation never sets a column back, and an automatic extension keeps last_contacted at the extension's time
       - key: due-date-follows-last-contacted
         text: contact_by changes only when the correction changes last_contacted; it then becomes the date the normal rules derive from the recomputed last_contacted, or from the contact's creation when no participation remains, unless a due date the user set directly is later
       - key: direct-due-date-floor

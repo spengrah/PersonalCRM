@@ -58,7 +58,7 @@ type RecordInteractionRequest struct {
 type ApplyInteractionRequest struct {
 	ContactID  uuid.UUID
 	Direction  string // InteractionDirection*
-	Source     string // InteractionSource* — source="manual" takes unconditional branch
+	Source     string // InteractionSource*
 	OccurredAt time.Time
 }
 
@@ -85,12 +85,6 @@ type RecordInteractionResult struct {
 	// existing row; false on fresh insert. Consumers branch on this to
 	// skip interaction.recorded emit on replay (spec §3.4.1).
 	IsReplay bool
-	// PrevCadence is the pre-cadence snapshot captured in-memory from
-	// the contact row BEFORE the authoritative UPDATE. Non-nil on fresh
-	// writes when the caller passes publishesEvent=true (event-bus path,
-	// so the snapshot can populate the V2 payload); nil on replay and
-	// on the non-bus wrapper path.
-	PrevCadence *ContactCadenceFields
 	// CadenceAtEmit is the value of contact.cadence at capture time
 	// (may be nil if the contact has no cadence). Non-nil only when
 	// publishesEvent=true and cadence is set.
@@ -714,38 +708,19 @@ func (r *InteractionRepository) UpdateInteractionTimestampTx(ctx context.Context
 	return &interaction, nil
 }
 
-// HasResponseAfter reports whether any inbound or mutual interaction
-// exists for the contact with occurred_at strictly greater than
-// outreachAt. Used by the follow-up consumer's out-of-order guard so an
-// outbound event arriving after a later response has already landed
-// does not produce a stale follow-up.
-func (r *InteractionRepository) HasResponseAfter(ctx context.Context, contactID uuid.UUID, outreachAt time.Time) (bool, error) {
-	hasResp, err := r.queries.HasResponseAfter(ctx, db.HasResponseAfterParams{
-		ContactID:  contactID,
-		OutreachAt: outreachAt,
-	})
-	if err != nil {
-		return false, err
-	}
-	return hasResp, nil
-}
-
-// HasResponseAfterTx is the tx-threaded variant of HasResponseAfter.
-// The consumer worker holds its tx across guard evaluation to read its
-// own prior writes within the worker's unit of work.
-func (r *InteractionRepository) HasResponseAfterTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, outreachAt time.Time) (bool, error) {
+// HasParticipationAfterTx reports whether any effective participation of the
+// contact, in any direction, is later than outreachAt. The follow-up
+// consumer's out-of-order guard reads it in its own tx: an outbound with a
+// later participation is not the contact's latest outbound, or already has a
+// response, so it opens or refreshes no follow-up.
+func (r *InteractionRepository) HasParticipationAfterTx(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, outreachAt time.Time) (bool, error) {
 	if tx == nil {
-		return false, fmt.Errorf("HasResponseAfterTx: %w", errNilTx)
+		return false, fmt.Errorf("HasParticipationAfterTx: %w", errNilTx)
 	}
-	q := db.New(tx)
-	hasResp, err := q.HasResponseAfter(ctx, db.HasResponseAfterParams{
+	return db.New(tx).HasParticipationAfter(ctx, db.HasParticipationAfterParams{
 		ContactID:  contactID,
 		OutreachAt: outreachAt,
 	})
-	if err != nil {
-		return false, err
-	}
-	return hasResp, nil
 }
 
 // ListLiveContactsObservedOnNodesTx returns the live contacts with a live

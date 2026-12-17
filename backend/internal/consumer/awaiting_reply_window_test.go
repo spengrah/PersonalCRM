@@ -25,19 +25,17 @@ func TestAwaitingReplyWindow_BuildInteractionWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		direction string
-		source    string
 		cadence   string
 		wantApply bool
 		wantUntil *time.Time
 	}{
-		{name: "outbound forward", direction: repository.InteractionDirectionOutbound, source: repository.InteractionSourceTelegram, cadence: "monthly", wantApply: true, wantUntil: &wantUntil},
-		{name: "outbound manual", direction: repository.InteractionDirectionOutbound, source: repository.InteractionSourceManual, cadence: "monthly", wantApply: true, wantUntil: &wantUntil},
-		{name: "inbound", direction: repository.InteractionDirectionInbound, source: repository.InteractionSourceTelegram, cadence: "monthly"},
-		{name: "mutual", direction: repository.InteractionDirectionMutual, source: repository.InteractionSourceTelegram, cadence: "monthly"},
-		{name: "outbound without cadence", direction: repository.InteractionDirectionOutbound, source: repository.InteractionSourceTelegram},
+		{name: "outbound", direction: repository.InteractionDirectionOutbound, cadence: "monthly", wantApply: true, wantUntil: &wantUntil},
+		{name: "inbound", direction: repository.InteractionDirectionInbound, cadence: "monthly"},
+		{name: "mutual", direction: repository.InteractionDirectionMutual, cadence: "monthly"},
+		{name: "outbound without cadence", direction: repository.InteractionDirectionOutbound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := h.buildInteractionWrite(uuid.New(), tc.direction, tc.source, occurredAt, repository.ContactCadenceFields{}, tc.cadence)
+			req := h.buildInteractionWrite(unitContact(tc.cadence, repository.Contact{}), tc.direction, occurredAt)
 			require.Equal(t, tc.wantApply, req.ApplyAwaitingReplyUntil)
 			if tc.wantUntil == nil {
 				require.Nil(t, req.AwaitingReplyUntil)

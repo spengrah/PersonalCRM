@@ -14,26 +14,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestSkipStateClear_BuildInteractionWrite pins that an interaction clears
+// skip state only when it advances last_contacted (CAD-045): inbound and
+// mutual against no or an earlier last_contacted, never outbound, and never
+// one at or before last_contacted.
 func TestSkipStateClear_BuildInteractionWrite(t *testing.T) {
 	h, _, _ := newUnitUpdater(CadenceModeCutover)
 	now := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+	earlier, later := now.Add(-time.Hour), now.Add(time.Hour)
 	cases := []struct {
 		name      string
 		direction string
-		source    string
+		prev      *time.Time
 		want      bool
 	}{
-		{"inbound manual", repository.InteractionDirectionInbound, repository.InteractionSourceManual, true},
-		{"inbound todoist", repository.InteractionDirectionInbound, repository.InteractionSourceTodoist, true},
-		{"mutual manual", repository.InteractionDirectionMutual, repository.InteractionSourceManual, true},
-		{"mutual todoist", repository.InteractionDirectionMutual, repository.InteractionSourceTodoist, true},
-		{"outbound manual", repository.InteractionDirectionOutbound, repository.InteractionSourceManual, false},
-		{"outbound todoist", repository.InteractionDirectionOutbound, repository.InteractionSourceTodoist, false},
-		{"unknown", "unknown", repository.InteractionSourceManual, false},
+		{"inbound, no last_contacted", repository.InteractionDirectionInbound, nil, true},
+		{"inbound after last_contacted", repository.InteractionDirectionInbound, &earlier, true},
+		{"inbound before last_contacted", repository.InteractionDirectionInbound, &later, false},
+		{"inbound at last_contacted", repository.InteractionDirectionInbound, &now, false},
+		{"mutual after last_contacted", repository.InteractionDirectionMutual, &earlier, true},
+		{"mutual before last_contacted", repository.InteractionDirectionMutual, &later, false},
+		{"outbound", repository.InteractionDirectionOutbound, nil, false},
+		{"unknown", "unknown", nil, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := h.buildInteractionWrite(uuid.New(), tc.direction, tc.source, now, repository.ContactCadenceFields{}, "monthly")
+			req := h.buildInteractionWrite(unitContact("monthly", repository.Contact{LastContacted: tc.prev}), tc.direction, now)
 			require.Equal(t, tc.want, req.ClearSkipState)
 		})
 	}

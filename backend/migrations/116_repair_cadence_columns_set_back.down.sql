@@ -1,0 +1,3 @@
+-- 116 moved data and changed no schema, so there is nothing to reverse. Moving
+-- the columns back is not possible: the values a backdated manual entry wrote
+-- were not recorded anywhere else.

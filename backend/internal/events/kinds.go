@@ -333,10 +333,12 @@ type EmailEventPayload struct {
 
 // InteractionRecordedPayload is the payload for KindInteractionRecorded,
 // emitted by the InteractionRecorder consumer. Version 2 adds the
-// PrevCadenceSnapshot + PrevCadenceValue fields so CadenceUpdater can
-// replay the pre-cadence state deterministically. Version 1 payloads still
-// unmarshal: the new fields default to nil, and InteractionRecorder ignores
-// them. CadenceUpdater rejects any Version other than 2 or 3 at ERROR level.
+// PrevCadenceValue field. Version 1 payloads still unmarshal: the new fields
+// default to nil, and InteractionRecorder ignores them. CadenceUpdater rejects
+// any Version other than 2 or 3 at ERROR level. CadenceUpdater reads the
+// contact's cadence state from its row under the cadence row lock, not from
+// the payload; a queued payload that still carries the earlier
+// prev_cadence_snapshot field unmarshals with it ignored.
 type InteractionRecordedPayload struct {
 	Version       int       `json:"version"`
 	ContactID     uuid.UUID `json:"contact_id"`
@@ -346,18 +348,10 @@ type InteractionRecordedPayload struct {
 	Source        string    `json:"source"`
 	SourceRef     *string   `json:"source_ref,omitempty"`
 
-	// PrevCadenceSnapshot carries the four cadence-column values at the
-	// moment the direct-path UPDATE ran. CadenceUpdater uses this as
-	// prev_consumer so its math is deterministic vs. the direct path
-	// even if contact state mutates between emit and async consume
-	// (plan Decision 2a). Nil on V1 payloads; required on V2.
-	PrevCadenceSnapshot *CadenceFieldsSnapshot `json:"prev_cadence_snapshot,omitempty"`
-
 	// PrevCadenceValue is contact.cadence at emit time — the cadence
-	// string (e.g., "weekly") that the direct path used to compute
-	// contact_by. Consumer prefers this over a live re-read so a
-	// cadence edit between emit and consume doesn't cause divergence.
-	// Nil on V1 payloads and when the contact has no cadence set.
+	// string (e.g., "weekly"). FollowUpManager reads it to size the
+	// follow-up window. Nil on V1 payloads and when the contact has no
+	// cadence set.
 	PrevCadenceValue *string `json:"prev_cadence_value,omitempty"`
 
 	// SuppressFollowUp is propagated from TaskCompletedPayload V2 by
@@ -367,15 +361,6 @@ type InteractionRecordedPayload struct {
 	// spawn-a-follow-up. Only kind=send completions set this to true.
 	// V3+; on V1/V2 payloads it decodes to false.
 	SuppressFollowUp bool `json:"suppress_follow_up,omitempty"`
-}
-
-// CadenceFieldsSnapshot is the four-cadence-column snapshot embedded in
-// InteractionRecordedPayload (V2+). See plan Decision 2a.
-type CadenceFieldsSnapshot struct {
-	LastContacted  *time.Time `json:"last_contacted,omitempty"`
-	LastOutreachAt *time.Time `json:"last_outreach_at,omitempty"`
-	LastResponseAt *time.Time `json:"last_response_at,omitempty"`
-	ContactBy      *time.Time `json:"contact_by,omitempty"` // date-precision
 }
 
 // AttachmentMeta carries metadata-only descriptors for a message

@@ -157,7 +157,9 @@ func TestAwaitingReplyDerivation_MutualDoesNotSetExpiry(t *testing.T) {
 	assert.Nil(t, got.AwaitingReplyUntil)
 }
 
-func TestAwaitingReplyDerivation_ManualOutboundWritesUnconditionally(t *testing.T) {
+//nolint:paralleltest // newAwaitingReplyDerivationEnv calls t.Parallel
+func TestAwaitingReplyDerivation_ManualOutboundIsForwardOnly(t *testing.T) {
+	// spec: CAD-063.earlier-outbound-keeps-awaiting-reply
 	e := newAwaitingReplyDerivationEnv(t)
 	contact := e.createMonthlyContact(t, "manual")
 	base := cadence.Today(accelerated.GetCurrentTime())
@@ -167,7 +169,35 @@ func TestAwaitingReplyDerivation_ManualOutboundWritesUnconditionally(t *testing.
 	e.applyInteraction(t, contact.ID, repository.InteractionDirectionOutbound, repository.InteractionSourceManual, outreach)
 	got, err := e.contactRepo.GetContact(e.ctx, contact.ID)
 	require.NoError(t, err)
-	assertExpiryDate(t, got, cadence.AwaitingReplyUntil(outreach, e.watchdog.DaysForCadence("monthly")))
+	assertExpiryDate(t, got, futureExpiry)
+}
+
+// TestAwaitingReplyDerivation_OlderOutboundLeavesEndedWait ends a contact's
+// awaiting-reply wait and then records an outbound older than the one that
+// started it, from a synced source and from a manual entry. The older outbound
+// does not advance last_outreach_at, so the wait stays ended.
+//
+//nolint:paralleltest // newAwaitingReplyDerivationEnv calls t.Parallel
+func TestAwaitingReplyDerivation_OlderOutboundLeavesEndedWait(t *testing.T) {
+	e := newAwaitingReplyDerivationEnv(t)
+	for _, source := range []string{repository.InteractionSourceTelegram, repository.InteractionSourceManual} {
+		t.Run(source, func(t *testing.T) {
+			// spec: CAD-063.earlier-outbound-keeps-awaiting-reply, CAD-041.set-by-outbound-forward-only
+			contact := e.createMonthlyContact(t, "ended wait "+source)
+			// PostgreSQL keeps microseconds; Linux clocks give nanoseconds.
+			latest := accelerated.GetCurrentTime().AddDate(0, 0, -2).Truncate(time.Microsecond)
+			e.applyInteraction(t, contact.ID, repository.InteractionDirectionOutbound, repository.InteractionSourceTelegram, latest)
+			applyInTx(t, e.database, func(tx pgx.Tx) error { return e.cadenceUpdater.EndAwaitingReplyTx(e.ctx, tx, contact.ID) })
+
+			e.applyInteraction(t, contact.ID, repository.InteractionDirectionOutbound, source, latest.AddDate(0, 0, -1))
+
+			got, err := e.contactRepo.GetContact(e.ctx, contact.ID)
+			require.NoError(t, err)
+			assert.Nil(t, got.AwaitingReplyUntil, "an older outbound must not reopen an ended wait")
+			require.NotNil(t, got.LastOutreachAt)
+			assert.True(t, latest.Equal(*got.LastOutreachAt))
+		})
+	}
 }
 
 func TestAwaitingReplyDerivation_BulkApplyTakesForwardMaximum(t *testing.T) {

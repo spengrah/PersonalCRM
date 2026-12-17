@@ -54,50 +54,26 @@ type ContactCadenceFields struct {
 	AwaitingReplyUntil *time.Time
 }
 
-// CadenceApplyFlagsByDirection returns the four per-column apply flags
+// CadenceApplyFlagsByDirection returns the three per-column apply flags
 // derived from the interaction direction: outbound → only
-// last_outreach_at; inbound → last_contacted + last_response_at +
-// contact_by (but NOT last_outreach_at — inbound interactions are
-// responses to outreach we've already recorded, not new outreach);
-// mutual → all four. Unknown / empty direction returns all-false.
-//
-// NOTE: applyContactBy here is the "direction permits contact_by" flag;
-// the actual per-call decision combines this with ShouldApplyContactBy
-// (which additionally gates on prev.LastContacted + occurredAt + manual
-// vs automated + cadence-set).
-func CadenceApplyFlagsByDirection(direction string) (applyLastContacted, applyLastOutreachAt, applyLastResponseAt, applyContactBy bool) {
+// last_outreach_at; inbound → last_contacted + last_response_at (but NOT
+// last_outreach_at — inbound interactions are responses to outreach we've
+// already recorded, not new outreach); mutual → all three. Unknown / empty
+// direction returns all-false. contact_by is rescheduled exactly when an
+// interaction advances last_contacted (CadenceUpdater.buildInteractionWrite).
+func CadenceApplyFlagsByDirection(direction string) (applyLastContacted, applyLastOutreachAt, applyLastResponseAt bool) {
 	switch direction {
 	case InteractionDirectionOutbound:
-		return false, true, false, false
+		return false, true, false
 	case InteractionDirectionInbound:
 		// Inbound does NOT bump last_outreach_at: it's the response, not
 		// the outreach.
-		return true, false, true, true
+		return true, false, true
 	case InteractionDirectionMutual:
-		return true, true, true, true
+		return true, true, true
 	default:
-		return false, false, false, false
+		return false, false, false
 	}
-}
-
-// ShouldApplyContactBy gates whether an interaction event should
-// recompute contact_by: apply if the contact has cadence AND (source is
-// manual OR prev.LastContacted is nil OR occurredAt is strictly after
-// prev.LastContacted). Used by the CadenceUpdater consumer when
-// replaying against the payload's prev snapshot. Keeping the logic in
-// the repository package avoids duplicating it between service and
-// consumer and eliminates drift risk.
-func ShouldApplyContactBy(prevLastContacted *time.Time, occurredAt time.Time, isManual bool, hasCadence bool) bool {
-	if !hasCadence {
-		return false
-	}
-	if isManual {
-		return true
-	}
-	if prevLastContacted == nil {
-		return true
-	}
-	return occurredAt.After(*prevLastContacted)
 }
 
 // ForwardMax returns the strictly-forward max of prev and incoming.
@@ -127,7 +103,7 @@ func (r *ContactRepository) InteractionTimestampsAt(ctx context.Context, contact
 		return nil, nil, fmt.Errorf("list latest participation by direction: %w", err)
 	}
 	for _, row := range rows {
-		_, applyOutreach, applyResponse, _ := CadenceApplyFlagsByDirection(row.Direction)
+		_, applyOutreach, applyResponse := CadenceApplyFlagsByDirection(row.Direction)
 		at := row.OccurredAt.UTC()
 		if applyOutreach {
 			t := ForwardMax(lastOutreachAt, at)
@@ -1136,7 +1112,7 @@ func decideContactByAfterDelete(row *db.ComputeContactDatesAfterDeleteRow, newLa
 	// would have produced for the old last_contacted, a Todoist/user override
 	// landed since the interaction; preserve it.
 	if oldLastContacted != nil && row.OldContactBy != nil &&
-		!contactByIsDerived(row, oldLastContacted.Add(cadence.GetCadenceDuration(cadenceType))) {
+		!ContactByIsDerived(*row.OldContactBy, oldLastContacted.Add(cadence.GetCadenceDuration(cadenceType)), row.LastSkippedAt != nil, row.ContactByDirectSetValue) {
 		return oldContactBy
 	}
 
@@ -1169,24 +1145,25 @@ func lastContactedMoved(old, new *time.Time) bool {
 	return !old.Equal(*new)
 }
 
-// contactByIsDerived reports whether the stored contact_by DATE is the date
-// the cadence gives for due, the instant the old last_contacted plus the
-// cadence interval, compared at DATE precision; otherwise a Todoist/user
-// override landed since the interaction. The forward writer stores due's date
-// in time.Local (cadence.CalculateContactBy). A contact_by written while the
-// CRM read calendar days in UTC, before the backend image set TZ, holds due's
-// UTC date instead, which differs when due falls between midnight UTC and
-// midnight in time.Local, so the UTC date also reads as derived. It does not
-// when the contact's skip is in effect or contact_by is the date the user set
-// directly (contact_by_direct_set_value): either one is an override, even on
-// the day the UTC date names.
-func contactByIsDerived(row *db.ComputeContactDatesAfterDeleteRow, due time.Time) bool {
-	stored := cadence.CalendarDate(*row.OldContactBy)
+// ContactByIsDerived reports whether the stored contact_by DATE is the date
+// the cadence gives for due, the instant the contact's base (last_contacted,
+// else created_at) plus the cadence interval, compared at DATE precision;
+// otherwise the user set it (a Todoist deadline edit, a skip). The forward
+// writer stores due's date in time.Local (cadence.CalculateContactBy). A
+// contact_by written while the CRM read calendar days in UTC, before the
+// backend image set TZ, holds due's UTC date instead, which differs when due
+// falls between midnight UTC and midnight in time.Local, so the UTC date also
+// reads as derived. It does not when the contact's skip is in effect or
+// contact_by is the date the user set directly (directSetValue): either one
+// is an override, even on the day the UTC date names. The delete recompute
+// and the recording of an interaction (CadenceUpdater.buildInteractionWrite)
+// both decide with it.
+func ContactByIsDerived(contactBy, due time.Time, skipInEffect bool, directSetValue *time.Time) bool {
+	stored := cadence.CalendarDate(contactBy)
 	if stored.Equal(cadence.CalendarDate(cadence.DateOnly(due))) {
 		return true
 	}
-	if row.LastSkippedAt != nil ||
-		(row.ContactByDirectSetValue != nil && stored.Equal(cadence.CalendarDate(*row.ContactByDirectSetValue))) {
+	if skipInEffect || (directSetValue != nil && stored.Equal(cadence.CalendarDate(*directSetValue))) {
 		return false
 	}
 	return stored.Equal(cadence.CalendarDate(due.UTC()))
