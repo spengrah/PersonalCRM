@@ -256,6 +256,26 @@ func InteractionContentService(h *synthetic.Harness) *service.InteractionContent
 	)
 }
 
+// SuggestionService is the production import-candidate suggestion service on
+// the harness's database.
+func SuggestionService(h *synthetic.Harness) *service.SuggestionService {
+	database := h.Database()
+	q := database.Queries
+	contactMethodRepo := repository.NewContactMethodRepository(q)
+	enrichmentRepo := repository.NewEnrichmentRepository(q)
+	enrichmentService := service.NewEnrichmentService(
+		database, h.ContactRepo(), contactMethodRepo, enrichmentRepo, nil, nil, nil, nil, nil,
+	)
+	return service.NewSuggestionService(
+		repository.NewExternalContactRepository(q),
+		h.ContactRepo(),
+		contactMethodRepo,
+		enrichmentService,
+		service.NewImportMatchService(h.ContactRepo()),
+		database,
+	)
+}
+
 // ToolDeps is every registration group's dependencies on the harness's
 // database, as crm-api builds them in cutover mode, with calls holding the
 // agents and the call log.
@@ -274,6 +294,7 @@ func ToolDeps(t *testing.T, h *synthetic.Harness, calls *repository.MCPRepositor
 			Content:  InteractionContentService(h),
 			Log:      h.ManualInteractionHandler(),
 		},
+		Suggestions: SuggestionService(h),
 		Knowledge:   KnowledgeToolDeps(t, h),
 		Research:    ResearchToolDeps(t, h),
 		Corrections: h.InteractionCorrectionService(),

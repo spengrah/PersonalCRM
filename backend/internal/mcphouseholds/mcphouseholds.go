@@ -1,8 +1,9 @@
 // Package mcphouseholds holds the MCP server's household and holiday card
-// tools: get_holiday_cards reads a household's card state, and
-// set_mailing_address, create_household, update_household and
-// set_holiday_card write through HouseholdService's caller-transaction
-// variants, which clear no field and remove no member.
+// tools: get_holiday_cards, list_holiday_cards, export_holiday_cards and
+// search_households read households and card lists, and set_mailing_address,
+// create_household, update_household, set_holiday_card and mark_all_cards_sent
+// write through HouseholdService's caller-transaction variants, which clear
+// no field and remove no member.
 package mcphouseholds
 
 import (
@@ -28,9 +29,21 @@ func HouseholdTools(households *service.HouseholdService) []mcp.Tool {
 		mcp.Read("get_holiday_cards",
 			"Read a household's holiday card state, by contact_id or household_id: the household, its mailing address, and per year sending_choice (what was set; null when never set, and then sending follows whether Spencer sent a card the year before), sending (whether Spencer sends a card that year), sent (Spencer sent it) and received (they sent one).",
 			mcp.RequiresPermission(mcp.PermissionCRMRead), getHolidayCards(households)),
+		mcp.Read("list_holiday_cards",
+			"List a year's holiday card households, ordered by envelope name. Filter by sending (Spencer is sending), needs_address (sending with no mailing address or a stale address), or received_not_sending (they sent and Spencer is not sending); omit filter for every household on that year's list. Omit year for the current year.",
+			mcp.RequiresPermission(mcp.PermissionCRMRead), listHolidayCards(households)),
+		mcp.Read("export_holiday_cards",
+			"Export a year's holiday card mailing list as a CSV for uploading to a card printer, together with left_out (sending households with no mailing address) and warnings (exported households whose address may be stale). Raise any left_out or warnings households with Spencer before uploading the CSV. Omit year for the current year.",
+			mcp.RequiresPermission(mcp.PermissionCRMRead), exportHolidayCards(households)),
+		mcp.Read("search_households",
+			"Find households whose envelope name or a member's name contains query, ordered by envelope name. Returns each household's id, envelope_name, members and location_label. Pass an id to get_holiday_cards or update_household.",
+			mcp.RequiresPermission(mcp.PermissionCRMRead), searchHouseholds(households)),
 		mcp.Write("set_holiday_card",
 			"Change a household's holiday card state for a year: sending, sent, or received. With contact_id instead of household_id, only received: true can be set, which creates a one-person household for a contact in none. sent: true needs sending. Turning sending off while sent is true needs sent: false in the same call.",
 			mcp.RequiresPermission(mcp.PermissionCRMWrite), true, setHolidayCard(households)),
+		mcp.Standalone(mcp.Write("mark_all_cards_sent",
+			"Mark sent: true for every household that is sending for the year, has a mailing address, and is not yet marked sent. Returns the households changed so you can confirm what was marked; revert_call can undo the whole call. Cannot run inside batch. Omit year for the current year.",
+			mcp.RequiresPermission(mcp.PermissionCRMWrite), true, markAllCardsSent(households))),
 		mcp.Write("set_mailing_address",
 			"Set address lines of a contact's mailing address, which is its household's: every member shares it, and the result names them. A contact in no household gets a one-person household. Lines you leave out keep their values; none can be cleared. To rename or add members, use update_household.",
 			mcp.RequiresPermission(mcp.PermissionCRMWrite), true, setMailingAddress(households)),

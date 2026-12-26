@@ -112,9 +112,10 @@ func (r *HouseholdRepository) SetMembers(ctx context.Context, householdID uuid.U
 	})
 }
 
-// SearchHouseholds finds households by envelope name or member name.
-func (r *HouseholdRepository) SearchHouseholds(ctx context.Context, term string, limit int32) ([]*db.SearchHouseholdsRow, error) {
-	return r.queries.SearchHouseholds(ctx, db.SearchHouseholdsParams{Term: term, RowLimit: limit})
+// SearchHouseholds finds households by envelope name or member name,
+// ordered deterministically by envelope name then id, paged by limit and offset.
+func (r *HouseholdRepository) SearchHouseholds(ctx context.Context, term string, limit, offset int32) ([]*db.SearchHouseholdsRow, error) {
+	return r.queries.SearchHouseholds(ctx, db.SearchHouseholdsParams{Term: term, RowLimit: limit, RowOffset: offset})
 }
 
 // SearchContacts finds live contacts by name, with each one's household.
@@ -167,8 +168,9 @@ func (r *HouseholdRepository) PatchCard(ctx context.Context, householdID uuid.UU
 }
 
 // MarkAllSent marks I sent on every Sending household with an address and
-// returns how many it marked.
-func (r *HouseholdRepository) MarkAllSent(ctx context.Context, year int32) (int64, error) {
+// returns each changed household with whether its card row for the year was
+// newly inserted.
+func (r *HouseholdRepository) MarkAllSent(ctx context.Context, year int32) ([]*db.MarkAllHolidayCardsSentRow, error) {
 	return r.queries.MarkAllHolidayCardsSent(ctx, year)
 }
 

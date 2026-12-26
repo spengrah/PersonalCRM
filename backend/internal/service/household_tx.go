@@ -601,3 +601,34 @@ func (s *HouseholdService) RecentCardYears() []int {
 	y := s.currentYear()
 	return []int{y, y - 1, y - 2}
 }
+
+// MarkedCard is one household whose holiday card was marked I sent by
+// MarkAllSentTx, with whether its card row for the year was newly inserted.
+type MarkedCard struct {
+	HouseholdID  uuid.UUID
+	EnvelopeName string
+	CardCreated  bool
+}
+
+// MarkAllSentTx marks I sent on every household that is Sending for year,
+// has an address and is not yet marked, inside tx. It returns every changed
+// household in deterministic order (envelope name, then id), with whether
+// its card row for the year was newly inserted.
+func (s *HouseholdService) MarkAllSentTx(ctx context.Context, tx pgx.Tx, year int) ([]MarkedCard, error) {
+	if err := s.checkYear(year); err != nil {
+		return nil, err
+	}
+	rows, err := repository.NewHouseholdRepository(db.New(tx)).MarkAllSent(ctx, int32(year))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MarkedCard, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, MarkedCard{
+			HouseholdID:  r.HouseholdID,
+			EnvelopeName: r.EnvelopeName,
+			CardCreated:  r.CardCreated,
+		})
+	}
+	return out, nil
+}

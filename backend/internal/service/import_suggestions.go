@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+// MaxCandidatesForSorting is the maximum number of candidates fetched for
+// global confidence sorting across pages. Confidence scores are computed
+// in-memory and cannot be sorted at the database level.
+const MaxCandidatesForSorting = 10000
 
 // Sentinel errors the resolve/dismiss flow returns so the handler can map
 // them to the right HTTP status without re-deriving the cause.
@@ -246,23 +252,26 @@ func (s *SuggestionService) BuildSortedCandidates(ctx context.Context, source st
 		iMatch := out[i].Match
 		jMatch := out[j].Match
 		if iMatch != nil && jMatch != nil {
-			return iMatch.Confidence > jMatch.Confidence
-		}
-		if iMatch != nil {
+			if iMatch.Confidence != jMatch.Confidence {
+				return iMatch.Confidence > jMatch.Confidence
+			}
+		} else if iMatch != nil {
 			return true
-		}
-		if jMatch != nil {
+		} else if jMatch != nil {
 			return false
 		}
 		iName := candidateSortName(&out[i].External)
 		jName := candidateSortName(&out[j].External)
-		if iName == "" && jName != "" {
-			return false
+		if iName != jName {
+			if iName == "" {
+				return false
+			}
+			if jName == "" {
+				return true
+			}
+			return iName < jName
 		}
-		if iName != "" && jName == "" {
-			return true
-		}
-		return iName < jName
+		return bytes.Compare(out[i].External.ID[:], out[j].External.ID[:]) < 0
 	})
 	return out, nil
 }

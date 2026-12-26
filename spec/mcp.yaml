@@ -80,7 +80,7 @@ behaviors:
     type: invariant
     status: current
     surface: api
-    statement: each tool is declared once with an access policy (one required permission; any of a set the registry derives, for batch; or any agent, for send_feedback); tools/list returns exactly the tools the caller's valid grants satisfy, and tools/call of any other tool fails with the same JSON-RPC error as a tool that does not exist
+    statement: each tool is declared once with an access policy (one required permission; any of a declared set, such as list_calls and get_call; any of a set the registry derives, for batch; or any agent, for send_feedback); tools/list returns exactly the tools the caller's valid grants satisfy, and tools/call of any other tool fails with the same JSON-RPC error as a tool that does not exist
     provenance: [MCP server design (2026-12-13)]
     notes: Checks run in this order for each call — authenticate, look up the tool and check permission, validate the input schema, take the request-ID lock and check for a replay (writes), run the handler.
 
@@ -116,8 +116,9 @@ behaviors:
     type: invariant
     status: current
     surface: api
-    statement: every paginated collection returns at most 25 items (10 by default) in a deterministic order with an ID tie-breaker and an opaque cursor for the next page; no tool returns totals across the CRM, lists of IDs or CSV; text fields in lists are truncated at 2,000 characters with a truncated flag; a contact's methods and a call's change rows are returned whole, and a research submission carries at most 20 facts
-    provenance: [MCP server design (2026-12-13)]
+    statement: every paginated collection returns at most 25 items (10 by default) in a deterministic order with an ID tie-breaker and an opaque cursor for the next page; no tool returns totals across the CRM, lists of IDs, or CSV except export_holiday_cards, which is the sole permitted CSV export (MCP-052); text fields in lists are truncated at 2,000 characters with a truncated flag; a contact's methods and a call's change rows are returned whole, and a research submission carries at most 20 facts
+    provenance: [MCP server design (2026-12-13), MCP server next scope (2026-12-26)]
+    notes: On 2026-12-26 Spencer ruled that export_holiday_cards is the sole permitted CSV export so an agent can upload the holiday card mailing list to a card printer (decisions 20261226T173539Z-f1aeca007811 and 20261226T181417Z-97f349c6fd15); bulk export of the rest of the CRM remains forbidden.
 
   # --- Read tools ---
 
@@ -606,18 +607,46 @@ behaviors:
     provenance: [MCP server design (2026-12-13)]
 
   - id: MCP-030
-    title: The call log is read only with calls:read
+    title: The call log reads own calls with crm:read and every agent's calls with calls:read
     type: api
     status: current
     surface: api
-    given: an agent with calls:read
+    given: an agent with crm:read or calls:read
     when: it calls list_calls or get_call
     then:
       - key: list-filters
         text: list_calls filters by agent, tool, outcome and feedback only
       - key: get-whole
         text: get_call returns one call with its arguments, result and change rows whole
-    provenance: [MCP server design (2026-12-13)]
+      - key: all-agents-with-calls-read
+        text: with calls:read, list_calls lists every agent's calls and filters by any agent_id, and get_call reads any agent's call
+      - key: own-calls-with-crm-read
+        text: with crm:read without calls:read, list_calls returns only the calling agent's own calls (refusing another agent's agent_id as a tool error) and get_call returns only the calling agent's own calls (answering another agent's call_id with the same not_found tool error as a nonexistent id)
+      - key: neither-denied
+        text: an agent holding neither crm:read nor calls:read neither lists nor can call list_calls or get_call
+    provenance: [MCP server design (2026-12-13), MCP server next scope (2026-12-26)]
+
+  # --- Import queue ---
+
+  - id: MCP-063
+    title: Import candidates are read-only and sorted by match confidence
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_import_candidates
+    then:
+      - key: confidence-sorted
+        text: unmatched external contacts are returned in confidence-descending, display-name-ascending, id-ascending order with identifying fields (display name, emails, phones, addresses, metadata) and any suggested contact match
+      - key: source-filter
+        text: source restricts the list to that source or source group (such as gmail)
+      - key: unresolved-telegram-opt-in
+        text: unresolved Telegram candidates are excluded by default and included when include_unresolved_telegram is true
+      - key: paginated-no-totals
+        text: results page by opaque cursor (default 10, max 25) with text fields over 2,000 characters truncated and flagged, and return no total or hidden counts (MCP-008)
+      - key: read-only-no-triage
+        text: list_import_candidates carries readOnlyHint, requires crm:read, and exposes no unmatched-identity or import/link/ignore write behavior
+    provenance: [MCP server next scope (2026-12-26), SuggestionService.BuildSortedCandidates]
 
   - id: MCP-031
     title: A category's contents are never filtered by who wrote them
@@ -681,7 +710,7 @@ behaviors:
       - key: same-rules-as-single
         text: each operation passes the same permission check, input schema and handler as a single call of its tool, so a batch can do nothing a series of single calls could not
       - key: no-reads-no-nesting
-        text: an operation naming a read tool, batch, send_feedback or revert_call is refused
+        text: an operation naming a read tool, batch, send_feedback, revert_call or mark_all_cards_sent is refused
       - key: checked-before-running
         text: an operation naming an unknown or forbidden tool denies the whole batch, and one failing its schema makes the whole batch malformed; either error gives the operation's index, and nothing runs
       - key: denial-names-batchable
@@ -820,3 +849,67 @@ behaviors:
       - key: other-routes-unchanged
         text: /api/*, the Mac daemon's requests and /health are proxied as before
     provenance: [MCP server design (2026-12-13), infra/caddy/Caddyfile]
+
+  # --- Holiday cards and households (next version) ---
+
+  - id: MCP-050
+    title: Holiday card lists read paginated per year with optional filters
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_holiday_cards for a year
+    then:
+      - key: year-list-and-fields
+        text: returns each household on that year's list ordered by envelope name with an ID tie-breaker, holding household_id, envelope_name, members, address, has_address, stale warnings, sending, sent, received, last_year_sent and last_year_received, defaulting year to the current year and refusing years outside 1900 to the current year
+      - key: filters
+        text: filter restricts results to sending (effective sending), needs_address (sending with no mailing address or a stale address), or received_not_sending (received and not sending), and refuses unknown filter values
+      - key: paginated
+        text: pages results within MCP-008 limits (default 10, max 25) with an opaque next_cursor and returns no total count
+    provenance: [MCP server next scope (2026-12-26), HouseholdService.GetYear]
+
+  - id: MCP-051
+    title: Bulk marking holiday cards sent marks every eligible household atomically and is revertible
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls mark_all_cards_sent for a year
+    then:
+      - key: marks-eligible-only
+        text: marks sent true for every household that is sending for the year, has a mailing address, and is not yet marked sent (both existing card rows and households whose effective sending carries over from last year with no card row yet), skipping unaddressed, non-sending and already-sent households
+      - key: returns-changed
+        text: returns the year, marked_count and the changed households; when nothing needs marking, succeeds with marked_count 0, an empty list and no change rows
+      - key: change-log-and-revert
+        text: records holiday_card change rows (row creation when newly inserted, and sent change) for every affected household so revert_call undoes the entire bulk mark atomically, including deleting newly inserted card rows and refusing if any household changed since
+      - key: standalone
+        text: cannot run inside batch (MCP-035.no-reads-no-nesting)
+    provenance: [MCP server next scope (2026-12-26), HouseholdService.MarkAllSentTx]
+
+  - id: MCP-052
+    title: Holiday card mailing list exports as CSV with omissions and stale-address warnings
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls export_holiday_cards for a year
+    then:
+      - key: csv-and-count
+        text: returns the year, filename, exported row count and untruncated mailing list CSV containing one row per sending household with a mailing address, defaulting year to the current year and refusing years outside 1900 to the current year
+      - key: report-omissions-and-warnings
+        text: returns left_out (sending households omitted for having no mailing address) and warnings (exported households whose address may be stale) alongside the CSV
+    provenance: [MCP server next scope (2026-12-26), HouseholdService.Export]
+
+  - id: MCP-053
+    title: Households are found by envelope name or member name
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls search_households with a query
+    then:
+      - key: matches-envelope-and-member
+        text: matches households whose envelope name or a live member's name contains the query, ordered deterministically by envelope name then id, returning id, envelope_name, members and location_label
+      - key: paginated-and-non-empty
+        text: refuses an empty or whitespace-only query and pages results within MCP-008 limits (default 10, max 25) with an opaque next_cursor
+    provenance: [MCP server next scope (2026-12-26), HouseholdService.SearchHouseholds]

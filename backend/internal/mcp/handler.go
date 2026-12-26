@@ -305,7 +305,8 @@ func (p *pipeline) server(caller Caller, registry []Tool, state *requestState) *
 
 // Declaration is what one served tool declares about who may call it.
 // Permissions are those any one of which admits the tool: the one permission
-// of RequiresPermission, batch's derived set, none for AnyAgent.
+// of RequiresPermission, the set of RequiresAnyOf, batch's derived set, or
+// none for AnyAgent.
 type Declaration struct {
 	Name        string
 	AnyAgent    bool

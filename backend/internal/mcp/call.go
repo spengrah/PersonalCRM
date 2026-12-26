@@ -199,7 +199,7 @@ func (p *pipeline) run(ctx context.Context, workDeadline time.Time, c *call, t T
 // canonical JSON would round a number a stored JSON value holds beyond
 // float64's precision.
 func (p *pipeline) runRead(ctx, work context.Context, c *call, t Tool) (*sdkmcp.CallToolResult, error) {
-	out, err := t.read(work, ReadEnv{CallID: c.id, AgentID: c.caller.AgentID}, c.args)
+	out, err := t.read(work, ReadEnv{CallID: c.id, AgentID: c.caller.AgentID, permissions: c.caller.Permissions}, c.args)
 	var result json.RawMessage
 	if err == nil {
 		result, err = json.Marshal(out)
