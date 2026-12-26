@@ -71,6 +71,15 @@ func RequiresPermission(p Permission) Policy {
 	return Policy{kind: requiresPermission, permissions: []Permission{p}}
 }
 
+// RequiresAnyOf admits a caller holding any one of perms. It panics when
+// perms is empty.
+func RequiresAnyOf(perms ...Permission) Policy {
+	if len(perms) == 0 {
+		panic("mcp: RequiresAnyOf needs at least one permission")
+	}
+	return Policy{kind: requiresAnyOf, permissions: slices.Clone(perms)}
+}
+
 // AnyAgent admits every caller, one holding no permission included. Only
 // send_feedback has it.
 func AnyAgent() Policy {
@@ -92,8 +101,14 @@ func (p Policy) admits(perms []Permission) bool {
 
 // ReadEnv is what a read handler knows of its call.
 type ReadEnv struct {
-	CallID  uuid.UUID
-	AgentID uuid.UUID
+	CallID      uuid.UUID
+	AgentID     uuid.UUID
+	permissions []Permission
+}
+
+// Has reports whether the caller holds p.
+func (e ReadEnv) Has(p Permission) bool {
+	return slices.Contains(e.permissions, p)
 }
 
 // WriteEnv is what a write handler knows of its call. The handler writes
@@ -148,7 +163,8 @@ type Tool struct {
 	// Exactly one of read and write is set.
 	read  func(context.Context, ReadEnv, json.RawMessage) (any, error)
 	write func(context.Context, *writeScope, uuid.UUID, json.RawMessage) (any, error)
-	// standalone is a write tool a batch may not hold: revert_call.
+	// standalone is a write tool a batch may not hold, such as revert_call
+	// or a bulk write like mark_all_cards_sent.
 	standalone bool
 	// notRevertible, when set, is why revert_call refuses the tool's calls.
 	notRevertible string
@@ -211,6 +227,13 @@ func Write[In writeInput, Out any](name, description string, policy Policy, dest
 			}
 			return out, nil
 		})
+}
+
+// Standalone marks a write tool that a batch may not hold, such as
+// revert_call or a bulk write like mark_all_cards_sent.
+func Standalone(t Tool) Tool {
+	t.standalone = true
+	return t
 }
 
 // WriteShaped registers a write tool as Write does, with shape, a rule on

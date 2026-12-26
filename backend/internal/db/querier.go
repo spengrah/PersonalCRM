@@ -775,6 +775,15 @@ type Querier interface {
 	// output includes matched_contact_ids so the linkage handler can
 	// compute walk-in supplementals.
 	FindCalendarEventsInWindow(ctx context.Context, arg FindCalendarEventsInWindowParams) ([]*CalendarEvent, error)
+	// Live contacts holding at least one current accepted assertion whose value,
+	// entity label/normalized name, or other contact's name matches pattern
+	// (case-insensitive substring, ESCAPE '\'), optionally restricted to one
+	// predicate key (checked from the contact's side, so symmetric and
+	// inverse-paired person edges match under their presented predicate). Never
+	// reads judgment, correction, non-curated, proposed, superseded, retracted, or
+	// expired assertions, and never exposes soft-deleted contacts or deleted nodes
+	// (MCP-031, KNW-019).
+	FindContactsByFact(ctx context.Context, arg FindContactsByFactParams) ([]*FindContactsByFactRow, error)
 	// Peers with unmatched messages whose best-known phone is the given phone.
 	// telegram_peer.phone is stored raw from MTProto (typically digits only);
 	// contact_method value_normalized is E.164 with a leading '+'. Compare on
@@ -1818,6 +1827,9 @@ type Querier interface {
 	ListMacHosts(ctx context.Context) ([]*MacHost, error)
 	// List all managed tasks for a provider (for reconciliation)
 	ListManagedContactTasks(ctx context.Context, provider string) ([]*ListManagedContactTasksRow, error)
+	// The current accepted assertions that matched FindContactsByFact for a page
+	// of contact_ids, presented from each contact's side in deterministic order.
+	ListMatchingContactFacts(ctx context.Context, arg ListMatchingContactFactsParams) ([]*ListMatchingContactFactsRow, error)
 	ListMeetingNotesByLinkedRefs(ctx context.Context, arg ListMeetingNotesByLinkedRefsParams) ([]*MeetingNote, error)
 	ListMeetingNotesBySessionIDs(ctx context.Context, sessionIds []uuid.UUID) ([]*MeetingNote, error)
 	// Returns every live meeting_note row whose linkage_state is one of
@@ -2096,8 +2108,10 @@ type Querier interface {
 	// two cases are indistinguishable from one contact's pre-state alone.
 	LookupContactMethodOwner(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	// Marks I sent on every household that is Sending for the year, has an
-	// address and is not yet marked. It records no Sending choice.
-	MarkAllHolidayCardsSent(ctx context.Context, year int32) (int64, error)
+	// address and is not yet marked, returning each changed household and
+	// whether its card row for the year was newly inserted. It records no
+	// Sending choice.
+	MarkAllHolidayCardsSent(ctx context.Context, year int32) ([]*MarkAllHolidayCardsSentRow, error)
 	// Single-statement batch mark for the action=ignore ("Not a person")
 	// resolve path: every live unmatched sibling for the token flips to
 	// 'ignored'. No crm_contact_id is set. Same predicate as the other two
@@ -2441,7 +2455,7 @@ type Querier interface {
 	// belongs to, if any.
 	SearchContactsWithHousehold(ctx context.Context, arg SearchContactsWithHouseholdParams) ([]*SearchContactsWithHouseholdRow, error)
 	// Households whose envelope name or a live member's name contains the term,
-	// with the city and state the contact page's join search shows.
+	// ordered deterministically by envelope name then id, paged by limit and offset.
 	SearchHouseholds(ctx context.Context, arg SearchHouseholdsParams) ([]*SearchHouseholdsRow, error)
 	// Seeds an external_sync_state row at caller-supplied next_sync_at.
 	// Used by scheduler-exclusion tests to plant a push-strategy row whose

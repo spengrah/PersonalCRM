@@ -174,6 +174,114 @@ func historyStatus(a *repository.Assertion, now time.Time) string {
 	}
 }
 
+type findContactsByFactInput struct {
+	mcp.Call
+	mcp.PageInput
+	Predicate *string `json:"predicate,omitempty" jsonschema:"Optional curated person predicate key to narrow the search, such as works_at, lives_in, interested_in, tagged_as, job_title, preference or job_seeking."`
+	Query     string  `json:"query" jsonschema:"Required non-empty substring to match case-insensitively against a fact's text, date (YYYY-MM-DD), or numeric value, entity label, or related contact name; for boolean predicates (job_seeking, on_sabbatical, traveling), pass \"true\" or \"false\"."`
+}
+
+// contactByFact is one find_contacts_by_fact item: a live contact with its
+// primary method, location, and every matching current accepted fact.
+type contactByFact struct {
+	ContactID     uuid.UUID      `json:"contact_id"`
+	FullName      mcp.Text       `json:"full_name"`
+	PrimaryMethod *contactMethod `json:"primary_method,omitempty"`
+	Location      *mcp.Text      `json:"location,omitempty"`
+	Matches       []factMatch    `json:"matches"`
+}
+
+// contactMethod is a contact's primary method as find_contacts_by_fact returns it.
+type contactMethod struct {
+	ID        uuid.UUID `json:"id"`
+	Type      string    `json:"type"`
+	Value     mcp.Text  `json:"value"`
+	IsPrimary bool      `json:"is_primary"`
+}
+
+// factMatch is one current accepted assertion that matched find_contacts_by_fact.
+type factMatch struct {
+	Predicate       string     `json:"predicate"`
+	Value           any        `json:"value,omitempty"`
+	ObjectLabel     *mcp.Text  `json:"object_label,omitempty"`
+	ObjectContactID *uuid.UUID `json:"object_contact_id,omitempty"`
+	ValidFrom       *string    `json:"valid_from,omitempty"`
+	ValidTo         *string    `json:"valid_to,omitempty"`
+}
+
+// findContactsByFact pages live contacts holding at least one current accepted
+// assertion matching query, optionally restricted to one curated person
+// predicate. Every contact appears at most once with all of its matching facts.
+func findContactsByFact(knowledge *Knowledge) func(context.Context, mcp.ReadEnv, findContactsByFactInput) (mcp.Page[contactByFact], error) {
+	return func(ctx context.Context, _ mcp.ReadEnv, in findContactsByFactInput) (mcp.Page[contactByFact], error) {
+		offset := 0
+		if in.Cursor != "" {
+			var err error
+			// best-effort: the decode error says nothing the agent can act on; the tool error tells it what to pass.
+			if offset, err = mcp.DecodeOffset(in.Cursor); err != nil {
+				return mcp.Page[contactByFact]{}, &mcp.ToolError{
+					Code:    "invalid_cursor",
+					Message: "cursor is not a next_cursor from find_contacts_by_fact. Pass one unchanged with the same arguments, or omit cursor for the first page.",
+				}
+			}
+		}
+		size := in.Size()
+		now := accelerated.GetCurrentTime().UTC()
+		page, err := knowledge.FindContactsByFact(ctx, in.Predicate, in.Query, now, size, offset)
+		if err != nil {
+			return mcp.Page[contactByFact]{}, err
+		}
+		out := mcp.Page[contactByFact]{Items: make([]contactByFact, 0, len(page.Contacts))}
+		if page.HasMore {
+			out.NextCursor = mcp.EncodeOffset(offset + size)
+		}
+		for _, c := range page.Contacts {
+			item := contactByFact{
+				ContactID: c.ContactID,
+				FullName:  mcp.ListText(c.FullName),
+				Matches:   make([]factMatch, 0, len(c.Matches)),
+			}
+			if c.Location != nil && *c.Location != "" {
+				loc := mcp.ListText(*c.Location)
+				item.Location = &loc
+			}
+			if m := c.PrimaryMethod; m != nil {
+				item.PrimaryMethod = &contactMethod{
+					ID:        m.ID,
+					Type:      m.Type,
+					Value:     mcp.ListText(m.Value),
+					IsPrimary: m.IsPrimary,
+				}
+			}
+			for i := range c.Matches {
+				m := &c.Matches[i]
+				fm := factMatch{
+					Predicate: m.PredicateKey,
+					ValidFrom: day(m.ValidFrom),
+					ValidTo:   day(m.ValidTo),
+				}
+				switch {
+				case m.ObjectNodeID != nil:
+					label := mcp.ListText(m.ObjectLabel)
+					fm.ObjectLabel = &label
+					fm.ObjectContactID = m.ObjectContactID
+				case m.ValueText != nil:
+					fm.Value = mcp.ListText(*m.ValueText)
+				case m.ValueNum != nil:
+					fm.Value = *m.ValueNum
+				case m.ValueBool != nil:
+					fm.Value = *m.ValueBool
+				case m.ValueDate != nil:
+					fm.Value = *day(m.ValueDate)
+				}
+				item.Matches = append(item.Matches, fm)
+			}
+			out.Items = append(out.Items, item)
+		}
+		return out, nil
+	}
+}
+
 type listProposalsInput struct {
 	mcp.Call
 	mcp.PageInput

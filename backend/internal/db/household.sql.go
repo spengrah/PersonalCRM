@@ -679,23 +679,58 @@ func (q *Queries) LockLiveContact(ctx context.Context, id uuid.UUID) (*LockLiveC
 	return &i, err
 }
 
-const MarkAllHolidayCardsSent = `-- name: MarkAllHolidayCardsSent :execrows
-INSERT INTO holiday_card (household_id, year, sent)
-SELECT e.household_id, e.year, TRUE
-FROM holiday_card_effective e
-JOIN household h ON h.id = e.household_id
-WHERE e.year = $1 AND e.sending AND h.has_address AND NOT e.sent
-ON CONFLICT (household_id, year) DO UPDATE SET sent = TRUE, updated_at = NOW()
+const MarkAllHolidayCardsSent = `-- name: MarkAllHolidayCardsSent :many
+WITH targets AS (
+    SELECT
+        e.household_id,
+        h.envelope_name,
+        (hc.household_id IS NULL)::boolean AS card_created
+    FROM holiday_card_effective e
+    JOIN household h ON h.id = e.household_id
+    LEFT JOIN holiday_card hc ON hc.household_id = e.household_id AND hc.year = e.year
+    WHERE e.year = $1 AND e.sending AND h.has_address AND NOT e.sent
+),
+upserted AS (
+    INSERT INTO holiday_card (household_id, year, sent)
+    SELECT household_id, $1, TRUE
+    FROM targets
+    ON CONFLICT (household_id, year) DO UPDATE SET sent = TRUE, updated_at = NOW()
+    RETURNING household_id
+)
+SELECT t.household_id, t.envelope_name, t.card_created
+FROM targets t
+JOIN upserted u ON u.household_id = t.household_id
+ORDER BY lower(t.envelope_name), t.household_id
 `
 
+type MarkAllHolidayCardsSentRow struct {
+	HouseholdID  uuid.UUID `json:"household_id"`
+	EnvelopeName string    `json:"envelope_name"`
+	CardCreated  bool      `json:"card_created"`
+}
+
 // Marks I sent on every household that is Sending for the year, has an
-// address and is not yet marked. It records no Sending choice.
-func (q *Queries) MarkAllHolidayCardsSent(ctx context.Context, year int32) (int64, error) {
-	result, err := q.db.Exec(ctx, MarkAllHolidayCardsSent, year)
+// address and is not yet marked, returning each changed household and
+// whether its card row for the year was newly inserted. It records no
+// Sending choice.
+func (q *Queries) MarkAllHolidayCardsSent(ctx context.Context, year int32) ([]*MarkAllHolidayCardsSentRow, error) {
+	rows, err := q.db.Query(ctx, MarkAllHolidayCardsSent, year)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []*MarkAllHolidayCardsSentRow{}
+	for rows.Next() {
+		var i MarkAllHolidayCardsSentRow
+		if err := rows.Scan(&i.HouseholdID, &i.EnvelopeName, &i.CardCreated); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const PatchHolidayCard = `-- name: PatchHolidayCard :exec
@@ -826,12 +861,13 @@ LEFT JOIN live_contact c ON c.id = m.contact_id
 WHERE h.envelope_name ILIKE '%' || $1::text || '%'
    OR c.full_name ILIKE '%' || $1::text || '%'
 ORDER BY sort_key, h.id
-LIMIT $2
+LIMIT $3 OFFSET $2
 `
 
 type SearchHouseholdsParams struct {
-	Term     string `json:"term"`
-	RowLimit int32  `json:"row_limit"`
+	Term      string `json:"term"`
+	RowOffset int32  `json:"row_offset"`
+	RowLimit  int32  `json:"row_limit"`
 }
 
 type SearchHouseholdsRow struct {
@@ -843,9 +879,9 @@ type SearchHouseholdsRow struct {
 }
 
 // Households whose envelope name or a live member's name contains the term,
-// with the city and state the contact page's join search shows.
+// ordered deterministically by envelope name then id, paged by limit and offset.
 func (q *Queries) SearchHouseholds(ctx context.Context, arg SearchHouseholdsParams) ([]*SearchHouseholdsRow, error) {
-	rows, err := q.db.Query(ctx, SearchHouseholds, arg.Term, arg.RowLimit)
+	rows, err := q.db.Query(ctx, SearchHouseholds, arg.Term, arg.RowOffset, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

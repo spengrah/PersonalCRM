@@ -168,9 +168,10 @@ func KnowledgeToolDeps(t *testing.T, h *synthetic.Harness) mcpknowledge.Knowledg
 	database := h.Database()
 	assert := AssertService(t, h)
 	contacts := repository.NewIdentityRepository(database.Queries)
+	predicates := repository.NewPredicateRepository(database.Queries)
 	return mcpknowledge.KnowledgeToolDeps{
-		Facts:     mcpknowledge.NewFacts(assert, repository.NewPredicateRepository(database.Queries), contacts),
-		Knowledge: mcpknowledge.NewKnowledge(database, assert, repository.NewKnowledgeToolRepository(database.Queries), contacts),
+		Facts:     mcpknowledge.NewFacts(assert, predicates, contacts),
+		Knowledge: mcpknowledge.NewKnowledge(database, assert, repository.NewKnowledgeToolRepository(database.Queries), predicates, contacts),
 	}
 }
 
@@ -255,6 +256,26 @@ func InteractionContentService(h *synthetic.Harness) *service.InteractionContent
 	)
 }
 
+// SuggestionService is the production import-candidate suggestion service on
+// the harness's database.
+func SuggestionService(h *synthetic.Harness) *service.SuggestionService {
+	database := h.Database()
+	q := database.Queries
+	contactMethodRepo := repository.NewContactMethodRepository(q)
+	enrichmentRepo := repository.NewEnrichmentRepository(q)
+	enrichmentService := service.NewEnrichmentService(
+		database, h.ContactRepo(), contactMethodRepo, enrichmentRepo, nil, nil, nil, nil, nil,
+	)
+	return service.NewSuggestionService(
+		repository.NewExternalContactRepository(q),
+		h.ContactRepo(),
+		contactMethodRepo,
+		enrichmentService,
+		service.NewImportMatchService(h.ContactRepo()),
+		database,
+	)
+}
+
 // ToolDeps is every registration group's dependencies on the harness's
 // database, as crm-api builds them in cutover mode, with calls holding the
 // agents and the call log.
@@ -273,6 +294,7 @@ func ToolDeps(t *testing.T, h *synthetic.Harness, calls *repository.MCPRepositor
 			Content:  InteractionContentService(h),
 			Log:      h.ManualInteractionHandler(),
 		},
+		Suggestions: SuggestionService(h),
 		Knowledge:   KnowledgeToolDeps(t, h),
 		Research:    ResearchToolDeps(t, h),
 		Corrections: h.InteractionCorrectionService(),

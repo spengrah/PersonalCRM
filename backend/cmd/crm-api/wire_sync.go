@@ -59,7 +59,6 @@ func buildExternalSync(
 	pubBus *events.Bus,
 ) syncStack {
 	contactRepo := core.Contact
-	contactMethodRepo := core.ContactMethod
 	contactTaskRepo := core.ContactTask
 	rematchService := graph.RematchService
 	commsMessageRepo := messaging.CommsMessageRepo
@@ -204,16 +203,8 @@ func buildExternalSync(
 
 	// Suggestion service composes the method-suggestion group with the
 	// confidence-ranked candidate list and runs resolve/dismiss. Shared
-	// by the import handler (its candidate sort) and the suggestion
-	// handler (the new People-tab surface).
-	suggestionService := service.NewSuggestionService(
-		externalContactRepo,
-		contactRepo,
-		contactMethodRepo,
-		enrichmentService,
-		importMatchService,
-		database,
-	)
+	// by the import handler, suggestion handler, and MCP import-queue tool.
+	suggestionService := domain.SuggestionService
 	stack.SuggestionHandler = handlers.NewSuggestionHandler(suggestionService)
 
 	// Initialize import handler
