@@ -16,12 +16,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// MaxCandidatesForSorting is the maximum number of candidates to fetch for sorting.
-// We fetch all candidates (up to this limit) to enable global sorting by confidence
-// score across all pages. This is necessary because confidence scores are calculated
-// in-memory and cannot be sorted at the database level.
-// This matches the limit used in the contacts list endpoint.
-const MaxCandidatesForSorting = 10000
+// MaxCandidatesForSorting aliases service.MaxCandidatesForSorting so every
+// import-queue surface shares one global sort bound.
+const MaxCandidatesForSorting = service.MaxCandidatesForSorting
 
 // ImportHandler handles import candidate HTTP requests
 // PostImportHook is called after a chat-source candidate is imported or linked,

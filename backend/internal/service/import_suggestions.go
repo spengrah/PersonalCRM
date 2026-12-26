@@ -16,6 +16,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// MaxCandidatesForSorting is the maximum number of candidates fetched for
+// global confidence sorting across pages. Confidence scores are computed
+// in-memory and cannot be sorted at the database level.
+const MaxCandidatesForSorting = 10000
+
 // Sentinel errors the resolve/dismiss flow returns so the handler can map
 // them to the right HTTP status without re-deriving the cause.
 var (

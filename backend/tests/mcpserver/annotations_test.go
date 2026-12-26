@@ -22,14 +22,14 @@ const (
 // read tool is read-only, a tool that only adds is not destructive, and a
 // tool that can overwrite a stored value, and batch, is destructive.
 var wantAnnotations = map[string]annotation{
-	"search_contacts":   readOnly,
-	"get_contact":       readOnly,
-	"list_calls":        readOnly,
-	"get_call":          readOnly,
-	"list_facts":        readOnly,
-	"list_proposals":    readOnly,
-	"list_notes":        readOnly,
-	"get_note":          readOnly,
+	"search_contacts":        readOnly,
+	"get_contact":            readOnly,
+	"list_calls":             readOnly,
+	"get_call":               readOnly,
+	"list_facts":             readOnly,
+	"list_proposals":         readOnly,
+	"list_notes":             readOnly,
+	"get_note":               readOnly,
 	"list_interactions":      readOnly,
 	"get_holiday_cards":      readOnly,
 	"list_import_candidates": readOnly,

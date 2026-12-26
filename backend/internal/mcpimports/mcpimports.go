@@ -14,10 +14,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// maxCandidatesForSorting matches the import queue's global sort bound so
-// confidence ranking matches GET /api/v1/imports/candidates.
-const maxCandidatesForSorting = 10000
-
 // ImportTools is the import queue tools' registration group. It panics when
 // suggestions is nil.
 func ImportTools(suggestions *service.SuggestionService) []mcp.Tool {
@@ -74,7 +70,7 @@ func listImportCandidates(suggestions *service.SuggestionService) func(context.C
 			}
 		}
 
-		sorted, err := suggestions.BuildSortedCandidates(ctx, in.Source, maxCandidatesForSorting, in.IncludeUnresolvedTelegram)
+		sorted, err := suggestions.BuildSortedCandidates(ctx, in.Source, service.MaxCandidatesForSorting, in.IncludeUnresolvedTelegram)
 		if err != nil {
 			return mcp.Page[importCandidate]{}, err
 		}

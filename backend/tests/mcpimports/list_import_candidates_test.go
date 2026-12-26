@@ -14,6 +14,7 @@ import (
 	"personal-crm/backend/internal/mcp"
 	"personal-crm/backend/internal/mcpimports"
 	"personal-crm/backend/internal/repository"
+	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic"
 	"personal-crm/backend/internal/synthetic/factory"
 	"personal-crm/backend/tests/mcptest"
@@ -72,23 +73,39 @@ func TestListImportCandidatesSortingAndFields(t *testing.T) {
 	t.Parallel()
 	h, srv, extRepo := newServer(t)
 
-	// Seed a CRM contact so a matching candidate gets a suggested match.
-	existing, _, err := h.ContactService().CreateContact(t.Context(), repository.CreateContactRequest{
-		FullName: "Ada Lovelace",
+	// Seed two CRM contacts so candidates get distinct suggested-match confidences.
+	// existingHigh has a matching email method in addition to an exact name match,
+	// so its candidate gets strictly higher confidence than existingLow's name-only
+	// match — even though "Zelda Lovelace" sorts after "Ada Hopper" alphabetically.
+	existingHigh, _, err := h.ContactService().CreateContact(t.Context(), repository.CreateContactRequest{
+		FullName: "Zelda Lovelace",
+	}, []service.ContactMethodInput{{Type: "email", Value: "zelda@example.test", IsPrimary: true}})
+	require.NoError(t, err)
+	existingLow, _, err := h.ContactService().CreateContact(t.Context(), repository.CreateContactRequest{
+		FullName: "Ada Hopper",
 	}, nil)
 	require.NoError(t, err)
 
-	// Matched candidate (highest confidence -> sorts first).
-	matched, err := extRepo.Upsert(t.Context(), repository.UpsertExternalContactRequest{
+	// Lower-confidence match (name only, no overlapping method) — must sort
+	// after matchedHigh despite sorting earlier alphabetically.
+	matchedLow, err := extRepo.Upsert(t.Context(), repository.UpsertExternalContactRequest{
+		Source:      "gcontacts",
+		SourceID:    "gc-ada-hopper",
+		DisplayName: ptr("Ada Hopper"),
+	})
+	require.NoError(t, err)
+
+	// Higher-confidence match (exact name + matching email -> sorts first).
+	matchedHigh, err := extRepo.Upsert(t.Context(), repository.UpsertExternalContactRequest{
 		Source:       "gcontacts",
-		SourceID:     "gc-ada",
+		SourceID:     "gc-zelda",
 		AccountID:    ptr("acct-1"),
-		DisplayName:  ptr("Ada Lovelace"),
-		FirstName:    ptr("Ada"),
+		DisplayName:  ptr("Zelda Lovelace"),
+		FirstName:    ptr("Zelda"),
 		LastName:     ptr("Lovelace"),
 		Organization: ptr("Analytical Engines"),
 		JobTitle:     ptr("Mathematician"),
-		Emails:       []repository.EmailEntry{{Value: "ada@example.test"}},
+		Emails:       []repository.EmailEntry{{Value: "zelda@example.test"}},
 		Phones:       []repository.PhoneEntry{{Value: "+15550001111"}},
 		Addresses:    []repository.AddressEntry{{Formatted: "10 Engine Way, London"}},
 		Metadata:     map[string]any{"note": "imported from address book"},
@@ -143,34 +160,40 @@ func TestListImportCandidatesSortingAndFields(t *testing.T) {
 	t.Run("confidence-sorted with identifying fields and unnamed WhatsApp candidates", func(t *testing.T) {
 		// spec: MCP-063.confidence-sorted
 		page := listCandidates(t, reader, `{"intent":"identify import candidates","limit":25}`)
-		require.Len(t, page.Items, 5)
+		require.Len(t, page.Items, 6)
 
 		gotIDs := make([]uuid.UUID, 0, len(page.Items))
 		for _, item := range page.Items {
 			gotIDs = append(gotIDs, item.ID)
 		}
-		assert.Equal(t, []uuid.UUID{matched.ID, namedA.ID, namedZ.ID, unnamedIDs[0], unnamedIDs[1]}, gotIDs)
+		assert.Equal(t, []uuid.UUID{matchedHigh.ID, matchedLow.ID, namedA.ID, namedZ.ID, unnamedIDs[0], unnamedIDs[1]}, gotIDs)
 
 		first := page.Items[0]
 		assert.Equal(t, "gcontacts", first.Source)
 		assert.Equal(t, &mcp.Text{Text: "acct-1"}, first.AccountID)
-		assert.Equal(t, &mcp.Text{Text: "Ada Lovelace"}, first.DisplayName)
-		assert.Equal(t, &mcp.Text{Text: "Ada"}, first.FirstName)
+		assert.Equal(t, &mcp.Text{Text: "Zelda Lovelace"}, first.DisplayName)
+		assert.Equal(t, &mcp.Text{Text: "Zelda"}, first.FirstName)
 		assert.Equal(t, &mcp.Text{Text: "Lovelace"}, first.LastName)
 		assert.Equal(t, &mcp.Text{Text: "Analytical Engines"}, first.Organization)
 		assert.Equal(t, &mcp.Text{Text: "Mathematician"}, first.JobTitle)
-		assert.Equal(t, []mcp.Text{{Text: "ada@example.test"}}, first.Emails)
+		assert.Equal(t, []mcp.Text{{Text: "zelda@example.test"}}, first.Emails)
 		assert.Equal(t, []mcp.Text{{Text: "+15550001111"}}, first.Phones)
 		assert.Equal(t, []mcp.Text{{Text: "10 Engine Way, London"}}, first.Addresses)
 		require.NotNil(t, first.Metadata)
 		assert.JSONEq(t, `{"note":"imported from address book"}`, first.Metadata.Text)
 		require.NotNil(t, first.SuggestedMatch)
-		assert.Equal(t, existing.ID.String(), first.SuggestedMatch.ContactID)
-		assert.Equal(t, mcp.Text{Text: "Ada Lovelace"}, first.SuggestedMatch.ContactName)
+		assert.Equal(t, existingHigh.ID.String(), first.SuggestedMatch.ContactID)
+		assert.Equal(t, mcp.Text{Text: "Zelda Lovelace"}, first.SuggestedMatch.ContactName)
 		assert.Greater(t, first.SuggestedMatch.Confidence, 0.0)
 
+		second := page.Items[1]
+		require.NotNil(t, second.SuggestedMatch)
+		assert.Equal(t, existingLow.ID.String(), second.SuggestedMatch.ContactID)
+		assert.Equal(t, mcp.Text{Text: "Ada Hopper"}, second.SuggestedMatch.ContactName)
+		assert.Greater(t, first.SuggestedMatch.Confidence, second.SuggestedMatch.Confidence, "higher-confidence match sorts before lower-confidence match")
+
 		// Unnamed WhatsApp candidates carry their phone numbers and nil display_name.
-		for _, item := range page.Items[3:] {
+		for _, item := range page.Items[4:] {
 			assert.Equal(t, "whatsapp", item.Source)
 			assert.Nil(t, item.DisplayName)
 			require.Len(t, item.Phones, 1)
