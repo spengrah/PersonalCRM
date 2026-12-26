@@ -12,6 +12,121 @@ import (
 	"github.com/google/uuid"
 )
 
+const FindContactsByFact = `-- name: FindContactsByFact :many
+SELECT c.id, c.full_name, c.location,
+       pm.id AS primary_method_id,
+       pm.type AS primary_method_type,
+       pm.value AS primary_method_value,
+       pm.is_primary AS primary_method_is_primary
+FROM live_contact c
+JOIN node cn ON cn.id = c.id AND cn.deleted_at IS NULL
+LEFT JOIN contact_method pm ON pm.contact_id = c.id AND pm.is_primary = TRUE
+WHERE EXISTS (
+    SELECT 1
+    FROM assertion a
+    JOIN predicate p ON p.key = a.predicate_key
+    LEFT JOIN node ob ON ob.id = CASE
+        WHEN a.subject_node_id = c.id THEN a.object_node_id
+        ELSE a.subject_node_id
+    END
+    LEFT JOIN entity e ON e.node_id = ob.id
+    LEFT JOIN live_contact oc ON oc.id = ob.id
+    WHERE a.status = 'accepted'
+      AND p.status = 'curated'
+      AND p.subject_type = 'person'
+      AND NOT p.correction
+      AND NOT p.judgment
+      AND (a.valid_from IS NULL OR a.valid_from <= $1)
+      AND (a.valid_to IS NULL OR a.valid_to > $1)
+      AND (
+          a.subject_node_id = c.id
+          OR (a.object_node_id = c.id AND (p.symmetric OR p.inverse_predicate IS NOT NULL))
+      )
+      AND (
+          $2::text IS NULL
+          OR (CASE
+                  WHEN a.subject_node_id = c.id THEN a.predicate_key
+                  ELSE COALESCE(p.inverse_predicate, a.predicate_key)
+              END) = $2::text
+      )
+      AND (
+          (a.object_node_id IS NULL AND (
+              (a.value_text IS NOT NULL AND a.value_text ILIKE $3::text ESCAPE '\')
+              OR (a.value_date IS NOT NULL AND to_char(a.value_date, 'YYYY-MM-DD') ILIKE $3::text ESCAPE '\')
+          ))
+          OR (a.object_node_id IS NOT NULL AND ob.id IS NOT NULL AND ob.deleted_at IS NULL AND (
+              (ob.type = 'person' AND oc.id IS NOT NULL AND oc.full_name ILIKE $3::text ESCAPE '\')
+              OR (ob.type <> 'person' AND (
+                  ob.canonical_label ILIKE $3::text ESCAPE '\'
+                  OR (e.normalized_name IS NOT NULL AND e.normalized_name ILIKE $3::text ESCAPE '\')
+              ))
+          ))
+      )
+)
+ORDER BY LOWER(c.full_name) ASC, c.full_name ASC, c.id ASC
+LIMIT $5 OFFSET $4
+`
+
+type FindContactsByFactParams struct {
+	Now       *time.Time `json:"now"`
+	Predicate *string    `json:"predicate"`
+	Pattern   string     `json:"pattern"`
+	RowOffset int32      `json:"row_offset"`
+	RowLimit  int32      `json:"row_limit"`
+}
+
+type FindContactsByFactRow struct {
+	ID                     uuid.UUID  `json:"id"`
+	FullName               string     `json:"full_name"`
+	Location               *string    `json:"location"`
+	PrimaryMethodID        *uuid.UUID `json:"primary_method_id"`
+	PrimaryMethodType      *string    `json:"primary_method_type"`
+	PrimaryMethodValue     *string    `json:"primary_method_value"`
+	PrimaryMethodIsPrimary *bool      `json:"primary_method_is_primary"`
+}
+
+// Live contacts holding at least one current accepted assertion whose value,
+// entity label/normalized name, or other contact's name matches pattern
+// (case-insensitive substring, ESCAPE '\'), optionally restricted to one
+// predicate key (checked from the contact's side, so symmetric and
+// inverse-paired person edges match under their presented predicate). Never
+// reads judgment, correction, non-curated, proposed, superseded, retracted, or
+// expired assertions, and never exposes soft-deleted contacts or deleted nodes
+// (MCP-031, KNW-019).
+func (q *Queries) FindContactsByFact(ctx context.Context, arg FindContactsByFactParams) ([]*FindContactsByFactRow, error) {
+	rows, err := q.db.Query(ctx, FindContactsByFact,
+		arg.Now,
+		arg.Predicate,
+		arg.Pattern,
+		arg.RowOffset,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*FindContactsByFactRow{}
+	for rows.Next() {
+		var i FindContactsByFactRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FullName,
+			&i.Location,
+			&i.PrimaryMethodID,
+			&i.PrimaryMethodType,
+			&i.PrimaryMethodValue,
+			&i.PrimaryMethodIsPrimary,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ListAssertionCallNotes = `-- name: ListAssertionCallNotes :many
 SELECT n.id, n.body, n.created_at
 FROM note n
@@ -286,6 +401,134 @@ func (q *Queries) ListContactProposals(ctx context.Context, arg ListContactPropo
 			&i.Symmetric,
 			&i.InversePredicate,
 			&i.SideID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ListMatchingContactFacts = `-- name: ListMatchingContactFacts :many
+SELECT c.id AS contact_id,
+       a.id,
+       (CASE
+            WHEN a.subject_node_id = c.id THEN a.predicate_key
+            ELSE COALESCE(p.inverse_predicate, a.predicate_key)
+        END)::text AS predicate_key,
+       a.object_node_id,
+       a.value_text, a.value_num, a.value_date, a.value_bool,
+       COALESCE(CASE
+            WHEN a.object_node_id IS NULL THEN ''
+            WHEN ob.type = 'person' THEN oc.full_name
+            ELSE ob.canonical_label
+        END, '')::text AS object_label,
+       oc.id AS object_contact_id,
+       a.valid_from, a.valid_to, a.created_at
+FROM live_contact c
+JOIN node cn ON cn.id = c.id AND cn.deleted_at IS NULL
+JOIN assertion a ON (
+    a.subject_node_id = c.id
+    OR a.object_node_id = c.id
+)
+JOIN predicate p ON p.key = a.predicate_key
+LEFT JOIN node ob ON ob.id = CASE
+    WHEN a.subject_node_id = c.id THEN a.object_node_id
+    ELSE a.subject_node_id
+END
+LEFT JOIN entity e ON e.node_id = ob.id
+LEFT JOIN live_contact oc ON oc.id = ob.id
+WHERE c.id = ANY($1::uuid[])
+  AND a.status = 'accepted'
+  AND p.status = 'curated'
+  AND p.subject_type = 'person'
+  AND NOT p.correction
+  AND NOT p.judgment
+  AND (a.valid_from IS NULL OR a.valid_from <= $2)
+  AND (a.valid_to IS NULL OR a.valid_to > $2)
+  AND (
+      a.subject_node_id = c.id
+      OR (a.object_node_id = c.id AND (p.symmetric OR p.inverse_predicate IS NOT NULL))
+  )
+  AND (
+      $3::text IS NULL
+      OR (CASE
+              WHEN a.subject_node_id = c.id THEN a.predicate_key
+              ELSE COALESCE(p.inverse_predicate, a.predicate_key)
+          END) = $3::text
+  )
+  AND (
+      (a.object_node_id IS NULL AND (
+          (a.value_text IS NOT NULL AND a.value_text ILIKE $4::text ESCAPE '\')
+          OR (a.value_date IS NOT NULL AND to_char(a.value_date, 'YYYY-MM-DD') ILIKE $4::text ESCAPE '\')
+      ))
+      OR (a.object_node_id IS NOT NULL AND ob.id IS NOT NULL AND ob.deleted_at IS NULL AND (
+          (ob.type = 'person' AND oc.id IS NOT NULL AND oc.full_name ILIKE $4::text ESCAPE '\')
+          OR (ob.type <> 'person' AND (
+              ob.canonical_label ILIKE $4::text ESCAPE '\'
+              OR (e.normalized_name IS NOT NULL AND e.normalized_name ILIKE $4::text ESCAPE '\')
+          ))
+      ))
+  )
+ORDER BY c.id ASC, predicate_key ASC, a.created_at ASC, a.id ASC
+`
+
+type ListMatchingContactFactsParams struct {
+	ContactIds []uuid.UUID `json:"contact_ids"`
+	Now        *time.Time  `json:"now"`
+	Predicate  *string     `json:"predicate"`
+	Pattern    string      `json:"pattern"`
+}
+
+type ListMatchingContactFactsRow struct {
+	ContactID       uuid.UUID  `json:"contact_id"`
+	ID              uuid.UUID  `json:"id"`
+	PredicateKey    string     `json:"predicate_key"`
+	ObjectNodeID    *uuid.UUID `json:"object_node_id"`
+	ValueText       *string    `json:"value_text"`
+	ValueNum        *float64   `json:"value_num"`
+	ValueDate       *time.Time `json:"value_date"`
+	ValueBool       *bool      `json:"value_bool"`
+	ObjectLabel     string     `json:"object_label"`
+	ObjectContactID *uuid.UUID `json:"object_contact_id"`
+	ValidFrom       *time.Time `json:"valid_from"`
+	ValidTo         *time.Time `json:"valid_to"`
+	CreatedAt       time.Time  `json:"created_at"`
+}
+
+// The current accepted assertions that matched FindContactsByFact for a page
+// of contact_ids, presented from each contact's side in deterministic order.
+func (q *Queries) ListMatchingContactFacts(ctx context.Context, arg ListMatchingContactFactsParams) ([]*ListMatchingContactFactsRow, error) {
+	rows, err := q.db.Query(ctx, ListMatchingContactFacts,
+		arg.ContactIds,
+		arg.Now,
+		arg.Predicate,
+		arg.Pattern,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListMatchingContactFactsRow{}
+	for rows.Next() {
+		var i ListMatchingContactFactsRow
+		if err := rows.Scan(
+			&i.ContactID,
+			&i.ID,
+			&i.PredicateKey,
+			&i.ObjectNodeID,
+			&i.ValueText,
+			&i.ValueNum,
+			&i.ValueDate,
+			&i.ValueBool,
+			&i.ObjectLabel,
+			&i.ObjectContactID,
+			&i.ValidFrom,
+			&i.ValidTo,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -112,3 +112,130 @@ LIMIT sqlc.arg(row_limit);
 INSERT INTO note (contact_id, body, category, source_ref, created_at, updated_at)
 VALUES (sqlc.arg(contact_id), sqlc.arg(body), 'note', sqlc.arg(source_ref), sqlc.arg(created_at), sqlc.arg(created_at))
 RETURNING id;
+
+-- name: FindContactsByFact :many
+-- Live contacts holding at least one current accepted assertion whose value,
+-- entity label/normalized name, or other contact's name matches pattern
+-- (case-insensitive substring, ESCAPE '\'), optionally restricted to one
+-- predicate key (checked from the contact's side, so symmetric and
+-- inverse-paired person edges match under their presented predicate). Never
+-- reads judgment, correction, non-curated, proposed, superseded, retracted, or
+-- expired assertions, and never exposes soft-deleted contacts or deleted nodes
+-- (MCP-031, KNW-019).
+SELECT c.id, c.full_name, c.location,
+       pm.id AS primary_method_id,
+       pm.type AS primary_method_type,
+       pm.value AS primary_method_value,
+       pm.is_primary AS primary_method_is_primary
+FROM live_contact c
+JOIN node cn ON cn.id = c.id AND cn.deleted_at IS NULL
+LEFT JOIN contact_method pm ON pm.contact_id = c.id AND pm.is_primary = TRUE
+WHERE EXISTS (
+    SELECT 1
+    FROM assertion a
+    JOIN predicate p ON p.key = a.predicate_key
+    LEFT JOIN node ob ON ob.id = CASE
+        WHEN a.subject_node_id = c.id THEN a.object_node_id
+        ELSE a.subject_node_id
+    END
+    LEFT JOIN entity e ON e.node_id = ob.id
+    LEFT JOIN live_contact oc ON oc.id = ob.id
+    WHERE a.status = 'accepted'
+      AND p.status = 'curated'
+      AND p.subject_type = 'person'
+      AND NOT p.correction
+      AND NOT p.judgment
+      AND (a.valid_from IS NULL OR a.valid_from <= sqlc.arg(now))
+      AND (a.valid_to IS NULL OR a.valid_to > sqlc.arg(now))
+      AND (
+          a.subject_node_id = c.id
+          OR (a.object_node_id = c.id AND (p.symmetric OR p.inverse_predicate IS NOT NULL))
+      )
+      AND (
+          sqlc.narg(predicate)::text IS NULL
+          OR (CASE
+                  WHEN a.subject_node_id = c.id THEN a.predicate_key
+                  ELSE COALESCE(p.inverse_predicate, a.predicate_key)
+              END) = sqlc.narg(predicate)::text
+      )
+      AND (
+          (a.object_node_id IS NULL AND (
+              (a.value_text IS NOT NULL AND a.value_text ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+              OR (a.value_date IS NOT NULL AND to_char(a.value_date, 'YYYY-MM-DD') ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+          ))
+          OR (a.object_node_id IS NOT NULL AND ob.id IS NOT NULL AND ob.deleted_at IS NULL AND (
+              (ob.type = 'person' AND oc.id IS NOT NULL AND oc.full_name ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+              OR (ob.type <> 'person' AND (
+                  ob.canonical_label ILIKE sqlc.arg(pattern)::text ESCAPE '\'
+                  OR (e.normalized_name IS NOT NULL AND e.normalized_name ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+              ))
+          ))
+      )
+)
+ORDER BY LOWER(c.full_name) ASC, c.full_name ASC, c.id ASC
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
+-- name: ListMatchingContactFacts :many
+-- The current accepted assertions that matched FindContactsByFact for a page
+-- of contact_ids, presented from each contact's side in deterministic order.
+SELECT c.id AS contact_id,
+       a.id,
+       (CASE
+            WHEN a.subject_node_id = c.id THEN a.predicate_key
+            ELSE COALESCE(p.inverse_predicate, a.predicate_key)
+        END)::text AS predicate_key,
+       a.object_node_id,
+       a.value_text, a.value_num, a.value_date, a.value_bool,
+       COALESCE(CASE
+            WHEN a.object_node_id IS NULL THEN ''
+            WHEN ob.type = 'person' THEN oc.full_name
+            ELSE ob.canonical_label
+        END, '')::text AS object_label,
+       oc.id AS object_contact_id,
+       a.valid_from, a.valid_to, a.created_at
+FROM live_contact c
+JOIN node cn ON cn.id = c.id AND cn.deleted_at IS NULL
+JOIN assertion a ON (
+    a.subject_node_id = c.id
+    OR a.object_node_id = c.id
+)
+JOIN predicate p ON p.key = a.predicate_key
+LEFT JOIN node ob ON ob.id = CASE
+    WHEN a.subject_node_id = c.id THEN a.object_node_id
+    ELSE a.subject_node_id
+END
+LEFT JOIN entity e ON e.node_id = ob.id
+LEFT JOIN live_contact oc ON oc.id = ob.id
+WHERE c.id = ANY(sqlc.arg(contact_ids)::uuid[])
+  AND a.status = 'accepted'
+  AND p.status = 'curated'
+  AND p.subject_type = 'person'
+  AND NOT p.correction
+  AND NOT p.judgment
+  AND (a.valid_from IS NULL OR a.valid_from <= sqlc.arg(now))
+  AND (a.valid_to IS NULL OR a.valid_to > sqlc.arg(now))
+  AND (
+      a.subject_node_id = c.id
+      OR (a.object_node_id = c.id AND (p.symmetric OR p.inverse_predicate IS NOT NULL))
+  )
+  AND (
+      sqlc.narg(predicate)::text IS NULL
+      OR (CASE
+              WHEN a.subject_node_id = c.id THEN a.predicate_key
+              ELSE COALESCE(p.inverse_predicate, a.predicate_key)
+          END) = sqlc.narg(predicate)::text
+  )
+  AND (
+      (a.object_node_id IS NULL AND (
+          (a.value_text IS NOT NULL AND a.value_text ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+          OR (a.value_date IS NOT NULL AND to_char(a.value_date, 'YYYY-MM-DD') ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+      ))
+      OR (a.object_node_id IS NOT NULL AND ob.id IS NOT NULL AND ob.deleted_at IS NULL AND (
+          (ob.type = 'person' AND oc.id IS NOT NULL AND oc.full_name ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+          OR (ob.type <> 'person' AND (
+              ob.canonical_label ILIKE sqlc.arg(pattern)::text ESCAPE '\'
+              OR (e.normalized_name IS NOT NULL AND e.normalized_name ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+          ))
+      ))
+  )
+ORDER BY c.id ASC, predicate_key ASC, a.created_at ASC, a.id ASC;

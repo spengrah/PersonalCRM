@@ -39,7 +39,7 @@ func buildMCP(database *db.Database, contactService *service.ContactService, han
 			Knowledge: mcpknowledge.KnowledgeToolDeps{
 				Facts: facts,
 				Knowledge: mcpknowledge.NewKnowledge(database, graph.AssertService,
-					repository.NewKnowledgeToolRepository(database.Queries), contacts),
+					repository.NewKnowledgeToolRepository(database.Queries), predicates, contacts),
 			},
 			Research: mcpresearch.ResearchToolDeps{
 				Calls:      calls,

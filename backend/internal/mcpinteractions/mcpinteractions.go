@@ -53,6 +53,9 @@ func InteractionTools(deps InteractionToolDeps) []mcp.Tool {
 		mcp.Read("list_interactions",
 			"List a contact's interactions, newest first: when, direction, and each source that recorded it. Descriptions are left out for message channels ("+messageChannelList+").",
 			mcp.RequiresPermission(mcp.PermissionCRMRead), listInteractions(deps.Contacts, deps.Content)),
+		mcp.Read("list_recent_interactions",
+			"List recent interactions across all live contacts, newest first: when, direction, participants, and each source that recorded it. Optionally filter by type ("+interactionTypeList+") or contact_id. Descriptions and message previews are left out for message channels ("+messageChannelList+").",
+			mcp.RequiresPermission(mcp.PermissionCRMRead), listRecentInteractions(deps.Contacts, deps.Content)),
 		mcp.Write("log_interaction",
 			"Record an interaction with a contact that no synced channel captured, such as a call or a meeting in person. Cadence and follow-up react as when Spencer logs it: inbound and mutual move last contacted forward; outbound moves only last outreach forward; an interaction older than the contact's latest moves nothing back. "+mcp.UnknownDay,
 			mcp.RequiresPermission(mcp.PermissionCRMWrite), false, logInteraction(deps.Log)),
@@ -71,6 +74,16 @@ var messageChannels = []string{
 }
 
 var messageChannelList = strings.Join(messageChannels, ", ")
+
+var interactionTypeKeys = func() []string {
+	keys := make([]string, len(service.InteractionTypes))
+	for i, t := range service.InteractionTypes {
+		keys[i] = string(t.Key)
+	}
+	return keys
+}()
+
+var interactionTypeList = strings.Join(interactionTypeKeys, ", ")
 
 type listInput struct {
 	mcp.Call
@@ -129,15 +142,125 @@ func listInteractions(contacts *service.ContactService, content *service.Interac
 			page.NextCursor = mcp.EncodeOffset(offset + size)
 		}
 		for _, item := range items {
-			out := listedInteraction{OccurredAt: item.OccurredAt, Direction: item.Direction, Sources: make([]sourceRecord, len(item.Members))}
-			for i, m := range item.Members {
-				out.Sources[i] = sourceRecord{Source: m.Source}
-				if m.Description != nil && *m.Description != "" && !slices.Contains(messageChannels, m.Source) {
-					d := mcp.ListText(*m.Description)
-					out.Sources[i].Description = &d
+			page.Items = append(page.Items, listedInteraction{
+				OccurredAt: item.OccurredAt,
+				Direction:  item.Direction,
+				Sources:    toSourceRecords(item.Members),
+			})
+		}
+		return page, nil
+	}
+}
+
+// toSourceRecords maps a timeline item's members to source records, leaving
+// out descriptions for message channels (MCP-012) and truncating kept
+// descriptions to 2,000 characters (MCP-008).
+func toSourceRecords(members []service.TimelineMember) []sourceRecord {
+	out := make([]sourceRecord, len(members))
+	for i, m := range members {
+		out[i] = sourceRecord{Source: m.Source}
+		if m.Description != nil && *m.Description != "" && !slices.Contains(messageChannels, m.Source) {
+			d := mcp.ListText(*m.Description)
+			out[i].Description = &d
+		}
+	}
+	return out
+}
+
+type listRecentInput struct {
+	mcp.Call
+	mcp.PageInput
+	Type      *string    `json:"type,omitempty" jsonschema:"Optional interaction type filter: message, email, event, call, or other."`
+	ContactID *uuid.UUID `json:"contact_id,omitempty" jsonschema:"Optional contact id, from search_contacts, to list only interactions involving that contact."`
+}
+
+// interactionParticipant is one live participant contact of a recent interaction.
+type interactionParticipant struct {
+	ContactID uuid.UUID `json:"contact_id"`
+	FullName  mcp.Text  `json:"full_name"`
+}
+
+// recentInteraction is one list_recent_interactions item: one interaction
+// across live contacts, with its participants and each source that recorded
+// it. Message-channel descriptions and message previews are never included
+// (MCP-012).
+type recentInteraction struct {
+	OccurredAt   time.Time                `json:"occurred_at"`
+	Direction    string                   `json:"direction"`
+	Participants []interactionParticipant `json:"participants"`
+	Sources      []sourceRecord           `json:"sources"`
+}
+
+func listRecentInteractions(contacts *service.ContactService, content *service.InteractionContentService) func(context.Context, mcp.ReadEnv, listRecentInput) (mcp.Page[recentInteraction], error) {
+	return func(ctx context.Context, _ mcp.ReadEnv, in listRecentInput) (mcp.Page[recentInteraction], error) {
+		offset := 0
+		if in.Cursor != "" {
+			var err error
+			// best-effort: the decode error says nothing the agent can act on; the tool error tells it what to pass.
+			if offset, err = mcp.DecodeOffset(in.Cursor); err != nil {
+				return mcp.Page[recentInteraction]{}, &mcp.ToolError{
+					Code:    "invalid_cursor",
+					Message: "cursor is not a next_cursor from list_recent_interactions. Pass one unchanged with the same filters, or omit cursor for the first page.",
 				}
 			}
-			page.Items = append(page.Items, out)
+		}
+		size := in.Size()
+		filter := service.InteractionsFilter{
+			ContactID: in.ContactID,
+			Limit:     int32(size + 1),
+			Offset:    int32(offset),
+		}
+		if in.Type != nil {
+			if !slices.Contains(interactionTypeKeys, *in.Type) {
+				return mcp.Page[recentInteraction]{}, &mcp.ToolError{
+					Code:    "invalid_type",
+					Message: "type must be one of " + interactionTypeList + ", or omitted for all types.",
+				}
+			}
+			typ := service.InteractionType(*in.Type)
+			filter.Type = &typ
+		}
+		// Missed calls are left out before paging: they record no interaction
+		// (IXN-025). The total ListInteractions counts is not returned: no tool
+		// returns totals across the CRM (MCP-008).
+		idx, err := content.IndexInteractionsWithoutMissedCalls(ctx)
+		if err != nil {
+			return mcp.Page[recentInteraction]{}, err
+		}
+		rows, err := content.ListInteractions(ctx, idx, filter)
+		if err != nil {
+			return mcp.Page[recentInteraction]{}, err
+		}
+		// When a contact_id filter was given, check liveness after reading so a
+		// contact deleted before the read is refused rather than shown.
+		if in.ContactID != nil {
+			if _, err := contacts.GetContact(ctx, *in.ContactID); errors.Is(err, db.ErrNotFound) {
+				return mcp.Page[recentInteraction]{}, mcpcontacts.ErrContactNotFound
+			} else if err != nil {
+				return mcp.Page[recentInteraction]{}, err
+			}
+		}
+		items := rows.Rows
+		page := mcp.Page[recentInteraction]{Items: make([]recentInteraction, 0, min(len(items), size))}
+		if len(items) > size {
+			items = items[:size]
+			page.NextCursor = mcp.EncodeOffset(offset + size)
+		}
+		for _, row := range items {
+			participants := make([]interactionParticipant, len(row.Participants))
+			for i, p := range row.Participants {
+				participants[i] = interactionParticipant{
+					ContactID: p.ContactID,
+					FullName:  mcp.ListText(p.Name),
+				}
+			}
+			// row.Preview is never returned: message bodies are outside crm:read (MCP-012).
+			page.Items = append(page.Items, recentInteraction{
+				OccurredAt:   row.OccurredAt,
+				Direction:    row.Direction,
+				Participants: participants,
+				Sources:      toSourceRecords(row.Members),
+			})
 		}
 		return page, nil
 	}
