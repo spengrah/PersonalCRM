@@ -112,7 +112,18 @@ type candidateRow struct {
 // contact's effective participations, merged into one row per interaction,
 // and every missed call of a contact.
 func (s *InteractionContentService) IndexInteractions(ctx context.Context) (*InteractionIndex, error) {
-	candidates, err := s.candidateRows(ctx)
+	candidates, err := s.candidateRows(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	return &InteractionIndex{candidates: candidates}, nil
+}
+
+// IndexInteractionsWithoutMissedCalls is IndexInteractions without missed
+// calls, which record no interaction (IXN-025): its pages hold only effective
+// participations across live contacts.
+func (s *InteractionContentService) IndexInteractionsWithoutMissedCalls(ctx context.Context) (*InteractionIndex, error) {
+	candidates, err := s.candidateRows(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +174,7 @@ func keepRow(row InteractionRow, f InteractionsFilter) bool {
 // message bursts holding copies of the same group message. Every missed call
 // of a live contact is a row of its own. The three whole-history reads are
 // independent, so they run concurrently on the pool.
-func (s *InteractionContentService) candidateRows(ctx context.Context) ([]candidateRow, error) {
+func (s *InteractionContentService) candidateRows(ctx context.Context, missedCalls bool) ([]candidateRow, error) {
 	var (
 		participations                     []repository.EffectiveParticipation
 		calls                              []repository.PhoneCall
@@ -171,7 +182,9 @@ func (s *InteractionContentService) candidateRows(ctx context.Context) ([]candid
 		participationErr, callErr, copyErr error
 		wg                                 sync.WaitGroup
 	)
-	wg.Go(func() { calls, callErr = s.phoneCalls.ListMissedCalls(ctx, repository.MissedCallFilter{}) })
+	if missedCalls {
+		wg.Go(func() { calls, callErr = s.phoneCalls.ListMissedCalls(ctx, repository.MissedCallFilter{}) })
+	}
 	wg.Go(func() { copies, copyErr = s.interactions.ListGroupChatMessageCopies(ctx) })
 	participations, participationErr = s.interactions.ListAllEffectiveParticipation(ctx)
 	wg.Wait()

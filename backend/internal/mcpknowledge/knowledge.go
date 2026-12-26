@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"personal-crm/backend/internal/db"
@@ -25,19 +26,20 @@ const maxCallNotes = 3
 // live nodes, so no caller can leave a visibility check out (KNW-019, spec
 // "Contact references").
 type Knowledge struct {
-	database *db.Database
-	assert   *service.AssertService
-	reads    *repository.KnowledgeToolRepository
-	contacts *repository.IdentityRepository
+	database   *db.Database
+	assert     *service.AssertService
+	reads      *repository.KnowledgeToolRepository
+	predicates *repository.PredicateRepository
+	contacts   *repository.IdentityRepository
 }
 
 // NewKnowledge returns the knowledge tools' operations. It panics when a
 // dependency is nil.
-func NewKnowledge(database *db.Database, assert *service.AssertService, reads *repository.KnowledgeToolRepository, contacts *repository.IdentityRepository) *Knowledge {
-	if database == nil || assert == nil || reads == nil || contacts == nil {
-		panic("mcpknowledge: NewKnowledge needs the database, the assert service, and the knowledge tool and identity repositories")
+func NewKnowledge(database *db.Database, assert *service.AssertService, reads *repository.KnowledgeToolRepository, predicates *repository.PredicateRepository, contacts *repository.IdentityRepository) *Knowledge {
+	if database == nil || assert == nil || reads == nil || predicates == nil || contacts == nil {
+		panic("mcpknowledge: NewKnowledge needs the database, the assert service, and the knowledge tool, predicate and identity repositories")
 	}
-	return &Knowledge{database: database, assert: assert, reads: reads, contacts: contacts}
+	return &Knowledge{database: database, assert: assert, reads: reads, predicates: predicates, contacts: contacts}
 }
 
 // FactPage is one page of a contact's facts, with the labels of the live
@@ -70,6 +72,47 @@ func (k *Knowledge) ListFacts(ctx context.Context, contactID uuid.UUID, now time
 		return FactPage{}, err
 	}
 	return FactPage{Facts: rows, Labels: labels, Next: next}, nil
+}
+
+// FindContactsByFactPage is one page of live contacts matching a fact search.
+type FindContactsByFactPage struct {
+	Contacts []repository.FactMatchedContact
+	HasMore  bool
+}
+
+// FindContactsByFact returns a page of at most size live contacts holding at
+// least one current accepted assertion matching query at now, optionally
+// narrowed to one curated person predicate. A blank query or a predicate an
+// agent may not search is refused as an *mcp.ToolError.
+func (k *Knowledge) FindContactsByFact(ctx context.Context, predicate *string, query string, now time.Time, size, offset int) (FindContactsByFactPage, error) {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return FindContactsByFactPage{}, &mcp.ToolError{
+			Code:    "invalid_query",
+			Message: "query must not be empty. Give a word or phrase to match against facts or entity labels.",
+		}
+	}
+	var predKey *string
+	if predicate != nil {
+		key := strings.TrimSpace(*predicate)
+		p, err := k.predicates.GetPredicate(ctx, key)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return FindContactsByFactPage{}, fmt.Errorf("load predicate: %w", err)
+		}
+		if err != nil || !Offered(p) {
+			return FindContactsByFactPage{}, predicateNotOffered(ctx, k.predicates, key, "search")
+		}
+		predKey = &p.Key
+	}
+	rows, err := k.reads.FindContactsByFact(ctx, predKey, trimmed, now, int32(size+1), int32(offset))
+	if err != nil {
+		return FindContactsByFactPage{}, err
+	}
+	hasMore := len(rows) > size
+	if hasMore {
+		rows = rows[:size]
+	}
+	return FindContactsByFactPage{Contacts: rows, HasMore: hasMore}, nil
 }
 
 // Proposal is a proposed assertion, with the contact it is about, what

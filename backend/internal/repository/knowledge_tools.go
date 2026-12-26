@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"personal-crm/backend/internal/db"
@@ -184,4 +185,112 @@ func (r *KnowledgeToolRepository) TestInsertCallNote(ctx context.Context, contac
 	return r.queries.TestInsertCallNote(ctx, db.TestInsertCallNoteParams{
 		ContactID: contactID, Body: body, SourceRef: &sourceRef, CreatedAt: &createdAt,
 	})
+}
+
+// ContactFactMatch is one current accepted assertion that matched a
+// FindContactsByFact search for a contact, presented from that contact's side.
+type ContactFactMatch struct {
+	ID              uuid.UUID
+	PredicateKey    string
+	ObjectNodeID    *uuid.UUID
+	ObjectLabel     string
+	ObjectContactID *uuid.UUID
+	ValueText       *string
+	ValueNum        *float64
+	ValueDate       *time.Time
+	ValueBool       *bool
+	ValidFrom       *time.Time
+	ValidTo         *time.Time
+}
+
+// FactMatchedContact is one live contact returned by FindContactsByFact,
+// with its primary contact method, derived location, and every matching
+// current accepted assertion.
+type FactMatchedContact struct {
+	ContactID     uuid.UUID
+	FullName      string
+	Location      *string
+	PrimaryMethod *ContactMethod
+	Matches       []ContactFactMatch
+}
+
+// likeEscaper escapes PostgreSQL LIKE/ILIKE metacharacters so user queries
+// match literally inside ILIKE '%...%' ESCAPE '\'.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// FindContactsByFact returns a page of live contacts holding at least one
+// current accepted curated person assertion matching query (case-insensitive
+// substring, LIKE metacharacters escaped), optionally narrowed to predicate,
+// ordered deterministically by LOWER(full_name), full_name, contact_id.
+func (r *KnowledgeToolRepository) FindContactsByFact(ctx context.Context, predicate *string, query string, now time.Time, limit, offset int32) ([]FactMatchedContact, error) {
+	trimmed := strings.TrimSpace(query)
+	pattern := "%" + likeEscaper.Replace(trimmed) + "%"
+	rows, err := r.queries.FindContactsByFact(ctx, db.FindContactsByFactParams{
+		Now:       &now,
+		Predicate: predicate,
+		Pattern:   pattern,
+		RawQuery:  trimmed,
+		RowLimit:  limit,
+		RowOffset: offset,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return []FactMatchedContact{}, nil
+	}
+
+	out := make([]FactMatchedContact, len(rows))
+	ids := make([]uuid.UUID, len(rows))
+	byID := make(map[uuid.UUID]int, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+		byID[row.ID] = i
+		item := FactMatchedContact{
+			ContactID: row.ID,
+			FullName:  row.FullName,
+			Location:  row.Location,
+		}
+		if row.PrimaryMethodID != nil && row.PrimaryMethodType != nil && row.PrimaryMethodValue != nil && row.PrimaryMethodIsPrimary != nil {
+			item.PrimaryMethod = &ContactMethod{
+				ID:        *row.PrimaryMethodID,
+				ContactID: row.ID,
+				Type:      *row.PrimaryMethodType,
+				Value:     *row.PrimaryMethodValue,
+				IsPrimary: *row.PrimaryMethodIsPrimary,
+			}
+		}
+		out[i] = item
+	}
+
+	matchRows, err := r.queries.ListMatchingContactFacts(ctx, db.ListMatchingContactFactsParams{
+		ContactIds: ids,
+		Now:        &now,
+		Predicate:  predicate,
+		Pattern:    pattern,
+		RawQuery:   trimmed,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range matchRows {
+		idx, ok := byID[m.ContactID]
+		if !ok {
+			continue
+		}
+		out[idx].Matches = append(out[idx].Matches, ContactFactMatch{
+			ID:              m.ID,
+			PredicateKey:    m.PredicateKey,
+			ObjectNodeID:    m.ObjectNodeID,
+			ObjectLabel:     m.ObjectLabel,
+			ObjectContactID: m.ObjectContactID,
+			ValueText:       m.ValueText,
+			ValueNum:        m.ValueNum,
+			ValueDate:       utcPtr(m.ValueDate),
+			ValueBool:       m.ValueBool,
+			ValidFrom:       utcPtr(m.ValidFrom),
+			ValidTo:         utcPtr(m.ValidTo),
+		})
+	}
+	return out, nil
 }

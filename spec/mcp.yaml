@@ -156,6 +156,24 @@ behaviors:
         text: proposed assertions and provenance quotes are never included
     provenance: [MCP server design (2026-12-13)]
 
+  - id: MCP-057
+    title: Contacts are found by current accepted facts and relationships
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls find_contacts_by_fact with a non-empty query and an optional predicate
+    then:
+      - key: matches-current-accepted
+        text: returns live contacts holding a current accepted curated person fact or edge whose text, date, or numeric value, boolean value ("true" or "false" case-insensitively), entity label or normalized name, or related live contact name matches query case-insensitively with LIKE metacharacters escaped, narrowed to predicate when given
+      - key: grouped-no-duplicates
+        text: each matching contact appears at most once across paginated results in deterministic name-and-id order, carrying its id, name, primary method, location and every matching fact
+      - key: excludes-non-current-and-deleted
+        text: proposed, superseded, retracted and expired assertions, soft-deleted contacts, deleted nodes and provenance quotes are never returned
+      - key: refuses-invalid-inputs
+        text: a blank query or a predicate outside the offered curated person predicates (judgment, correction and home_address included) is refused as a tool error
+    provenance: [MCP server next scope (2026-12-26), mcpknowledge.Knowledge.FindContactsByFact]
+
   - id: MCP-011
     title: Notes read newest first, the notepad among them
     type: api
@@ -184,6 +202,22 @@ behaviors:
         text: the description is omitted for interactions whose source is telegram, messages, whatsapp, email or gchat, and returned for every other source
     provenance: [MCP server design (2026-12-13)]
     notes: The omission keys on the source channel, never on who wrote the row. Message content is the messages:read category, which no tool serves yet.
+
+  - id: MCP-058
+    title: Recent interactions read across live contacts without message content
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_recent_interactions with optional type and contact_id filters
+    then:
+      - key: cross-contact-newest-first
+        text: returns interactions across all live contacts newest first, excluding missed calls and soft-deleted contacts, each with occurred_at, direction, live participants and sources
+      - key: filters-type-and-contact
+        text: type narrows to message, email, event, call or other and refuses unknown values as a tool error; contact_id narrows to interactions involving that contact and refuses unknown or deleted contacts
+      - key: no-message-content
+        text: descriptions and message-body previews are omitted for interactions from telegram, messages, whatsapp, email and gchat, while descriptions for non-message sources are returned truncated per MCP-008
+    provenance: [MCP server next scope (2026-12-26), mcpinteractions.InteractionTools, InteractionContentService.IndexInteractionsWithoutMissedCalls]
 
   - id: MCP-013
     title: Holiday card state reads per household and year

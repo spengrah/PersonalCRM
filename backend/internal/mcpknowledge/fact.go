@@ -177,6 +177,10 @@ func check(ctx context.Context, predicates *repository.PredicateRepository, in F
 // notOffered refuses a predicate an agent may not assert, naming those it
 // may, as the catalog holds them.
 func notOffered(ctx context.Context, predicates *repository.PredicateRepository, key string) error {
+	return predicateNotOffered(ctx, predicates, key, "assert")
+}
+
+func predicateNotOffered(ctx context.Context, predicates *repository.PredicateRepository, key, verb string) error {
 	curated, err := predicates.ListCurated(ctx)
 	if err != nil {
 		return fmt.Errorf("list predicates: %w", err)
@@ -189,7 +193,7 @@ func notOffered(ctx context.Context, predicates *repository.PredicateRepository,
 	}
 	return &mcp.ToolError{
 		Code:    "predicate_not_offered",
-		Message: fmt.Sprintf("predicate %q is not one an agent may assert. Use one of: %s.", key, strings.Join(keys, ", ")),
+		Message: fmt.Sprintf("predicate %q is not one an agent may %s. Use one of: %s.", key, verb, strings.Join(keys, ", ")),
 	}
 }
 
