@@ -51,8 +51,12 @@ func admits(d mcp.Declaration, set []mcp.Permission) bool {
 var toolPolicy = map[string][]mcp.Permission{
 	"search_contacts":       {mcp.PermissionCRMRead},
 	"get_contact":           {mcp.PermissionCRMRead},
+	"list_contacts":         {mcp.PermissionCRMRead},
+	"list_birthdays":        {mcp.PermissionCRMRead},
 	"create_contact":        {mcp.PermissionCRMWrite},
 	"update_contact":        {mcp.PermissionCRMWrite},
+	"skip_cycle":            {mcp.PermissionCRMWrite},
+	"undo_skip":             {mcp.PermissionCRMWrite},
 	"add_contact_method":    {mcp.PermissionCRMWrite},
 	"update_contact_method": {mcp.PermissionCRMWrite},
 	"batch":                 {mcp.PermissionCRMWrite, mcp.PermissionResearchSubmit},

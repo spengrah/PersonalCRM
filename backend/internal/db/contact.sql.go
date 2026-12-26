@@ -448,6 +448,54 @@ func (q *Queries) GetContact(ctx context.Context, id uuid.UUID) (*Contact, error
 	return &i, err
 }
 
+const GetContactsByIDs = `-- name: GetContactsByIDs :many
+SELECT id, full_name, location, birthday, how_met, cadence, last_contacted, profile_photo, deleted_at, created_at, updated_at, contact_by, last_interaction_at, last_outreach_at, last_response_at, awaiting_reply_until, last_skipped_at, last_skipped_contact_by, last_skip_reason, contact_by_direct_set_at, contact_by_direct_set_value FROM contact
+WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+`
+
+// Batch lookup of live contacts by ID set.
+func (q *Queries) GetContactsByIDs(ctx context.Context, ids []uuid.UUID) ([]*Contact, error) {
+	rows, err := q.db.Query(ctx, GetContactsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*Contact{}
+	for rows.Next() {
+		var i Contact
+		if err := rows.Scan(
+			&i.ID,
+			&i.FullName,
+			&i.Location,
+			&i.Birthday,
+			&i.HowMet,
+			&i.Cadence,
+			&i.LastContacted,
+			&i.ProfilePhoto,
+			&i.DeletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ContactBy,
+			&i.LastInteractionAt,
+			&i.LastOutreachAt,
+			&i.LastResponseAt,
+			&i.AwaitingReplyUntil,
+			&i.LastSkippedAt,
+			&i.LastSkippedContactBy,
+			&i.LastSkipReason,
+			&i.ContactByDirectSetAt,
+			&i.ContactByDirectSetValue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ListContactNamesByIDs = `-- name: ListContactNamesByIDs :many
 SELECT id, full_name
 FROM contact
@@ -711,6 +759,118 @@ func (q *Queries) ListOverdueContacts(ctx context.Context, arg ListOverdueContac
 			&i.LastSkipReason,
 			&i.ContactByDirectSetAt,
 			&i.ContactByDirectSetValue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ListUpcomingBirthdays = `-- name: ListUpcomingBirthdays :many
+WITH bounds AS (
+  SELECT
+    $4::date AS today,
+    EXTRACT(YEAR FROM $4::date)::int AS this_yr,
+    EXTRACT(YEAR FROM $4::date)::int + 1 AS next_yr
+),
+candidates AS (
+  SELECT
+    c.id,
+    c.full_name,
+    c.birthday,
+    b.today,
+    make_date(
+      b.this_yr,
+      EXTRACT(MONTH FROM c.birthday)::int,
+      CASE
+        WHEN EXTRACT(MONTH FROM c.birthday)::int = 2
+         AND EXTRACT(DAY FROM c.birthday)::int = 29
+         AND NOT ((b.this_yr % 4 = 0 AND b.this_yr % 100 <> 0) OR (b.this_yr % 400 = 0))
+        THEN 28
+        ELSE EXTRACT(DAY FROM c.birthday)::int
+      END
+    ) AS bday_this_yr,
+    make_date(
+      b.next_yr,
+      EXTRACT(MONTH FROM c.birthday)::int,
+      CASE
+        WHEN EXTRACT(MONTH FROM c.birthday)::int = 2
+         AND EXTRACT(DAY FROM c.birthday)::int = 29
+         AND NOT ((b.next_yr % 4 = 0 AND b.next_yr % 100 <> 0) OR (b.next_yr % 400 = 0))
+        THEN 28
+        ELSE EXTRACT(DAY FROM c.birthday)::int
+      END
+    ) AS bday_next_yr
+  FROM contact c
+  CROSS JOIN bounds b
+  WHERE c.deleted_at IS NULL
+    AND c.birthday IS NOT NULL
+),
+upcoming AS (
+  SELECT
+    id,
+    full_name,
+    birthday,
+    CASE WHEN bday_this_yr >= today THEN bday_this_yr ELSE bday_next_yr END AS next_birthday,
+    today
+  FROM candidates
+)
+SELECT
+  id,
+  full_name,
+  birthday,
+  next_birthday::date AS next_birthday,
+  (next_birthday - today)::int AS days_until
+FROM upcoming
+WHERE (next_birthday - today) >= 0
+  AND (next_birthday - today) <= $1::int
+ORDER BY days_until ASC, full_name ASC, id ASC
+LIMIT $3 OFFSET $2
+`
+
+type ListUpcomingBirthdaysParams struct {
+	WithinDays int32     `json:"within_days"`
+	PageOffset int32     `json:"page_offset"`
+	PageLimit  int32     `json:"page_limit"`
+	Today      time.Time `json:"today"`
+}
+
+type ListUpcomingBirthdaysRow struct {
+	ID           uuid.UUID  `json:"id"`
+	FullName     string     `json:"full_name"`
+	Birthday     *time.Time `json:"birthday"`
+	NextBirthday time.Time  `json:"next_birthday"`
+	DaysUntil    int32      `json:"days_until"`
+}
+
+// Live contacts whose upcoming birthday falls within [today, today + within_days].
+// Handles calendar year wraparound and Feb 29 birthdays (celebrated on Feb 28 in
+// non-leap years, Feb 29 in leap years). Ordered deterministically by days_until,
+// full_name, and id.
+func (q *Queries) ListUpcomingBirthdays(ctx context.Context, arg ListUpcomingBirthdaysParams) ([]*ListUpcomingBirthdaysRow, error) {
+	rows, err := q.db.Query(ctx, ListUpcomingBirthdays,
+		arg.WithinDays,
+		arg.PageOffset,
+		arg.PageLimit,
+		arg.Today,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListUpcomingBirthdaysRow{}
+	for rows.Next() {
+		var i ListUpcomingBirthdaysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FullName,
+			&i.Birthday,
+			&i.NextBirthday,
+			&i.DaysUntil,
 		); err != nil {
 			return nil, err
 		}

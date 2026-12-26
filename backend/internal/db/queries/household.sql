@@ -267,3 +267,11 @@ UPDATE holiday_card SET
     received = sqlc.arg(received),
     updated_at = NOW()
 WHERE household_id = sqlc.arg(household_id) AND year = sqlc.arg(year);
+
+-- name: ListHouseholdsForContacts :many
+-- The households the given live contacts belong to, keyed by contact_id.
+SELECT m.contact_id, h.*
+FROM household_member m
+JOIN household h ON h.id = m.household_id
+JOIN live_contact c ON c.id = m.contact_id
+WHERE m.contact_id = ANY(sqlc.arg(contact_ids)::uuid[]);

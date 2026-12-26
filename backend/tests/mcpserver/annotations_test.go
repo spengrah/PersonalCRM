@@ -24,6 +24,8 @@ const (
 var wantAnnotations = map[string]annotation{
 	"search_contacts":   readOnly,
 	"get_contact":       readOnly,
+	"list_contacts":     readOnly,
+	"list_birthdays":    readOnly,
 	"list_calls":        readOnly,
 	"get_call":          readOnly,
 	"list_facts":        readOnly,
@@ -42,6 +44,8 @@ var wantAnnotations = map[string]annotation{
 	"submit_research":    additive,
 
 	"update_contact":        destructive,
+	"skip_cycle":            destructive,
+	"undo_skip":             destructive,
 	"update_contact_method": destructive,
 	"batch":                 destructive,
 	"assert_fact":           destructive,

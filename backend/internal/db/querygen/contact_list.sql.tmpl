@@ -37,6 +37,10 @@ PostgreSQL JIT-compiled each search query.
   AND (sqlc.arg(followup_filter)::text = '' OR
        (sqlc.arg(followup_filter)::text = 'has_followup' AND {{template "awaiting"}}) OR
        (sqlc.arg(followup_filter)::text = 'no_followup' AND NOT {{template "awaiting"}}))
+  AND (sqlc.arg(due_filter)::text = '' OR
+       (sqlc.arg(due_filter)::text = 'overdue' AND c.cadence IS NOT NULL AND c.cadence != '' AND c.contact_by IS NOT NULL AND c.contact_by < sqlc.arg(as_of_date)::date) OR
+       (sqlc.arg(due_filter)::text = 'due_soon' AND c.cadence IS NOT NULL AND c.cadence != '' AND c.contact_by IS NOT NULL AND c.contact_by >= sqlc.arg(as_of_date)::date AND c.contact_by <= sqlc.arg(due_through)::date) OR
+       (sqlc.arg(due_filter)::text = 'due' AND c.cadence IS NOT NULL AND c.cadence != '' AND c.contact_by IS NOT NULL AND c.contact_by <= sqlc.arg(due_through)::date))
   AND (sqlc.narg(search_query)::text IS NULL
        OR {{template "matches" "c"}}
        OR (NOT EXISTS (SELECT 1 FROM contact other WHERE other.deleted_at IS NULL AND {{template "matches" "other"}})

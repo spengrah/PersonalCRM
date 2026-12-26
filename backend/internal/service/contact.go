@@ -264,6 +264,47 @@ func (s *ContactService) GetContact(ctx context.Context, id uuid.UUID) (*reposit
 	return contact, nil
 }
 
+// GetContactsByIDs batch-loads live contacts for ids with their methods
+// attached, keyed by contact ID. Unknown and soft-deleted IDs are absent.
+func (s *ContactService) GetContactsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*repository.Contact, error) {
+	out := make(map[uuid.UUID]*repository.Contact, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	contacts, err := s.contactRepo.GetContactsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.attachMethodsToContacts(ctx, contacts); err != nil {
+		return nil, err
+	}
+	for i := range contacts {
+		c := contacts[i]
+		out[c.ID] = &c
+	}
+	return out, nil
+}
+
+// ListContacts returns one page of contacts matching params with methods
+// attached, without running a separate total count query.
+func (s *ContactService) ListContacts(ctx context.Context, params repository.ListContactsParams) ([]repository.Contact, error) {
+	contacts, err := s.contactRepo.ListContacts(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.attachMethodsToContacts(ctx, contacts); err != nil {
+		return nil, err
+	}
+	return contacts, nil
+}
+
+// ListUpcomingBirthdays returns live contacts whose upcoming birthday falls
+// within [today, today + withinDays] in the CRM timezone.
+func (s *ContactService) ListUpcomingBirthdays(ctx context.Context, withinDays, limit, offset int32) ([]repository.UpcomingBirthday, error) {
+	today := cadence.Today(accelerated.GetCurrentTime())
+	return s.contactRepo.ListUpcomingBirthdays(ctx, today, withinDays, limit, offset)
+}
+
 // planSkip is the pure decision: the skipped-to date for a contact, or
 // ErrSkipRequiresCadence / a ParseCadence error.
 func planSkip(contact *repository.Contact, now time.Time) (time.Time, error) {
@@ -293,53 +334,9 @@ func (s *ContactService) SkipCycle(ctx context.Context, id uuid.UUID) (contact *
 		}
 	}()
 
-	// The skip is decided from the contact's current next-contact date, read
-	// under its cadence row lock.
-	if err = repository.LockContactCadenceTx(ctx, tx, id); err != nil {
-		return nil, err
-	}
-	contactRepo := repository.NewContactRepository(db.New(tx))
-	contact, err = contactRepo.GetContact(ctx, id)
+	contact, _, err = s.SkipCycleTx(ctx, tx, id)
 	if err != nil {
 		return nil, err
-	}
-	now := accelerated.GetCurrentTime()
-	next, err := planSkip(contact, now)
-	if err != nil {
-		return nil, err
-	}
-	if err = s.cadence.ApplySkip(ctx, tx, id, next, now, SkipReasonUI); err != nil {
-		return nil, fmt.Errorf("apply contact skip: %w", err)
-	}
-
-	pending, findErr := s.contactTaskRepo.FindPendingFollowUpTx(ctx, tx, id)
-	if findErr != nil && !errors.Is(findErr, db.ErrNotFound) {
-		return nil, fmt.Errorf("find pending follow-up for skip: %w", findErr)
-	}
-	if pending != nil {
-		updated, updateErr := s.contactTaskRepo.UpdateContactTaskStateTx(ctx, tx, pending.ID, repository.ContactTaskStateCompleted)
-		if updateErr != nil {
-			return nil, fmt.Errorf("mark follow-up completed for skip: %w", updateErr)
-		}
-		if updated.ExternalTaskID != "" {
-			switch {
-			case !s.taskCloseConfigured:
-				return nil, errors.New("skip cycle: task close enqueuer not wired (call SetTaskCloseEnqueuer)")
-			case !s.taskCloseRemoteEnabled:
-				logger.Warn().Str("contact_id", id.String()).Msg("skip: remote task close disabled (follow-up mode off); task closed locally only")
-			default:
-				if _, err = s.taskCloseEnqueuer.InsertTx(ctx, tx,
-					consumerjobs.TodoistTaskOpArgs{ContactTaskID: updated.ID, Op: consumerjobs.TaskOpClose},
-					&river.InsertOpts{MaxAttempts: 10}); err != nil {
-					return nil, fmt.Errorf("enqueue todoist close for skipped task: %w", err)
-				}
-			}
-		}
-	}
-
-	contact, err = contactRepo.GetContact(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("refetch contact after skip: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
@@ -348,6 +345,68 @@ func (s *ContactService) SkipCycle(ctx context.Context, id uuid.UUID) (contact *
 		return nil, err
 	}
 	return contact, nil
+}
+
+// SkipCycleTx is SkipCycle inside the caller's transaction. It returns the
+// updated contact and the clock overwrite recorded under the contact's
+// cadence lock so MCP writes can log and revert it atomically.
+func (s *ContactService) SkipCycleTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*repository.Contact, []ContactOverwrite, error) {
+	if s.cadence == nil {
+		return nil, nil, errors.New("skip cycle: cadence updater not wired")
+	}
+	// The skip is decided from the contact's current next-contact date, read
+	// under its cadence row lock.
+	if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
+		return nil, nil, err
+	}
+	contactRepo := repository.NewContactRepository(db.New(tx))
+	existing, err := contactRepo.GetContact(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	now := accelerated.GetCurrentTime()
+	next, err := planSkip(existing, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = s.cadence.ApplySkip(ctx, tx, id, next, now, SkipReasonUI); err != nil {
+		return nil, nil, fmt.Errorf("apply contact skip: %w", err)
+	}
+
+	pending, findErr := s.contactTaskRepo.FindPendingFollowUpTx(ctx, tx, id)
+	if findErr != nil && !errors.Is(findErr, db.ErrNotFound) {
+		return nil, nil, fmt.Errorf("find pending follow-up for skip: %w", findErr)
+	}
+	if pending != nil {
+		updated, updateErr := s.contactTaskRepo.UpdateContactTaskStateTx(ctx, tx, pending.ID, repository.ContactTaskStateCompleted)
+		if updateErr != nil {
+			return nil, nil, fmt.Errorf("mark follow-up completed for skip: %w", updateErr)
+		}
+		if updated.ExternalTaskID != "" {
+			switch {
+			case !s.taskCloseConfigured:
+				return nil, nil, errors.New("skip cycle: task close enqueuer not wired (call SetTaskCloseEnqueuer)")
+			case !s.taskCloseRemoteEnabled:
+				logger.Warn().Str("contact_id", id.String()).Msg("skip: remote task close disabled (follow-up mode off); task closed locally only")
+			default:
+				if _, err = s.taskCloseEnqueuer.InsertTx(ctx, tx,
+					consumerjobs.TodoistTaskOpArgs{ContactTaskID: updated.ID, Op: consumerjobs.TaskOpClose},
+					&river.InsertOpts{MaxAttempts: 10}); err != nil {
+					return nil, nil, fmt.Errorf("enqueue todoist close for skipped task: %w", err)
+				}
+			}
+		}
+	}
+
+	contact, err := contactRepo.GetContact(ctx, id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("refetch contact after skip: %w", err)
+	}
+	var overwrites []ContactOverwrite
+	if previous, current := ContactClockOf(existing), ContactClockOf(contact); !reflect.DeepEqual(previous, current) {
+		overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldClock, Previous: previous, Current: current})
+	}
+	return contact, overwrites, nil
 }
 
 // UndoSkip restores the next-contact date the last skip replaced. It does
@@ -366,25 +425,9 @@ func (s *ContactService) UndoSkip(ctx context.Context, id uuid.UUID) (contact *r
 		}
 	}()
 
-	// Undo is decided from the contact's current skip state, read under its
-	// cadence row lock.
-	if err = repository.LockContactCadenceTx(ctx, tx, id); err != nil {
-		return nil, err
-	}
-	contactRepo := repository.NewContactRepository(db.New(tx))
-	contact, err = contactRepo.GetContact(ctx, id)
+	contact, _, err = s.UndoSkipTx(ctx, tx, id)
 	if err != nil {
 		return nil, err
-	}
-	if !cadence.UndoSkipAvailable(contact.LastSkippedAt, contact.ContactBy, accelerated.GetCurrentTime()) {
-		return nil, ErrUndoSkipUnavailable
-	}
-	if err = s.cadence.ApplyUndoSkip(ctx, tx, id); err != nil {
-		return nil, err
-	}
-	contact, err = contactRepo.GetContact(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("refetch contact after undo skip: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
@@ -393,6 +436,40 @@ func (s *ContactService) UndoSkip(ctx context.Context, id uuid.UUID) (contact *r
 		return nil, err
 	}
 	return contact, nil
+}
+
+// UndoSkipTx is UndoSkip inside the caller's transaction. It returns the
+// restored contact and the clock overwrite recorded under the contact's
+// cadence lock so MCP writes can log and revert it atomically.
+func (s *ContactService) UndoSkipTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*repository.Contact, []ContactOverwrite, error) {
+	if s.cadence == nil {
+		return nil, nil, errors.New("undo skip: cadence updater not wired")
+	}
+	// Undo is decided from the contact's current skip state, read under its
+	// cadence row lock.
+	if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
+		return nil, nil, err
+	}
+	contactRepo := repository.NewContactRepository(db.New(tx))
+	existing, err := contactRepo.GetContact(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !cadence.UndoSkipAvailable(existing.LastSkippedAt, existing.ContactBy, accelerated.GetCurrentTime()) {
+		return nil, nil, ErrUndoSkipUnavailable
+	}
+	if err = s.cadence.ApplyUndoSkip(ctx, tx, id); err != nil {
+		return nil, nil, err
+	}
+	contact, err := contactRepo.GetContact(ctx, id)
+	if err != nil {
+		return nil, nil, fmt.Errorf("refetch contact after undo skip: %w", err)
+	}
+	var overwrites []ContactOverwrite
+	if previous, current := ContactClockOf(existing), ContactClockOf(contact); !reflect.DeepEqual(previous, current) {
+		overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldClock, Previous: previous, Current: current})
+	}
+	return contact, overwrites, nil
 }
 
 // ListContactsPage returns one page of contacts (optionally searched via

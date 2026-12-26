@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"personal-crm/backend/internal/cadence"
@@ -248,6 +249,66 @@ func updateContact(contacts *service.ContactService) func(context.Context, mcp.W
 		}
 		RecordContact(env, c.ID, overwrites)
 		return toContactResult(c), nil
+	}
+}
+
+type contactClockInput struct {
+	mcp.WriteCall
+	ContactID uuid.UUID `json:"contact_id" jsonschema:"The contact's id, from search_contacts or list_contacts."`
+}
+
+// clockResult is the contact cadence clock skip_cycle and undo_skip return.
+type clockResult struct {
+	ContactID     uuid.UUID  `json:"contact_id"`
+	Cadence       *string    `json:"cadence"`
+	ContactBy     *string    `json:"contact_by"`
+	LastSkippedAt *time.Time `json:"last_skipped_at"`
+}
+
+func toClockResult(c *repository.Contact) clockResult {
+	return clockResult{
+		ContactID:     c.ID,
+		Cadence:       c.Cadence,
+		ContactBy:     date(c.ContactBy),
+		LastSkippedAt: c.LastSkippedAt,
+	}
+}
+
+func skipCycle(contacts *service.ContactService) func(context.Context, mcp.WriteEnv, contactClockInput) (clockResult, error) {
+	return func(ctx context.Context, env mcp.WriteEnv, in contactClockInput) (clockResult, error) {
+		c, overwrites, err := contacts.SkipCycleTx(ctx, env.Tx, in.ContactID)
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			return clockResult{}, ErrContactNotFound
+		case errors.Is(err, service.ErrSkipRequiresCadence):
+			return clockResult{}, &mcp.ToolError{
+				Code:    "no_cadence",
+				Message: "This contact has no cadence set, so there is no cycle to skip. Set a cadence with update_contact first.",
+			}
+		case err != nil:
+			return clockResult{}, err
+		}
+		RecordContact(env, c.ID, overwrites)
+		return toClockResult(c), nil
+	}
+}
+
+func undoSkip(contacts *service.ContactService) func(context.Context, mcp.WriteEnv, contactClockInput) (clockResult, error) {
+	return func(ctx context.Context, env mcp.WriteEnv, in contactClockInput) (clockResult, error) {
+		c, overwrites, err := contacts.UndoSkipTx(ctx, env.Tx, in.ContactID)
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			return clockResult{}, ErrContactNotFound
+		case errors.Is(err, service.ErrUndoSkipUnavailable):
+			return clockResult{}, &mcp.ToolError{
+				Code:    "undo_skip_unavailable",
+				Message: "No undoable skip is active for this contact: either it was not skipped or today is already on or after the skipped-to date.",
+			}
+		case err != nil:
+			return clockResult{}, err
+		}
+		RecordContact(env, c.ID, overwrites)
+		return toClockResult(c), nil
 	}
 }
 

@@ -1004,6 +1004,8 @@ type Querier interface {
 	GetContactTaskByIdempotencyKey(ctx context.Context, arg GetContactTaskByIdempotencyKeyParams) (*ContactTask, error)
 	// Find a task by its pending temp ID in metadata (for mapping temp IDs to real Todoist IDs)
 	GetContactTaskByPendingTempID(ctx context.Context, arg GetContactTaskByPendingTempIDParams) (*ContactTask, error)
+	// Batch lookup of live contacts by ID set.
+	GetContactsByIDs(ctx context.Context, ids []uuid.UUID) ([]*Contact, error)
 	// The current-accepted value for a slot: accepted, knowledge-open, and its
 	// valid-time window contains the now arg. For a single-cardinality slot this
 	// returns the one live row; for multi it returns the first by created_at (callers
@@ -1694,6 +1696,8 @@ type Querier interface {
 	ListHouseholdCardHistory(ctx context.Context, arg ListHouseholdCardHistoryParams) ([]*HolidayCardEffective, error)
 	// The live contacts of the given households, ordered by name.
 	ListHouseholdMembers(ctx context.Context, householdIds []uuid.UUID) ([]*ListHouseholdMembersRow, error)
+	// The households the given live contacts belong to, keyed by contact_id.
+	ListHouseholdsForContacts(ctx context.Context, contactIds []uuid.UUID) ([]*ListHouseholdsForContactsRow, error)
 	ListIdentitiesBySource(ctx context.Context, arg ListIdentitiesBySourceParams) ([]*ExternalIdentity, error)
 	ListIdentitiesForContact(ctx context.Context, contactID *uuid.UUID) ([]*ExternalIdentity, error)
 	// Every node of the alias tree that holds node_id, each with its own alias
@@ -2040,6 +2044,11 @@ type Querier interface {
 	// (or whose claim has aged past the 5-minute TTL). The TTL is inlined
 	// because spec §3 Race Mechanics fixes it at 5 minutes.
 	ListUnprocessedTelegramMessagesByContactAndChat(ctx context.Context, arg ListUnprocessedTelegramMessagesByContactAndChatParams) ([]*TelegramMessage, error)
+	// Live contacts whose upcoming birthday falls within [today, today + within_days].
+	// Handles calendar year wraparound and Feb 29 birthdays (celebrated on Feb 28 in
+	// non-leap years, Feb 29 in leap years). Ordered deterministically by days_until,
+	// full_name, and id.
+	ListUpcomingBirthdays(ctx context.Context, arg ListUpcomingBirthdaysParams) ([]*ListUpcomingBirthdaysRow, error)
 	// List upcoming calendar events for a specific contact
 	ListUpcomingEventsForContact(ctx context.Context, arg ListUpcomingEventsForContactParams) ([]*CalendarEvent, error)
 	// List upcoming events that have matched CRM contacts
