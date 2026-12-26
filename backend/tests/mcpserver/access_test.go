@@ -68,6 +68,9 @@ var toolPolicy = map[string][]mcp.Permission{
 	"get_note":              {mcp.PermissionCRMRead},
 	"list_interactions":     {mcp.PermissionCRMRead},
 	"get_holiday_cards":     {mcp.PermissionCRMRead},
+	"list_holiday_cards":    {mcp.PermissionCRMRead},
+	"export_holiday_cards":  {mcp.PermissionCRMRead},
+	"search_households":     {mcp.PermissionCRMRead},
 	"add_note":              {mcp.PermissionCRMWrite},
 	"append_to_notepad":     {mcp.PermissionCRMWrite},
 	"log_interaction":       {mcp.PermissionCRMWrite},
@@ -75,6 +78,7 @@ var toolPolicy = map[string][]mcp.Permission{
 	"create_household":      {mcp.PermissionCRMWrite},
 	"update_household":      {mcp.PermissionCRMWrite},
 	"set_holiday_card":      {mcp.PermissionCRMWrite},
+	"mark_all_cards_sent":   {mcp.PermissionCRMWrite},
 	"revert_call":           {mcp.PermissionCRMWrite},
 }
 

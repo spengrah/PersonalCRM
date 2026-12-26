@@ -2089,6 +2089,11 @@ type Querier interface {
 	// Marks I sent on every household that is Sending for the year, has an
 	// address and is not yet marked. It records no Sending choice.
 	MarkAllHolidayCardsSent(ctx context.Context, year int32) (int64, error)
+	// Marks I sent on every household that is Sending for the year, has an
+	// address and is not yet marked, returning each changed household and
+	// whether its card row for the year was newly inserted. It records no
+	// Sending choice.
+	MarkAllHolidayCardsSentReturning(ctx context.Context, year int32) ([]*MarkAllHolidayCardsSentReturningRow, error)
 	// Single-statement batch mark for the action=ignore ("Not a person")
 	// resolve path: every live unmatched sibling for the token flips to
 	// 'ignored'. No crm_contact_id is set. Same predicate as the other two
@@ -2434,6 +2439,9 @@ type Querier interface {
 	// Households whose envelope name or a live member's name contains the term,
 	// with the city and state the contact page's join search shows.
 	SearchHouseholds(ctx context.Context, arg SearchHouseholdsParams) ([]*SearchHouseholdsRow, error)
+	// Households whose envelope name or a live member's name contains the term,
+	// ordered deterministically by envelope name then id, paged by limit and offset.
+	SearchHouseholdsPage(ctx context.Context, arg SearchHouseholdsPageParams) ([]*SearchHouseholdsPageRow, error)
 	// Seeds an external_sync_state row at caller-supplied next_sync_at.
 	// Used by scheduler-exclusion tests to plant a push-strategy row whose
 	// next_sync_at is due, then assert ListDueAccounts skips it.

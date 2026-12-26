@@ -95,6 +95,18 @@ WHERE h.envelope_name ILIKE '%' || sqlc.arg(term)::text || '%'
 ORDER BY sort_key, h.id
 LIMIT sqlc.arg(row_limit);
 
+-- name: SearchHouseholdsPage :many
+-- Households whose envelope name or a live member's name contains the term,
+-- ordered deterministically by envelope name then id, paged by limit and offset.
+SELECT DISTINCT h.id, h.envelope_name, h.city, h.state, lower(h.envelope_name) AS sort_key
+FROM household h
+LEFT JOIN household_member m ON m.household_id = h.id
+LEFT JOIN live_contact c ON c.id = m.contact_id
+WHERE h.envelope_name ILIKE '%' || sqlc.arg(term)::text || '%'
+   OR c.full_name ILIKE '%' || sqlc.arg(term)::text || '%'
+ORDER BY sort_key, h.id
+LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
+
 -- name: SearchContactsWithHousehold :many
 -- Live contacts whose name contains the term, with the household each
 -- belongs to, if any.
@@ -195,6 +207,33 @@ FROM holiday_card_effective e
 JOIN household h ON h.id = e.household_id
 WHERE e.year = sqlc.arg(year) AND e.sending AND h.has_address AND NOT e.sent
 ON CONFLICT (household_id, year) DO UPDATE SET sent = TRUE, updated_at = NOW();
+
+-- name: MarkAllHolidayCardsSentReturning :many
+-- Marks I sent on every household that is Sending for the year, has an
+-- address and is not yet marked, returning each changed household and
+-- whether its card row for the year was newly inserted. It records no
+-- Sending choice.
+WITH targets AS (
+    SELECT
+        e.household_id,
+        h.envelope_name,
+        (hc.household_id IS NULL)::boolean AS card_created
+    FROM holiday_card_effective e
+    JOIN household h ON h.id = e.household_id
+    LEFT JOIN holiday_card hc ON hc.household_id = e.household_id AND hc.year = e.year
+    WHERE e.year = sqlc.arg(year) AND e.sending AND h.has_address AND NOT e.sent
+),
+upserted AS (
+    INSERT INTO holiday_card (household_id, year, sent)
+    SELECT household_id, sqlc.arg(year), TRUE
+    FROM targets
+    ON CONFLICT (household_id, year) DO UPDATE SET sent = TRUE, updated_at = NOW()
+    RETURNING household_id
+)
+SELECT t.household_id, t.envelope_name, t.card_created
+FROM targets t
+JOIN upserted u ON u.household_id = t.household_id
+ORDER BY lower(t.envelope_name), t.household_id;
 
 -- name: LockHousehold :one
 -- Locks a household for the rest of the transaction and returns it, so a

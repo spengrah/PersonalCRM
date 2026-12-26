@@ -318,6 +318,9 @@ type ContactHouseholdMatch struct {
 
 func (s *HouseholdService) currentYear() int { return s.now().Year() }
 
+// CurrentYear is the current calendar year in the CRM's timezone.
+func (s *HouseholdService) CurrentYear() int { return s.currentYear() }
+
 func (s *HouseholdService) checkYear(year int) error {
 	if year < minHolidayCardYear || year > s.currentYear() {
 		return fmt.Errorf("%w: %d (current year %d)", ErrHolidayCardYearOutOfRange, year, s.currentYear())
@@ -576,6 +579,37 @@ func (s *HouseholdService) Search(ctx context.Context, term string) (*HouseholdS
 	}
 	for _, c := range contacts {
 		out.Contacts = append(out.Contacts, ContactHouseholdMatch{ID: c.ID, FullName: c.FullName, HouseholdID: c.HouseholdID, EnvelopeName: c.EnvelopeName})
+	}
+	return out, nil
+}
+
+// SearchHouseholds finds households by envelope name or member name, ordered
+// deterministically by envelope name then id, paged by limit and offset.
+func (s *HouseholdService) SearchHouseholds(ctx context.Context, term string, limit, offset int32) ([]HouseholdMatch, error) {
+	term = strings.TrimSpace(term)
+	if term == "" {
+		return []HouseholdMatch{}, nil
+	}
+	repo := s.reader()
+	households, err := repo.SearchHouseholdsPage(ctx, escapeLike(term), limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("search households: %w", err)
+	}
+	ids := make([]uuid.UUID, len(households))
+	for i, h := range households {
+		ids[i] = h.ID
+	}
+	memberRows, err := repo.ListMembers(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list household members: %w", err)
+	}
+	members := membersByHousehold(memberRows)
+	out := make([]HouseholdMatch, 0, len(households))
+	for _, h := range households {
+		out = append(out, HouseholdMatch{
+			ID: h.ID, EnvelopeName: h.EnvelopeName, Members: members[h.ID],
+			LocationLabel: Address{City: h.City, State: h.State}.cityLabel(),
+		})
 	}
 	return out, nil
 }

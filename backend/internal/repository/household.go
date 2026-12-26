@@ -117,6 +117,12 @@ func (r *HouseholdRepository) SearchHouseholds(ctx context.Context, term string,
 	return r.queries.SearchHouseholds(ctx, db.SearchHouseholdsParams{Term: term, RowLimit: limit})
 }
 
+// SearchHouseholdsPage finds households by envelope name or member name,
+// ordered deterministically by envelope name then id, paged by limit and offset.
+func (r *HouseholdRepository) SearchHouseholdsPage(ctx context.Context, term string, limit, offset int32) ([]*db.SearchHouseholdsPageRow, error) {
+	return r.queries.SearchHouseholdsPage(ctx, db.SearchHouseholdsPageParams{Term: term, RowLimit: limit, RowOffset: offset})
+}
+
 // SearchContacts finds live contacts by name, with each one's household.
 func (r *HouseholdRepository) SearchContacts(ctx context.Context, term string, limit int32) ([]*db.SearchContactsWithHouseholdRow, error) {
 	return r.queries.SearchContactsWithHousehold(ctx, db.SearchContactsWithHouseholdParams{Term: term, RowLimit: limit})
@@ -170,6 +176,13 @@ func (r *HouseholdRepository) PatchCard(ctx context.Context, householdID uuid.UU
 // returns how many it marked.
 func (r *HouseholdRepository) MarkAllSent(ctx context.Context, year int32) (int64, error) {
 	return r.queries.MarkAllHolidayCardsSent(ctx, year)
+}
+
+// MarkAllSentReturning marks I sent on every Sending household with an
+// address and returns each changed household with whether its card row for
+// the year was newly inserted.
+func (r *HouseholdRepository) MarkAllSentReturning(ctx context.Context, year int32) ([]*db.MarkAllHolidayCardsSentReturningRow, error) {
+	return r.queries.MarkAllHolidayCardsSentReturning(ctx, year)
 }
 
 // TransferMembershipForMerge carries a merge source's membership to the
