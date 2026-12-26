@@ -100,10 +100,11 @@ func searchContacts(contacts *service.ContactService) func(context.Context, mcp.
 }
 
 const (
-	maxGetContactIDs     = 25
-	defaultDueWithinDays = 7
-	defaultBirthdayDays  = 30
-	maxWithinDays        = 365
+	maxGetContactIDs        = 25
+	defaultDueWithinDays    = 7
+	defaultBirthdayDays     = 30
+	maxWithinDays           = 365
+	placeholderBirthdayYear = 1900
 )
 
 type getContactInput struct {
@@ -274,7 +275,7 @@ type listContactsInput struct {
 	FollowupFilter string `json:"followup_filter,omitempty" jsonschema:"Filter by awaiting-reply follow-up state: has_followup or no_followup."`
 	Due            string `json:"due,omitempty" jsonschema:"Filter by due state against today: overdue (contact_by < today), due_soon (today <= contact_by <= today + within_days), or due (contact_by <= today + within_days)."`
 	WithinDays     *int   `json:"within_days,omitempty" jsonschema:"Day window for due_soon and due filters, 1 to 365; default 7."`
-	Sort           string `json:"sort,omitempty" jsonschema:"Sort field: name, location, birthday, last_contacted, last_response_at, contact_by, or cadence. Defaults to contact_by when due is set, otherwise name."`
+	Sort           string `json:"sort,omitempty" jsonschema:"Sort field: name, location, birthday, last_contacted, last_response_at, contact_by, or cadence (asc puts no-cadence first and weekly last; use desc for most frequent first). Defaults to contact_by when due is set, otherwise name."`
 	Order          string `json:"order,omitempty" jsonschema:"Sort direction: asc or desc. Default asc."`
 }
 
@@ -402,11 +403,19 @@ type listBirthdaysInput struct {
 }
 
 type upcomingBirthday struct {
-	ContactID    uuid.UUID `json:"contact_id"`
-	FullName     mcp.Text  `json:"full_name"`
-	Birthday     string    `json:"birthday"`
-	NextBirthday string    `json:"next_birthday"`
-	DaysUntil    int       `json:"days_until"`
+	ContactID      uuid.UUID `json:"contact_id"`
+	FullName       mcp.Text  `json:"full_name"`
+	Birthday       string    `json:"birthday"`
+	BirthYearKnown bool      `json:"birth_year_known"`
+	NextBirthday   string    `json:"next_birthday"`
+	DaysUntil      int       `json:"days_until"`
+}
+
+func formatUpcomingBirthday(b time.Time) (formatted string, yearKnown bool) {
+	if b.Year() == placeholderBirthdayYear {
+		return b.Format("01-02"), false
+	}
+	return b.Format(time.DateOnly), true
 }
 
 func listBirthdays(contacts *service.ContactService) func(context.Context, mcp.ReadEnv, listBirthdaysInput) (mcp.Page[upcomingBirthday], error) {
@@ -442,12 +451,14 @@ func listBirthdays(contacts *service.ContactService) func(context.Context, mcp.R
 			page.NextCursor = mcp.EncodeOffset(offset + size)
 		}
 		for _, r := range rows {
+			bday, yearKnown := formatUpcomingBirthday(r.Birthday)
 			page.Items = append(page.Items, upcomingBirthday{
-				ContactID:    r.ContactID,
-				FullName:     mcp.ListText(r.FullName),
-				Birthday:     r.Birthday.Format(time.DateOnly),
-				NextBirthday: r.NextBirthday.Format(time.DateOnly),
-				DaysUntil:    r.DaysUntil,
+				ContactID:      r.ContactID,
+				FullName:       mcp.ListText(r.FullName),
+				Birthday:       bday,
+				BirthYearKnown: yearKnown,
+				NextBirthday:   r.NextBirthday.Format(time.DateOnly),
+				DaysUntil:      r.DaysUntil,
 			})
 		}
 		return page, nil

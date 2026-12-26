@@ -65,6 +65,7 @@ type cadenceWriter interface {
 	// ApplyContactByOverride applies a user-driven cadence edit. Takes
 	// the unconditional branch so cadence clears or backdates work.
 	ApplyContactByOverride(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, contactBy *time.Time) error
+	ApplyAwaitingReplyUntilOverride(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, until *time.Time) error
 	ApplySkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, nextContactBy, skippedAt time.Time, reason string) error
 	ApplyUndoSkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID) error
 	ApplyRestoredSkip(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, contactBy, skippedAt time.Time, skippedContactBy *time.Time, reason string) error
@@ -405,6 +406,12 @@ func (s *ContactService) SkipCycleTx(ctx context.Context, tx pgx.Tx, id uuid.UUI
 	var overwrites []ContactOverwrite
 	if previous, current := ContactClockOf(existing), ContactClockOf(contact); !reflect.DeepEqual(previous, current) {
 		overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldClock, Previous: previous, Current: current})
+	}
+	if existing.AwaitingReplyUntil != nil && contact.AwaitingReplyUntil == nil {
+		overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldAwaitingReplyUntil, Previous: UTCPtr(existing.AwaitingReplyUntil), Current: nil})
+	}
+	if pending != nil {
+		overwrites = append(overwrites, ContactOverwrite{Field: ContactFieldFollowUpClosed, Previous: nil, Current: pending.ID})
 	}
 	return contact, overwrites, nil
 }
@@ -769,9 +776,11 @@ type ContactPatch struct {
 // a contact are these constants, so the call log names a field as the service
 // writes it.
 const (
-	ContactFieldFullName = "full_name"
-	ContactFieldCadence  = "cadence"
-	ContactFieldClock    = "clock"
+	ContactFieldFullName           = "full_name"
+	ContactFieldCadence            = "cadence"
+	ContactFieldClock              = "clock"
+	ContactFieldAwaitingReplyUntil = "awaiting_reply_until"
+	ContactFieldFollowUpClosed     = "follow_up_closed"
 )
 
 // ContactClock is the part of a contact's clock a cadence change rewrites:
@@ -815,6 +824,21 @@ func (s *ContactService) RestoreClockTx(ctx context.Context, tx pgx.Tx, id uuid.
 		return ContactClock{}, errors.New("restore clock: a skip records its skipped-to date and reason")
 	}
 	return stored, s.cadence.ApplyRestoredSkip(ctx, tx, id, *clock.ContactBy, *clock.LastSkippedAt, clock.LastSkippedContactBy, *clock.LastSkipReason)
+}
+
+// RestoreAwaitingReplyUntilTx restores awaiting_reply_until inside tx through
+// the cadence writer and returns the value it replaced. revert_call uses it
+// when reversing a skip_cycle that cleared an active awaiting-reply window.
+func (s *ContactService) RestoreAwaitingReplyUntilTx(ctx context.Context, tx pgx.Tx, id uuid.UUID, until *time.Time) (*time.Time, error) {
+	if err := repository.LockContactCadenceTx(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	existing, err := repository.NewContactRepository(db.New(tx)).GetContact(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	stored := UTCPtr(existing.AwaitingReplyUntil)
+	return stored, s.cadence.ApplyAwaitingReplyUntilOverride(ctx, tx, id, until)
 }
 
 // ContactOverwrite is one contact field a patch changed. Field is

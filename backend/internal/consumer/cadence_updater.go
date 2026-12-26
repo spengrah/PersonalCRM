@@ -316,6 +316,25 @@ func (h *CadenceUpdater) ApplyContactByOverride(ctx context.Context, tx pgx.Tx, 
 	return h.applyTx(ctx, tx, req)
 }
 
+// ApplyAwaitingReplyUntilOverride writes awaiting_reply_until unconditionally
+// without disturbing contact_by or skip state. revert_call uses it to restore
+// an awaiting-reply window that a reverted skip_cycle cleared.
+func (h *CadenceUpdater) ApplyAwaitingReplyUntilOverride(ctx context.Context, tx pgx.Tx, contactID uuid.UUID, until *time.Time) error {
+	if tx == nil {
+		return errors.New("cadence_updater: nil tx")
+	}
+	if h.mode == CadenceModeOff {
+		return nil
+	}
+	req := cadenceWriteRequest{
+		ContactID:               contactID,
+		Branch:                  repository.CadenceBranchUnconditional,
+		ApplyAwaitingReplyUntil: true,
+		AwaitingReplyUntil:      until,
+	}
+	return h.applyTx(ctx, tx, req)
+}
+
 // ApplySkip is the one setter of skip state (CAD-044, CAD-045). nextContactBy
 // is computed by the caller with cadence.NextAfterSkip; the query records the
 // pre-skip contact_by itself.

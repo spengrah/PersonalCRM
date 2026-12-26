@@ -14,6 +14,7 @@ import (
 	"personal-crm/backend/internal/repository"
 	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
+	"personal-crm/backend/tests/zonetest"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -125,7 +126,25 @@ func TestListContacts(t *testing.T) {
 		require.GreaterOrEqual(t, len(descPage.Items), 2)
 		assert.Equal(t, noCadence.ID, descPage.Items[0].ID)
 
-		// 7. Invalid filters, sort, order, within_days, cursor are refused as tool errors.
+		// 7. Additional sort fields: cadence (desc=most frequent first, asc=no-cadence first),
+		// location, birthday, last_contacted, last_response_at.
+		var cadDesc listContactsPage
+		f.OK(t, "list_contacts", `{"intent":"cadence desc","sort":"cadence","order":"desc"}`, &cadDesc)
+		require.GreaterOrEqual(t, len(cadDesc.Items), 2)
+		assert.Equal(t, overdueRecent.ID, cadDesc.Items[0].ID, "weekly is most frequent under cadence desc")
+
+		var cadAsc listContactsPage
+		f.OK(t, "list_contacts", `{"intent":"cadence asc","sort":"cadence","order":"asc"}`, &cadAsc)
+		require.GreaterOrEqual(t, len(cadAsc.Items), 2)
+		assert.Equal(t, noCadence.ID, cadAsc.Items[0].ID, "no-cadence is first under cadence asc")
+
+		for _, sortField := range []string{"location", "birthday", "last_contacted", "last_response_at"} {
+			var p listContactsPage
+			f.OK(t, "list_contacts", `{"intent":"sort check","sort":"`+sortField+`","order":"asc"}`, &p)
+			assert.Len(t, p.Items, 6, "sort=%s returns all 6 contacts", sortField)
+		}
+
+		// 8. Invalid filters, sort, order, within_days, cursor are refused as tool errors.
 		f.Refused(t, "list_contacts", `{"intent":"bad due","due":"tomorrow"}`)
 		f.Refused(t, "list_contacts", `{"intent":"bad cadence","cadence_filter":"weekly"}`)
 		f.Refused(t, "list_contacts", `{"intent":"bad followup","followup_filter":"maybe"}`)
@@ -169,4 +188,50 @@ func TestListContacts(t *testing.T) {
 		}
 		assert.Equal(t, seededIDs, gotIDs, "live contacts only, deterministic order across pages")
 	})
+}
+
+// TestListContactsDueInZone observes list_contacts due=overdue and due=due_soon
+// evaluating today in the server's timezone (Pacific/Kiritimati UTC+14 and
+// Pacific/Pago_Pago UTC-11).
+func TestListContactsDueInZone(t *testing.T) {
+	// spec: MCP-043.filters-and-sorts
+	t.Parallel()
+	for _, zone := range []string{"Pacific/Kiritimati", "Pacific/Pago_Pago"} {
+		t.Run("in "+zone, func(t *testing.T) {
+			t.Parallel()
+			zonetest.InZone(t, "TestListContactsDueInZoneChild", zone)
+		})
+	}
+}
+
+func TestListContactsDueInZoneChild(t *testing.T) {
+	loc := zonetest.Zone(t)
+	f := newFixture(t)
+	nowLocal := accelerated.GetCurrentTime().In(loc)
+	today := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, time.UTC)
+	yesterday := today.AddDate(0, 0, -1)
+
+	seedWithContactBy := func(given string, d time.Time) uuid.UUID {
+		c := f.seed(t, factory.WithExplicitName(given, "Zone"), factory.WithCadence("monthly"))
+		tx, err := f.h.Database().Pool.Begin(f.ctx)
+		require.NoError(t, err)
+		defer func() { _ = tx.Rollback(f.ctx) }()
+		_, err = f.h.ContactService().RestoreClockTx(f.ctx, tx, c.ID, service.ContactClock{ContactBy: &d})
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(f.ctx))
+		return c.ID
+	}
+
+	overdueID := seedWithContactBy("Yesterday", yesterday)
+	todayID := seedWithContactBy("Today", today)
+
+	var overduePage listContactsPage
+	f.OK(t, "list_contacts", `{"intent":"overdue in zone","due":"overdue"}`, &overduePage)
+	require.Len(t, overduePage.Items, 1)
+	assert.Equal(t, overdueID, overduePage.Items[0].ID)
+
+	var dueSoonPage listContactsPage
+	f.OK(t, "list_contacts", `{"intent":"due soon in zone","due":"due_soon"}`, &dueSoonPage)
+	require.Len(t, dueSoonPage.Items, 1)
+	assert.Equal(t, todayID, dueSoonPage.Items[0].ID)
 }
