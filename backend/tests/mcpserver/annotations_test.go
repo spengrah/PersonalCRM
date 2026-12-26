@@ -30,8 +30,9 @@ var wantAnnotations = map[string]annotation{
 	"list_proposals":    readOnly,
 	"list_notes":        readOnly,
 	"get_note":          readOnly,
-	"list_interactions": readOnly,
-	"get_holiday_cards": readOnly,
+	"list_interactions":      readOnly,
+	"get_holiday_cards":      readOnly,
+	"list_import_candidates": readOnly,
 
 	"create_contact":     additive,
 	"add_contact_method": additive,

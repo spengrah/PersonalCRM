@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -246,23 +247,26 @@ func (s *SuggestionService) BuildSortedCandidates(ctx context.Context, source st
 		iMatch := out[i].Match
 		jMatch := out[j].Match
 		if iMatch != nil && jMatch != nil {
-			return iMatch.Confidence > jMatch.Confidence
-		}
-		if iMatch != nil {
+			if iMatch.Confidence != jMatch.Confidence {
+				return iMatch.Confidence > jMatch.Confidence
+			}
+		} else if iMatch != nil {
 			return true
-		}
-		if jMatch != nil {
+		} else if jMatch != nil {
 			return false
 		}
 		iName := candidateSortName(&out[i].External)
 		jName := candidateSortName(&out[j].External)
-		if iName == "" && jName != "" {
-			return false
+		if iName != jName {
+			if iName == "" {
+				return false
+			}
+			if jName == "" {
+				return true
+			}
+			return iName < jName
 		}
-		if iName != "" && jName == "" {
-			return true
-		}
-		return iName < jName
+		return bytes.Compare(out[i].External.ID[:], out[j].External.ID[:]) < 0
 	})
 	return out, nil
 }

@@ -18,7 +18,7 @@ import (
 // same services and the correction routes' service. In interaction-mode
 // off, which builds no manual interaction handler, log_interaction refuses
 // every call.
-func buildMCP(database *db.Database, contactService *service.ContactService, handlersCore coreHandlers, graph graphCore) mcpserver.Deps {
+func buildMCP(database *db.Database, contactService *service.ContactService, handlersCore coreHandlers, graph graphCore, suggestions *service.SuggestionService) mcpserver.Deps {
 	contacts := repository.NewIdentityRepository(database.Queries)
 	calls := repository.NewMCPRepository(database)
 	predicates := repository.NewPredicateRepository(database.Queries)
@@ -56,6 +56,7 @@ func buildMCP(database *db.Database, contactService *service.ContactService, han
 				Content:  handlersCore.InteractionContent,
 				Log:      logInteraction,
 			},
+			Suggestions: suggestions,
 			Corrections: handlersCore.Corrections,
 			Assert:      graph.AssertService,
 		},
