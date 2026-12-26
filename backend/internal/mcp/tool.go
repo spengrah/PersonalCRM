@@ -163,7 +163,8 @@ type Tool struct {
 	// Exactly one of read and write is set.
 	read  func(context.Context, ReadEnv, json.RawMessage) (any, error)
 	write func(context.Context, *writeScope, uuid.UUID, json.RawMessage) (any, error)
-	// standalone is a write tool a batch may not hold: revert_call.
+	// standalone is a write tool a batch may not hold, such as revert_call
+	// or a bulk write like mark_all_cards_sent.
 	standalone bool
 	// notRevertible, when set, is why revert_call refuses the tool's calls.
 	notRevertible string
@@ -226,6 +227,13 @@ func Write[In writeInput, Out any](name, description string, policy Policy, dest
 			}
 			return out, nil
 		})
+}
+
+// Standalone marks a write tool that a batch may not hold, such as
+// revert_call or a bulk write like mark_all_cards_sent.
+func Standalone(t Tool) Tool {
+	t.standalone = true
+	return t
 }
 
 // WriteShaped registers a write tool as Write does, with shape, a rule on

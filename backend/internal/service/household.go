@@ -318,6 +318,9 @@ type ContactHouseholdMatch struct {
 
 func (s *HouseholdService) currentYear() int { return s.now().Year() }
 
+// CurrentYear is the current calendar year in the CRM's timezone.
+func (s *HouseholdService) CurrentYear() int { return s.currentYear() }
+
 func (s *HouseholdService) checkYear(year int) error {
 	if year < minHolidayCardYear || year > s.currentYear() {
 		return fmt.Errorf("%w: %d (current year %d)", ErrHolidayCardYearOutOfRange, year, s.currentYear())
@@ -440,7 +443,11 @@ func (s *HouseholdService) MarkAllSent(ctx context.Context, year int) (int64, er
 	if err := s.checkYear(year); err != nil {
 		return 0, err
 	}
-	return s.reader().MarkAllSent(ctx, int32(year))
+	rows, err := s.reader().MarkAllSent(ctx, int32(year))
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(rows)), nil
 }
 
 // LogReceived marks They sent for the year on a household, or on a contact's
@@ -551,7 +558,33 @@ func (s *HouseholdService) Search(ctx context.Context, term string) (*HouseholdS
 	}
 	repo := s.reader()
 	pattern := escapeLike(term)
-	households, err := repo.SearchHouseholds(ctx, pattern, householdSearchMax)
+	households, err := s.searchHouseholds(ctx, repo, pattern, householdSearchMax, 0)
+	if err != nil {
+		return nil, err
+	}
+	out.Households = households
+	contacts, err := repo.SearchContacts(ctx, pattern, householdSearchMax)
+	if err != nil {
+		return nil, fmt.Errorf("search contacts: %w", err)
+	}
+	for _, c := range contacts {
+		out.Contacts = append(out.Contacts, ContactHouseholdMatch{ID: c.ID, FullName: c.FullName, HouseholdID: c.HouseholdID, EnvelopeName: c.EnvelopeName})
+	}
+	return out, nil
+}
+
+// SearchHouseholds finds households by envelope name or member name, ordered
+// deterministically by envelope name then id, paged by limit and offset.
+func (s *HouseholdService) SearchHouseholds(ctx context.Context, term string, limit, offset int32) ([]HouseholdMatch, error) {
+	term = strings.TrimSpace(term)
+	if term == "" {
+		return []HouseholdMatch{}, nil
+	}
+	return s.searchHouseholds(ctx, s.reader(), escapeLike(term), limit, offset)
+}
+
+func (s *HouseholdService) searchHouseholds(ctx context.Context, repo *repository.HouseholdRepository, pattern string, limit, offset int32) ([]HouseholdMatch, error) {
+	households, err := repo.SearchHouseholds(ctx, pattern, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("search households: %w", err)
 	}
@@ -564,18 +597,12 @@ func (s *HouseholdService) Search(ctx context.Context, term string) (*HouseholdS
 		return nil, fmt.Errorf("list household members: %w", err)
 	}
 	members := membersByHousehold(memberRows)
+	out := make([]HouseholdMatch, 0, len(households))
 	for _, h := range households {
-		out.Households = append(out.Households, HouseholdMatch{
+		out = append(out, HouseholdMatch{
 			ID: h.ID, EnvelopeName: h.EnvelopeName, Members: members[h.ID],
 			LocationLabel: Address{City: h.City, State: h.State}.cityLabel(),
 		})
-	}
-	contacts, err := repo.SearchContacts(ctx, pattern, householdSearchMax)
-	if err != nil {
-		return nil, fmt.Errorf("search contacts: %w", err)
-	}
-	for _, c := range contacts {
-		out.Contacts = append(out.Contacts, ContactHouseholdMatch{ID: c.ID, FullName: c.FullName, HouseholdID: c.HouseholdID, EnvelopeName: c.EnvelopeName})
 	}
 	return out, nil
 }

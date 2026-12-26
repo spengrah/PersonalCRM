@@ -32,6 +32,9 @@ var wantAnnotations = map[string]annotation{
 	"get_note":               readOnly,
 	"list_interactions":      readOnly,
 	"get_holiday_cards":      readOnly,
+	"list_holiday_cards":     readOnly,
+	"export_holiday_cards":   readOnly,
+	"search_households":      readOnly,
 	"list_import_candidates": readOnly,
 
 	"create_contact":     additive,
@@ -51,6 +54,7 @@ var wantAnnotations = map[string]annotation{
 	"create_household":      destructive,
 	"update_household":      destructive,
 	"set_holiday_card":      destructive,
+	"mark_all_cards_sent":   destructive,
 	"revert_call":           destructive,
 }
 
