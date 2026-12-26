@@ -14,6 +14,7 @@ type domainServices struct {
 	ImportMatchService          *service.ImportMatchService
 	EnrichmentService           *service.EnrichmentService
 	AddressBookReconcileService *service.AddressBookReconcileService
+	SuggestionService           *service.SuggestionService
 }
 
 // buildDomainServices constructs the note, import-match, enrichment, and
@@ -63,10 +64,24 @@ func buildDomainServices(
 		externalContactRepoForIngest,
 	)
 
+	// SuggestionService composes the method-suggestion group with the
+	// confidence-ranked import candidate list. Built at outer scope so the
+	// import/suggestion handlers and the MCP import-queue tool share one
+	// instance regardless of whether external sync is currently enabled.
+	suggestionService := service.NewSuggestionService(
+		externalContactRepoForIngest,
+		contactRepo,
+		contactMethodRepo,
+		enrichmentService,
+		importMatchService,
+		database,
+	)
+
 	return domainServices{
 		NoteService:                 noteService,
 		ImportMatchService:          importMatchService,
 		EnrichmentService:           enrichmentService,
 		AddressBookReconcileService: addressBookReconcileService,
+		SuggestionService:           suggestionService,
 	}
 }

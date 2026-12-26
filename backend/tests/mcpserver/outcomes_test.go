@@ -103,10 +103,10 @@ func TestCallOutcomesThroughTheRoute(t *testing.T) {
 		require.NotNil(t, row.ErrorCode)
 	})
 
-	t.Run("a list_calls by an agent without calls:read", func(t *testing.T) {
-		// spec: MCP-007.protocol-errors-json-rpc
+	t.Run("a list_calls by an agent without crm:read or calls:read", func(t *testing.T) {
+		// spec: MCP-007.protocol-errors-json-rpc, MCP-030.neither-denied
 		t.Parallel()
-		a := f.agent(t, "crm:read", "crm:write")
+		a := f.agent(t, "research:submit")
 		_, err := callTool(t, f.session(t, a.token), "list_calls", `{"intent":"audit"}`)
 		requireRPCError(t, err)
 		row := f.onlyCall(t, a)
