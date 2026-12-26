@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"personal-crm/backend/internal/cadence"
@@ -15,6 +16,7 @@ import (
 	"personal-crm/backend/internal/service"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // MaxFullName is CON-002's bound on a contact's full name, in characters,
@@ -249,6 +251,66 @@ func updateContact(contacts *service.ContactService) func(context.Context, mcp.W
 		RecordContact(env, c.ID, overwrites)
 		return toContactResult(c), nil
 	}
+}
+
+type contactClockInput struct {
+	mcp.WriteCall
+	ContactID uuid.UUID `json:"contact_id" jsonschema:"The contact's id, from search_contacts or list_contacts."`
+}
+
+// clockResult is the contact cadence clock skip_cycle and undo_skip return.
+type clockResult struct {
+	ContactID     uuid.UUID  `json:"contact_id"`
+	Cadence       *string    `json:"cadence"`
+	ContactBy     *string    `json:"contact_by"`
+	LastSkippedAt *time.Time `json:"last_skipped_at"`
+}
+
+func toClockResult(c *repository.Contact) clockResult {
+	return clockResult{
+		ContactID:     c.ID,
+		Cadence:       c.Cadence,
+		ContactBy:     date(c.ContactBy),
+		LastSkippedAt: c.LastSkippedAt,
+	}
+}
+
+func contactClockWrite(
+	op func(context.Context, pgx.Tx, uuid.UUID) (*repository.Contact, []service.ContactOverwrite, error),
+	domainErr error,
+	errCode, errMsg string,
+) func(context.Context, mcp.WriteEnv, contactClockInput) (clockResult, error) {
+	return func(ctx context.Context, env mcp.WriteEnv, in contactClockInput) (clockResult, error) {
+		c, overwrites, err := op(ctx, env.Tx, in.ContactID)
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			return clockResult{}, ErrContactNotFound
+		case errors.Is(err, domainErr):
+			return clockResult{}, &mcp.ToolError{Code: errCode, Message: errMsg}
+		case err != nil:
+			return clockResult{}, err
+		}
+		RecordContact(env, c.ID, overwrites)
+		return toClockResult(c), nil
+	}
+}
+
+func skipCycle(contacts *service.ContactService) func(context.Context, mcp.WriteEnv, contactClockInput) (clockResult, error) {
+	return contactClockWrite(
+		contacts.SkipCycleTx,
+		service.ErrSkipRequiresCadence,
+		"no_cadence",
+		"This contact has no cadence set, so there is no cycle to skip. Set a cadence with update_contact first.",
+	)
+}
+
+func undoSkip(contacts *service.ContactService) func(context.Context, mcp.WriteEnv, contactClockInput) (clockResult, error) {
+	return contactClockWrite(
+		contacts.UndoSkipTx,
+		service.ErrUndoSkipUnavailable,
+		"undo_skip_unavailable",
+		"No undoable skip is active for this contact: either it was not skipped or today is already on or after the skipped-to date.",
+	)
 }
 
 type addMethodInput struct {

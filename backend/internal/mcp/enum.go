@@ -60,6 +60,13 @@ const (
 	// recomputed clock is recorded under. Its previous and current values
 	// are service.ContactClock.
 	FieldContactClock = service.ContactFieldClock
+	// FieldContactAwaitingReplyUntil is the field of EntityContact a
+	// skip_cycle records when it clears an active awaiting-reply window.
+	FieldContactAwaitingReplyUntil = service.ContactFieldAwaitingReplyUntil
+	// FieldContactFollowUpClosed is the field of EntityContact a skip_cycle
+	// records when it completes a pending follow-up task; revert_call refuses
+	// to reverse such a call because a closed reminder cannot be reopened.
+	FieldContactFollowUpClosed = service.ContactFieldFollowUpClosed
 	// FieldContactInteractionClock is the field of EntityContact a logged
 	// interaction records the clock under, before and after, whether or not
 	// it moved. revert_call compares it as the contact's clock but does not

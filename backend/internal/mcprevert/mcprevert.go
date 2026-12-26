@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"personal-crm/backend/internal/db"
 	"personal-crm/backend/internal/mcp"
@@ -84,6 +85,9 @@ func (r *Reverser) Revert(ctx context.Context, env mcp.WriteEnv, rows []reposito
 		return err
 	}
 	if err := refuseCadenceWithInteraction(changes); err != nil {
+		return err
+	}
+	if err := refuseClosedFollowUp(changes); err != nil {
 		return err
 	}
 
@@ -179,6 +183,22 @@ func refuseCadenceWithInteraction(changes []change) error {
 				Code: "not_revertible",
 				Message: fmt.Sprintf("Your write changed the cadence of contact %s and logged an interaction with them, which revert_call cannot reverse together. Nothing was reverted. Tell Spencer to correct it in the GUI.",
 					row.ContactID),
+			}
+		}
+	}
+	return nil
+}
+
+// refuseClosedFollowUp refuses a skip_cycle call that completed a pending
+// follow-up reminder: closing a follow-up task (and enqueuing its Todoist
+// close) has no inverse, so revert_call refuses and directs the agent to
+// undo_skip to restore contact_by alone.
+func refuseClosedFollowUp(changes []change) error {
+	for _, c := range changes {
+		if mcp.Entity(c.Entity) == mcp.EntityContact && c.Field == mcp.FieldContactFollowUpClosed {
+			return &mcp.ToolError{
+				Code:    "not_revertible",
+				Message: fmt.Sprintf("Your skip_cycle call closed a pending follow-up reminder for contact %s that cannot be reopened. Nothing was reverted. Call undo_skip to restore the cadence contact_by date alone.", c.EntityID),
 			}
 		}
 	}
@@ -357,6 +377,8 @@ func contactValue(contact *repository.Contact, field string) any {
 		return contact.Cadence
 	case mcp.FieldContactClock, mcp.FieldContactInteractionClock:
 		return service.ContactClockOf(contact)
+	case mcp.FieldContactAwaitingReplyUntil:
+		return service.UTCPtr(contact.AwaitingReplyUntil)
 	}
 	return mcp.ContactRowOf(contact)
 }
@@ -565,6 +587,21 @@ func (r *Reverser) reverseContact(ctx context.Context, env mcp.WriteEnv, c chang
 			return err
 		}
 		record(env, mcp.EntityContact, c.EntityID, mcp.FieldContactClock, stored, previous)
+		return nil
+	}
+	if c.Field == mcp.FieldContactAwaitingReplyUntil {
+		previous, err := decode[*time.Time](c.Previous)
+		if err != nil {
+			return err
+		}
+		if reflect.DeepEqual(service.UTCPtr(contact.AwaitingReplyUntil), previous) {
+			return nil
+		}
+		stored, err := r.d.Contacts.RestoreAwaitingReplyUntilTx(ctx, env.Tx, c.EntityID, previous)
+		if err != nil {
+			return err
+		}
+		record(env, mcp.EntityContact, c.EntityID, mcp.FieldContactAwaitingReplyUntil, stored, previous)
 		return nil
 	}
 	var patch service.ContactPatch

@@ -202,6 +202,8 @@ type ListContactsParams struct {
 	Order          string    `json:"order,omitempty"`
 	CadenceFilter  string    `json:"cadence_filter,omitempty"`
 	FollowupFilter string    `json:"followup_filter,omitempty"`
+	DueFilter      string    `json:"due_filter,omitempty"`
+	DueThrough     time.Time `json:"due_through,omitempty"`
 }
 
 // convertDbContact converts a database contact to a repository contact
@@ -276,15 +278,18 @@ func (r *ContactRepository) GetContactTx(ctx context.Context, tx pgx.Tx, id uuid
 // ListContacts retrieves a paginated list of contacts, optionally searched
 // via params.Query.
 func (r *ContactRepository) ListContacts(ctx context.Context, params ListContactsParams) ([]Contact, error) {
+	asOf := asOfDate(params.AsOfDate)
 	dbContacts, err := r.queries.ListContacts(ctx, db.ListContactsParams{
 		CadenceFilter:  params.CadenceFilter,
 		FollowupFilter: params.FollowupFilter,
+		DueFilter:      params.DueFilter,
+		DueThrough:     dueThrough(params.DueThrough, asOf),
 		SearchQuery:    searchQuery(params.Query),
 		SortField:      params.Sort,
 		SortOrder:      params.Order,
 		PageOffset:     params.Offset,
 		PageLimit:      params.Limit,
-		AsOfDate:       asOfDate(params.AsOfDate),
+		AsOfDate:       asOf,
 	})
 	if err != nil {
 		return nil, err
@@ -296,6 +301,61 @@ func (r *ContactRepository) ListContacts(ctx context.Context, params ListContact
 	}
 
 	return contacts, nil
+}
+
+// GetContactsByIDs retrieves live contacts matching any of ids. Soft-deleted
+// and unknown IDs are omitted from the result.
+func (r *ContactRepository) GetContactsByIDs(ctx context.Context, ids []uuid.UUID) ([]Contact, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	dbContacts, err := r.queries.GetContactsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	contacts := make([]Contact, len(dbContacts))
+	for i, dbContact := range dbContacts {
+		contacts[i] = convertDbContact(dbContact)
+	}
+	return contacts, nil
+}
+
+// UpcomingBirthday is one contact whose upcoming birthday falls within a
+// requested lookahead window.
+type UpcomingBirthday struct {
+	ContactID    uuid.UUID
+	FullName     string
+	Birthday     time.Time
+	NextBirthday time.Time
+	DaysUntil    int
+}
+
+// ListUpcomingBirthdays returns live contacts whose next birthday falls within
+// [today, today + withinDays], ordered by days_until, full_name, and id.
+func (r *ContactRepository) ListUpcomingBirthdays(ctx context.Context, today time.Time, withinDays, limit, offset int32) ([]UpcomingBirthday, error) {
+	rows, err := r.queries.ListUpcomingBirthdays(ctx, db.ListUpcomingBirthdaysParams{
+		Today:      today,
+		WithinDays: withinDays,
+		PageLimit:  limit,
+		PageOffset: offset,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UpcomingBirthday, 0, len(rows))
+	for _, row := range rows {
+		if row.Birthday == nil {
+			continue
+		}
+		out = append(out, UpcomingBirthday{
+			ContactID:    row.ID,
+			FullName:     row.FullName,
+			Birthday:     *row.Birthday,
+			NextBirthday: row.NextBirthday,
+			DaysUntil:    int(row.DaysUntil),
+		})
+	}
+	return out, nil
 }
 
 // ListContactNamesByIDs resolves a set of contact IDs to display names in one
@@ -489,11 +549,14 @@ func (r *ContactRepository) HardDeleteContact(ctx context.Context, id uuid.UUID)
 // same filters (and optional search) as ListContacts. Limit/Offset/Sort/Order
 // are ignored.
 func (r *ContactRepository) CountContacts(ctx context.Context, params ListContactsParams) (int64, error) {
+	asOf := asOfDate(params.AsOfDate)
 	return r.queries.CountContacts(ctx, db.CountContactsParams{
 		CadenceFilter:  params.CadenceFilter,
 		FollowupFilter: params.FollowupFilter,
+		DueFilter:      params.DueFilter,
+		DueThrough:     dueThrough(params.DueThrough, asOf),
 		SearchQuery:    searchQuery(params.Query),
-		AsOfDate:       asOfDate(params.AsOfDate),
+		AsOfDate:       asOf,
 	})
 }
 
@@ -512,6 +575,13 @@ func asOfDate(t time.Time) time.Time {
 	return t
 }
 
+func dueThrough(t, fallback time.Time) time.Time {
+	if t.IsZero() {
+		return fallback
+	}
+	return t
+}
+
 // ListContactIDsParams represents parameters for listing contact IDs
 type ListContactIDsParams struct {
 	Sort           string    `json:"sort,omitempty"`
@@ -525,13 +595,16 @@ type ListContactIDsParams struct {
 // ListContactIDs retrieves a list of contact IDs with optional sorting and search.
 // This is a lightweight method for navigation purposes.
 func (r *ContactRepository) ListContactIDs(ctx context.Context, params ListContactIDsParams) ([]uuid.UUID, error) {
+	asOf := asOfDate(params.AsOfDate)
 	dbIDs, err := r.queries.ListContactIDs(ctx, db.ListContactIDsParams{
 		CadenceFilter:  params.CadenceFilter,
 		FollowupFilter: params.FollowupFilter,
+		DueFilter:      "",
+		DueThrough:     asOf,
 		SearchQuery:    searchQuery(params.Search),
 		SortField:      params.Sort,
 		SortOrder:      params.Order,
-		AsOfDate:       asOfDate(params.AsOfDate),
+		AsOfDate:       asOf,
 	})
 	if err != nil {
 		return nil, err

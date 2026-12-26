@@ -304,3 +304,118 @@ func TestRevertOfALoggedConversationAndTheClock(t *testing.T) {
 		assert.True(t, recorded, "the revert's call records the recomputed clock")
 	})
 }
+
+// TestRevertOfSkipCycleAndUndoSkip observes reverting skip_cycle and undo_skip
+// calls through revert_call, and refusal when the contact's clock changed since.
+func TestRevertOfSkipCycleAndUndoSkip(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+
+	t.Run("reverting skip_cycle restores the pre-skip clock", func(t *testing.T) {
+		// spec: MCP-044.clock-recorded-and-revertible, MCP-041.clock-restored
+		c := f.seed(t, factory.WithCadence("monthly"))
+		before := service.ContactClockOf(f.contact(t, c.ID))
+
+		call := f.write(t, "skip_cycle", `"contact_id":"`+c.ID.String()+`"`, &struct{}{})
+		afterSkip := service.ContactClockOf(f.contact(t, c.ID))
+		require.NotEqual(t, before, afterSkip)
+		require.NotNil(t, afterSkip.LastSkippedAt)
+
+		f.revert(t, call)
+		assert.Equal(t, before, service.ContactClockOf(f.contact(t, c.ID)))
+	})
+
+	t.Run("reverting undo_skip restores the skipped clock", func(t *testing.T) {
+		// spec: MCP-044.clock-recorded-and-revertible, MCP-041.clock-restored
+		c := f.seed(t, factory.WithCadence("monthly"))
+		_, err := f.h.ContactService().SkipCycle(f.ctx, c.ID)
+		require.NoError(t, err)
+		skipped := service.ContactClockOf(f.contact(t, c.ID))
+		require.NotNil(t, skipped.LastSkippedAt)
+
+		call := f.write(t, "undo_skip", `"contact_id":"`+c.ID.String()+`"`, &struct{}{})
+		assert.Nil(t, f.contact(t, c.ID).LastSkippedAt)
+
+		f.revert(t, call)
+		assert.Equal(t, skipped, service.ContactClockOf(f.contact(t, c.ID)))
+	})
+
+	t.Run("reverting skip_cycle is refused when the clock changed since", func(t *testing.T) {
+		// spec: MCP-044.clock-recorded-and-revertible, MCP-042.changed-since-refused
+		c := f.seed(t, factory.WithCadence("monthly"))
+		call := f.write(t, "skip_cycle", `"contact_id":"`+c.ID.String()+`"`, &struct{}{})
+		_, err := f.h.ContactService().UndoSkip(f.ctx, c.ID)
+		require.NoError(t, err)
+
+		message := f.refused(t, call)
+		assert.Contains(t, message, "the clock of contact "+c.ID.String())
+	})
+
+	seedWindow := func(t *testing.T, id uuid.UUID, outbound, expiry time.Time) {
+		t.Helper()
+		repo := repository.NewContactRepository(f.h.Database().Queries)
+		repo.SetPool(f.h.Database().Pool)
+		require.NoError(t, repo.TestSeedContactCadenceFields(f.ctx, id, repository.TestCadenceSeed{
+			LastOutreachAt:     &outbound,
+			AwaitingReplyUntil: &expiry,
+		}))
+	}
+
+	t.Run("reverting skip_cycle on an awaiting-reply contact with no follow-up task restores awaiting_reply_until", func(t *testing.T) {
+		// spec: MCP-044.clock-recorded-and-revertible, MCP-041.clock-restored, MCP-027.clock
+		c := f.seed(t, factory.WithCadence("monthly"))
+		now := accelerated.GetCurrentTime()
+		seedWindow(t, c.ID, now.Add(-time.Hour), cadence.Today(now).AddDate(0, 0, 7))
+
+		before := f.contact(t, c.ID)
+		require.NotNil(t, before.AwaitingReplyUntil)
+		beforeClock := service.ContactClockOf(before)
+		beforeWindow := service.UTCPtr(before.AwaitingReplyUntil)
+
+		call := f.write(t, "skip_cycle", `"contact_id":"`+c.ID.String()+`"`, &struct{}{})
+		afterSkip := f.contact(t, c.ID)
+		assert.Nil(t, afterSkip.AwaitingReplyUntil, "skip_cycle clears awaiting_reply_until")
+
+		f.revert(t, call)
+		restored := f.contact(t, c.ID)
+		assert.Equal(t, beforeClock, service.ContactClockOf(restored))
+		assert.Equal(t, beforeWindow, service.UTCPtr(restored.AwaitingReplyUntil))
+	})
+
+	t.Run("reverting skip_cycle is refused when awaiting_reply_until changed since", func(t *testing.T) {
+		// spec: MCP-044.clock-recorded-and-revertible, MCP-042.changed-since-refused
+		c := f.seed(t, factory.WithCadence("monthly"))
+		now := accelerated.GetCurrentTime()
+		seedWindow(t, c.ID, now.Add(-2*time.Hour), cadence.Today(now).AddDate(0, 0, 7))
+
+		call := f.write(t, "skip_cycle", `"contact_id":"`+c.ID.String()+`"`, &struct{}{})
+		require.Nil(t, f.contact(t, c.ID).AwaitingReplyUntil)
+
+		newWindow := cadence.Today(now).AddDate(0, 0, 5)
+		tx, err := f.h.Database().Pool.Begin(f.ctx)
+		require.NoError(t, err)
+		_, err = f.h.ContactService().RestoreAwaitingReplyUntilTx(f.ctx, tx, c.ID, &newWindow)
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(f.ctx))
+
+		message := f.refused(t, call)
+		assert.Contains(t, message, "the awaiting_reply_until of contact "+c.ID.String())
+	})
+
+	t.Run("reverting skip_cycle that closed a pending follow-up reminder is refused", func(t *testing.T) {
+		// spec: MCP-044.clock-recorded-and-revertible, MCP-041.clock-restored, MCP-027.clock
+		c := f.seed(t, factory.WithCadence("monthly"))
+		now := accelerated.GetCurrentTime()
+		// Recording an outbound interaction opens both awaiting_reply_until and a pending follow-up task.
+		_, err := f.h.ManualInteractionHandler().Run(f.ctx, c.ID, repository.InteractionDirectionOutbound, now.Add(-time.Hour), "Ping")
+		require.NoError(t, err)
+
+		call := f.write(t, "skip_cycle", `"contact_id":"`+c.ID.String()+`"`, &struct{}{})
+		skippedClock := service.ContactClockOf(f.contact(t, c.ID))
+
+		message := f.refused(t, call)
+		assert.Contains(t, message, "follow-up reminder")
+		assert.Contains(t, message, "undo_skip")
+		assert.Equal(t, skippedClock, service.ContactClockOf(f.contact(t, c.ID)), "nothing changed on refusal")
+	})
+}

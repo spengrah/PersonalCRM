@@ -786,6 +786,34 @@ func (s *HouseholdService) GetContactHousehold(ctx context.Context, contactID uu
 	return s.contactHousehold(ctx, h)
 }
 
+// GetContactsHouseholds batch-loads the household each given live contact
+// belongs to, keyed by contact ID. Contacts in no household are absent.
+func (s *HouseholdService) GetContactsHouseholds(ctx context.Context, contactIDs []uuid.UUID) (map[uuid.UUID]Household, error) {
+	out := make(map[uuid.UUID]Household, len(contactIDs))
+	if len(contactIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.database.Queries.ListHouseholdsForContacts(ctx, contactIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ContactID] = Household{
+			ID:           row.ID,
+			EnvelopeName: row.EnvelopeName,
+			Address: Address{
+				Address1: row.Address1,
+				Address2: row.Address2,
+				City:     row.City,
+				State:    row.State,
+				Zip:      row.Zip,
+				Country:  row.Country,
+			},
+		}
+	}
+	return out, nil
+}
+
 // contactHousehold reads the contact page's view of household h, or of no
 // household when h is nil. The card is the current year's entry of the
 // household's history, which lists every year the household is on the list.

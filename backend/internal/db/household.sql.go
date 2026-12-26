@@ -439,6 +439,63 @@ func (q *Queries) ListHouseholdMembers(ctx context.Context, householdIds []uuid.
 	return items, nil
 }
 
+const ListHouseholdsForContacts = `-- name: ListHouseholdsForContacts :many
+SELECT m.contact_id, h.id, h.envelope_name, h.address_1, h.address_2, h.city, h.state, h.zip, h.country, h.has_address, h.created_at, h.updated_at
+FROM household_member m
+JOIN household h ON h.id = m.household_id
+JOIN live_contact c ON c.id = m.contact_id
+WHERE m.contact_id = ANY($1::uuid[])
+`
+
+type ListHouseholdsForContactsRow struct {
+	ContactID    uuid.UUID `json:"contact_id"`
+	ID           uuid.UUID `json:"id"`
+	EnvelopeName string    `json:"envelope_name"`
+	Address1     string    `json:"address_1"`
+	Address2     string    `json:"address_2"`
+	City         string    `json:"city"`
+	State        string    `json:"state"`
+	Zip          string    `json:"zip"`
+	Country      string    `json:"country"`
+	HasAddress   bool      `json:"has_address"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// The households the given live contacts belong to, keyed by contact_id.
+func (q *Queries) ListHouseholdsForContacts(ctx context.Context, contactIds []uuid.UUID) ([]*ListHouseholdsForContactsRow, error) {
+	rows, err := q.db.Query(ctx, ListHouseholdsForContacts, contactIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*ListHouseholdsForContactsRow{}
+	for rows.Next() {
+		var i ListHouseholdsForContactsRow
+		if err := rows.Scan(
+			&i.ContactID,
+			&i.ID,
+			&i.EnvelopeName,
+			&i.Address1,
+			&i.Address2,
+			&i.City,
+			&i.State,
+			&i.Zip,
+			&i.Country,
+			&i.HasAddress,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ListRelatedContactsForHousehold = `-- name: ListRelatedContactsForHousehold :many
 SELECT DISTINCT
     member.id AS member_id,

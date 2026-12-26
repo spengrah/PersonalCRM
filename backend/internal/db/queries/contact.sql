@@ -475,3 +475,73 @@ WHERE id = ANY(@ids::uuid[]) AND deleted_at IS NULL;
 -- name: ListLiveContactFullNames :many
 -- Every live contact's full name.
 SELECT full_name FROM live_contact;
+
+-- name: GetContactsByIDs :many
+-- Batch lookup of live contacts by ID set.
+SELECT * FROM contact
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND deleted_at IS NULL;
+
+-- name: ListUpcomingBirthdays :many
+-- Live contacts whose upcoming birthday falls within [today, today + within_days].
+-- Handles calendar year wraparound and Feb 29 birthdays (celebrated on Feb 28 in
+-- non-leap years, Feb 29 in leap years). Ordered deterministically by days_until,
+-- full_name, and id.
+WITH bounds AS (
+  SELECT
+    sqlc.arg(today)::date AS today,
+    EXTRACT(YEAR FROM sqlc.arg(today)::date)::int AS this_yr,
+    EXTRACT(YEAR FROM sqlc.arg(today)::date)::int + 1 AS next_yr
+),
+candidates AS (
+  SELECT
+    c.id,
+    c.full_name,
+    c.birthday,
+    b.today,
+    make_date(
+      b.this_yr,
+      EXTRACT(MONTH FROM c.birthday)::int,
+      CASE
+        WHEN EXTRACT(MONTH FROM c.birthday)::int = 2
+         AND EXTRACT(DAY FROM c.birthday)::int = 29
+         AND NOT ((b.this_yr % 4 = 0 AND b.this_yr % 100 <> 0) OR (b.this_yr % 400 = 0))
+        THEN 28
+        ELSE EXTRACT(DAY FROM c.birthday)::int
+      END
+    ) AS bday_this_yr,
+    make_date(
+      b.next_yr,
+      EXTRACT(MONTH FROM c.birthday)::int,
+      CASE
+        WHEN EXTRACT(MONTH FROM c.birthday)::int = 2
+         AND EXTRACT(DAY FROM c.birthday)::int = 29
+         AND NOT ((b.next_yr % 4 = 0 AND b.next_yr % 100 <> 0) OR (b.next_yr % 400 = 0))
+        THEN 28
+        ELSE EXTRACT(DAY FROM c.birthday)::int
+      END
+    ) AS bday_next_yr
+  FROM contact c
+  CROSS JOIN bounds b
+  WHERE c.deleted_at IS NULL
+    AND c.birthday IS NOT NULL
+),
+upcoming AS (
+  SELECT
+    id,
+    full_name,
+    birthday,
+    CASE WHEN bday_this_yr >= today THEN bday_this_yr ELSE bday_next_yr END AS next_birthday,
+    today
+  FROM candidates
+)
+SELECT
+  id,
+  full_name,
+  birthday,
+  next_birthday::date AS next_birthday,
+  (next_birthday - today)::int AS days_until
+FROM upcoming
+WHERE (next_birthday - today) >= 0
+  AND (next_birthday - today) <= sqlc.arg(within_days)::int
+ORDER BY days_until ASC, full_name ASC, id ASC
+LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);

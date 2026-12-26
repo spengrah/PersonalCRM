@@ -134,6 +134,10 @@ behaviors:
         text: search_contacts matches names and method values with the GUI's matching and ranking (CON-023, CON-068) and returns, per contact, its id, name, primary method, location and last-contacted date
       - key: profile-fields
         text: get_contact returns name, methods, cadence, contact-by, last contacted, location, birthday, how met, and household with mailing address
+      - key: unset-fields-null
+        text: get_contact returns unset profile fields (cadence, contact_by, last_contacted, location, birthday, how_met, household) explicitly as JSON null, and methods as an empty array when none are stored
+      - key: multi-id-read
+        text: get_contact with contact_ids (1 to 25 ids) returns contacts and not_found preserving caller order with duplicates deduplicated and unknown, soft-deleted, or merged ids in not_found; passing both or neither of contact_id and contact_ids, or an empty or over-25 contact_ids list, is refused as a tool error
       - key: profile-only
         text: get_contact returns no notes, facts, interactions or card state
       - key: deleted-not-found
@@ -554,7 +558,7 @@ behaviors:
       - key: reviewed
         text: an acceptance through review_proposal also records the accepted proposal, whom it is about and its state, before and after, with field reviewed
       - key: clock
-        text: a cadence change records the contact's clock — the due date and the skip state — before and after, with field clock, before the cadence row, whenever the cadence changed, even when the due date did not; a logged interaction records the clock before and after, moved or not, with field interaction_clock, before the interaction row
+        text: a cadence change records the contact's clock — the due date and the skip state — before and after, with field clock, before the cadence row, whenever the cadence changed, even when the due date did not; a logged interaction records the clock before and after, moved or not, with field interaction_clock, before the interaction row; skip_cycle records the clock under field clock, any cleared awaiting-reply window under field awaiting_reply_until, and any completed pending follow-up reminder under field follow_up_closed; undo_skip records the clock under field clock
       - key: creations-recorded-flag
         text: each call row says whether its change rows record the rows the call created; a row written before they did says they do not
     provenance: [MCP server design (2026-12-13), revert_call plan (2026-12-15)]
@@ -743,7 +747,7 @@ behaviors:
       - key: values-restored
         text: each value the call changed returns to its value before the call, an empty or unset value included
       - key: clock-restored
-        text: a cadence change's clock returns to its due date and skip state before the call through the cadence writer, after the cadence is set back, so a restored skip can be undone as the GUI's own can; the awaiting-reply window, which no cadence change writes, is left as it is
+        text: a cadence change's clock, or a skip_cycle or undo_skip clock change, returns to its due date and skip state before the call through the cadence writer, after any cadence change is set back, so a restored skip can be undone as the GUI's own can; a cadence change leaves the awaiting-reply window as it is, whereas reverting a skip_cycle that cleared awaiting_reply_until restores awaiting_reply_until when unchanged since, and reverting a skip_cycle that closed a pending follow-up reminder is refused because the closed reminder cannot be reopened
       - key: created-rows-removed
         text: each row the call created is removed as the GUI removes it, through the services the GUI's routes use — a contact soft-deleted, a contact method removed, a household deleted, an added note deleted, a notepad the call created deleted as an empty save deletes it, while an empty notepad that existed before the call is kept, a holiday card row the call created deleted once its values are back, so the household leaves that year's list, and an interaction's participation removed as did not happen
       - key: facts-ended
@@ -849,6 +853,56 @@ behaviors:
       - key: other-routes-unchanged
         text: /api/*, the Mac daemon's requests and /health are proxied as before
     provenance: [MCP server design (2026-12-13), infra/caddy/Caddyfile]
+
+  # --- Contacts & outreach (next version) ---
+
+  - id: MCP-043
+    title: Contacts are listed with outreach filters, sorts and pagination
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_contacts
+    then:
+      - key: filters-and-sorts
+        text: list_contacts filters by cadence_filter (has_cadence, no_cadence), followup_filter (has_followup, no_followup), and due (overdue, due_soon, due evaluated against today in the CRM timezone with within_days 1..365, default 7), and sorts by name, location, birthday, last_contacted, last_response_at, contact_by or cadence (asc or desc), defaulting to contact_by asc when due is set and name asc otherwise
+      - key: outreach-fields
+        text: each item carries id, full_name, primary_method, cadence, contact_by, last_contacted, location and awaiting_reply, with list text fields truncated per MCP-008
+      - key: paginated-live-only
+        text: only live contacts are returned, paginated per MCP-008 (default 10, max 25, opaque next_cursor, no total count, deterministic id tie-breaker)
+    provenance: [MCP server next scope (2026-12-26), ContactService.ListContacts]
+
+  - id: MCP-044
+    title: Cadence cycles can be skipped and undone through MCP
+    type: business-logic
+    status: current
+    surface: api
+    given: an agent with crm:write
+    when: it calls skip_cycle or undo_skip for a contact
+    then:
+      - key: skip-advances-clock
+        text: skip_cycle advances the contact's cadence cycle through ContactService.SkipCycleTx in the call transaction, returning contact_id, cadence, contact_by and last_skipped_at, and refuses contacts without a cadence or unknown/deleted contacts as tool errors
+      - key: undo-restores-clock
+        text: undo_skip restores the pre-skip contact_by through ContactService.UndoSkipTx while today is before the skipped-to date, returning the restored clock, and refuses contacts with no undoable skip or unknown/deleted contacts as tool errors
+      - key: clock-recorded-and-revertible
+        text: both tools record the contact clock change under EntityContact/clock in the same transaction, and skip_cycle also records any cleared awaiting_reply_until (restored by revert_call if unchanged since) and any closed pending follow-up task (causing revert_call to refuse and direct the agent to undo_skip to restore contact_by alone); revert_call refuses if the clock or awaiting_reply_until changed since
+    provenance: [MCP server next scope (2026-12-26), ContactService.SkipCycleTx, ContactService.UndoSkipTx]
+
+  - id: MCP-045
+    title: Upcoming birthdays are listed within a lookahead window
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_birthdays
+    then:
+      - key: window-and-wraparound
+        text: list_birthdays returns live contacts whose upcoming birthday falls within [today, today + within_days] in the CRM timezone (default within_days 30, range 1..365), handling calendar year wraparound
+      - key: feb-29-non-leap
+        text: a Feb 29 birthday is observed on Feb 28 in non-leap years and Feb 29 in leap years
+      - key: order-and-fields
+        text: results are ordered by days_until asc, full_name asc, id asc, paginated per MCP-008, each carrying contact_id, full_name (mcp.ListText), birthday (YYYY-MM-DD when birth_year_known is true, or MM-DD when the sentinel year 1900 indicates an unknown birth year), birth_year_known, next_birthday and days_until (0 for today)
+    provenance: [MCP server next scope (2026-12-26), ContactService.ListUpcomingBirthdays]
 
   # --- Holiday cards and households (next version) ---
 
