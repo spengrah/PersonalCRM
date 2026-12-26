@@ -85,18 +85,6 @@ WHERE src.contact_id = sqlc.arg(source_contact_id)
 
 -- name: SearchHouseholds :many
 -- Households whose envelope name or a live member's name contains the term,
--- with the city and state the contact page's join search shows.
-SELECT DISTINCT h.id, h.envelope_name, h.city, h.state, lower(h.envelope_name) AS sort_key
-FROM household h
-LEFT JOIN household_member m ON m.household_id = h.id
-LEFT JOIN live_contact c ON c.id = m.contact_id
-WHERE h.envelope_name ILIKE '%' || sqlc.arg(term)::text || '%'
-   OR c.full_name ILIKE '%' || sqlc.arg(term)::text || '%'
-ORDER BY sort_key, h.id
-LIMIT sqlc.arg(row_limit);
-
--- name: SearchHouseholdsPage :many
--- Households whose envelope name or a live member's name contains the term,
 -- ordered deterministically by envelope name then id, paged by limit and offset.
 SELECT DISTINCT h.id, h.envelope_name, h.city, h.state, lower(h.envelope_name) AS sort_key
 FROM household h
@@ -198,17 +186,7 @@ ON CONFLICT (household_id, year) DO UPDATE SET
     received = COALESCE(sqlc.narg(received)::boolean, hc.received),
     updated_at = NOW();
 
--- name: MarkAllHolidayCardsSent :execrows
--- Marks I sent on every household that is Sending for the year, has an
--- address and is not yet marked. It records no Sending choice.
-INSERT INTO holiday_card (household_id, year, sent)
-SELECT e.household_id, e.year, TRUE
-FROM holiday_card_effective e
-JOIN household h ON h.id = e.household_id
-WHERE e.year = sqlc.arg(year) AND e.sending AND h.has_address AND NOT e.sent
-ON CONFLICT (household_id, year) DO UPDATE SET sent = TRUE, updated_at = NOW();
-
--- name: MarkAllHolidayCardsSentReturning :many
+-- name: MarkAllHolidayCardsSent :many
 -- Marks I sent on every household that is Sending for the year, has an
 -- address and is not yet marked, returning each changed household and
 -- whether its card row for the year was newly inserted. It records no

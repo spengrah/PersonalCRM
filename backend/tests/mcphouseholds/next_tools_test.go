@@ -75,9 +75,14 @@ func TestListHolidayCards(t *testing.T) {
 	_, err = f.gui.SetCard(f.ctx, hCharlie, year, service.CardPatch{Sending: ptr(false), Received: ptr(true)})
 	require.NoError(t, err)
 
-	// Delta: sending with address, already sent.
+	// Delta: sending with fresh address, already sent and received (excluded from needs_address and received_not_sending).
 	hDelta := f.household(t, "Delta Family", service.Address{Address1: "300 Pine Rd", City: "Seattle", State: "WA"})
-	_, err = f.gui.SetCard(f.ctx, hDelta, year, service.CardPatch{Sending: ptr(true), Sent: ptr(true)})
+	_, err = f.gui.SetCard(f.ctx, hDelta, year, service.CardPatch{Sending: ptr(true), Sent: ptr(true), Received: ptr(true)})
+	require.NoError(t, err)
+
+	// Echo: not sending and without an address (excluded from sending and needs_address).
+	hEcho := f.household(t, "Echo Family", service.Address{})
+	_, err = f.gui.SetCard(f.ctx, hEcho, year, service.CardPatch{Sending: ptr(false)})
 	require.NoError(t, err)
 
 	t.Run("unfiltered default year returns all fields in deterministic order with no total", func(t *testing.T) {
@@ -89,11 +94,9 @@ func TestListHolidayCards(t *testing.T) {
 
 		var page listedCardsPage
 		f.OK(t, "list_holiday_cards", `{"intent":"review holiday card list"}`, &page)
-		require.Len(t, page.Items, 4)
+		require.Len(t, page.Items, 5)
 		assert.Empty(t, page.NextCursor)
-		assert.Equal(t, []uuid.UUID{hAlpha, hBravo, hCharlie, hDelta}, []uuid.UUID{
-			page.Items[0].HouseholdID, page.Items[1].HouseholdID, page.Items[2].HouseholdID, page.Items[3].HouseholdID,
-		})
+		assert.Equal(t, []uuid.UUID{hAlpha, hBravo, hCharlie, hDelta, hEcho}, cardItemIDs(page.Items))
 
 		alpha := page.Items[0]
 		assert.Equal(t, "Alpha Family", alpha.EnvelopeName.Text)
@@ -121,10 +124,13 @@ func TestListHolidayCards(t *testing.T) {
 		f.OK(t, "list_holiday_cards", fmt.Sprintf(`{"intent":"check sending","year":%d,"filter":"sending"}`, year), &sending)
 		assert.Equal(t, []uuid.UUID{hAlpha, hBravo, hDelta}, cardItemIDs(sending.Items))
 
+		// needs_address includes Sending households with no address OR a stale
+		// address, and excludes non-Sending households with no address.
 		var needsAddr listedCardsPage
-		f.OK(t, "list_holiday_cards", fmt.Sprintf(`{"intent":"check missing addresses","year":%d,"filter":"needs_address"}`, year), &needsAddr)
-		assert.Equal(t, []uuid.UUID{hBravo}, cardItemIDs(needsAddr.Items))
+		f.OK(t, "list_holiday_cards", fmt.Sprintf(`{"intent":"check missing or stale addresses","year":%d,"filter":"needs_address"}`, year), &needsAddr)
+		assert.Equal(t, []uuid.UUID{hAlpha, hBravo}, cardItemIDs(needsAddr.Items))
 
+		// received_not_sending excludes Sending households that also have Received=true.
 		var recNotSending listedCardsPage
 		f.OK(t, "list_holiday_cards", fmt.Sprintf(`{"intent":"check reciprocal","year":%d,"filter":"received_not_sending"}`, year), &recNotSending)
 		assert.Equal(t, []uuid.UUID{hCharlie}, cardItemIDs(recNotSending.Items))
@@ -137,7 +143,7 @@ func TestListHolidayCards(t *testing.T) {
 
 	t.Run("pagination and cursor validation", func(t *testing.T) {
 		// spec: MCP-050.paginated, MCP-008
-		var p1, p2 listedCardsPage
+		var p1, p2, p3 listedCardsPage
 		f.OK(t, "list_holiday_cards", `{"intent":"page 1","limit":2}`, &p1)
 		require.Len(t, p1.Items, 2)
 		assert.Equal(t, []uuid.UUID{hAlpha, hBravo}, cardItemIDs(p1.Items))
@@ -146,10 +152,39 @@ func TestListHolidayCards(t *testing.T) {
 		f.OK(t, "list_holiday_cards", fmt.Sprintf(`{"intent":"page 2","limit":2,"cursor":%q}`, p1.NextCursor), &p2)
 		require.Len(t, p2.Items, 2)
 		assert.Equal(t, []uuid.UUID{hCharlie, hDelta}, cardItemIDs(p2.Items))
-		assert.Empty(t, p2.NextCursor)
+		require.NotEmpty(t, p2.NextCursor)
+
+		f.OK(t, "list_holiday_cards", fmt.Sprintf(`{"intent":"page 3","limit":2,"cursor":%q}`, p2.NextCursor), &p3)
+		require.Len(t, p3.Items, 1)
+		assert.Equal(t, []uuid.UUID{hEcho}, cardItemIDs(p3.Items))
+		assert.Empty(t, p3.NextCursor)
 
 		text := f.Refused(t, "list_holiday_cards", `{"intent":"bad cursor","cursor":"!!!not-valid!!!"}`)
 		assert.Contains(t, text, "next_cursor")
+	})
+
+	t.Run("page bounds default 10 and max 25", func(t *testing.T) {
+		// spec: MCP-050.paginated, MCP-008
+		fb := newFixture(t)
+		for i := range 27 {
+			hid := fb.household(t, fmt.Sprintf("Household %02d", i), service.Address{})
+			_, err := fb.gui.SetCard(fb.ctx, hid, year, service.CardPatch{Sending: ptr(true)})
+			require.NoError(t, err)
+		}
+
+		var defPage listedCardsPage
+		fb.OK(t, "list_holiday_cards", `{"intent":"default limit"}`, &defPage)
+		assert.Len(t, defPage.Items, 10)
+		assert.NotEmpty(t, defPage.NextCursor)
+
+		var maxPage, tailPage listedCardsPage
+		fb.OK(t, "list_holiday_cards", `{"intent":"over max limit","limit":50}`, &maxPage)
+		assert.Len(t, maxPage.Items, 25)
+		require.NotEmpty(t, maxPage.NextCursor)
+
+		fb.OK(t, "list_holiday_cards", fmt.Sprintf(`{"intent":"tail page","limit":50,"cursor":%q}`, maxPage.NextCursor), &tailPage)
+		assert.Len(t, tailPage.Items, 2)
+		assert.Empty(t, tailPage.NextCursor)
 	})
 
 	t.Run("out-of-range year refused", func(t *testing.T) {

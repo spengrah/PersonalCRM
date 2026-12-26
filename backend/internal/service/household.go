@@ -443,7 +443,11 @@ func (s *HouseholdService) MarkAllSent(ctx context.Context, year int) (int64, er
 	if err := s.checkYear(year); err != nil {
 		return 0, err
 	}
-	return s.reader().MarkAllSent(ctx, int32(year))
+	rows, err := s.reader().MarkAllSent(ctx, int32(year))
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(rows)), nil
 }
 
 // LogReceived marks They sent for the year on a household, or on a contact's
@@ -554,25 +558,11 @@ func (s *HouseholdService) Search(ctx context.Context, term string) (*HouseholdS
 	}
 	repo := s.reader()
 	pattern := escapeLike(term)
-	households, err := repo.SearchHouseholds(ctx, pattern, householdSearchMax)
+	households, err := s.searchHouseholds(ctx, repo, pattern, householdSearchMax, 0)
 	if err != nil {
-		return nil, fmt.Errorf("search households: %w", err)
+		return nil, err
 	}
-	ids := make([]uuid.UUID, len(households))
-	for i, h := range households {
-		ids[i] = h.ID
-	}
-	memberRows, err := repo.ListMembers(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("list household members: %w", err)
-	}
-	members := membersByHousehold(memberRows)
-	for _, h := range households {
-		out.Households = append(out.Households, HouseholdMatch{
-			ID: h.ID, EnvelopeName: h.EnvelopeName, Members: members[h.ID],
-			LocationLabel: Address{City: h.City, State: h.State}.cityLabel(),
-		})
-	}
+	out.Households = households
 	contacts, err := repo.SearchContacts(ctx, pattern, householdSearchMax)
 	if err != nil {
 		return nil, fmt.Errorf("search contacts: %w", err)
@@ -590,8 +580,11 @@ func (s *HouseholdService) SearchHouseholds(ctx context.Context, term string, li
 	if term == "" {
 		return []HouseholdMatch{}, nil
 	}
-	repo := s.reader()
-	households, err := repo.SearchHouseholdsPage(ctx, escapeLike(term), limit, offset)
+	return s.searchHouseholds(ctx, s.reader(), escapeLike(term), limit, offset)
+}
+
+func (s *HouseholdService) searchHouseholds(ctx context.Context, repo *repository.HouseholdRepository, pattern string, limit, offset int32) ([]HouseholdMatch, error) {
+	households, err := repo.SearchHouseholds(ctx, pattern, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("search households: %w", err)
 	}

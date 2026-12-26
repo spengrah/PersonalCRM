@@ -618,7 +618,7 @@ func (s *HouseholdService) MarkAllSentTx(ctx context.Context, tx pgx.Tx, year in
 	if err := s.checkYear(year); err != nil {
 		return nil, err
 	}
-	rows, err := repository.NewHouseholdRepository(db.New(tx)).MarkAllSentReturning(ctx, int32(year))
+	rows, err := repository.NewHouseholdRepository(db.New(tx)).MarkAllSent(ctx, int32(year))
 	if err != nil {
 		return nil, err
 	}

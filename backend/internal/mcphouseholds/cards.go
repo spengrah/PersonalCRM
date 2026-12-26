@@ -49,7 +49,7 @@ type listCardsInput struct {
 	mcp.Call
 	mcp.PageInput
 	Year   *int   `json:"year,omitempty" jsonschema:"Year from 1900 to the current year; omit for the current year."`
-	Filter string `json:"filter,omitempty" jsonschema:"Optional filter: sending, needs_address, or received_not_sending. Omit for all households on that year's list."`
+	Filter string `json:"filter,omitempty" jsonschema:"Optional filter: sending, needs_address (no mailing address or stale address), or received_not_sending. Omit for all households on that year's list."`
 }
 
 type holidayCardItem struct {
@@ -73,7 +73,7 @@ func matchesCardFilter(row service.HolidayCardRow, filter string) bool {
 	case filterSending:
 		return row.Sending
 	case filterNeedsAddress:
-		return row.Sending && !row.HasAddress
+		return row.Sending && (!row.HasAddress || len(row.Stale) > 0)
 	case filterReceivedNotSending:
 		return row.Received && !row.Sending
 	default:

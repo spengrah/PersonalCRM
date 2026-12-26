@@ -30,7 +30,7 @@ func HouseholdTools(households *service.HouseholdService) []mcp.Tool {
 			"Read a household's holiday card state, by contact_id or household_id: the household, its mailing address, and per year sending_choice (what was set; null when never set, and then sending follows whether Spencer sent a card the year before), sending (whether Spencer sends a card that year), sent (Spencer sent it) and received (they sent one).",
 			mcp.RequiresPermission(mcp.PermissionCRMRead), getHolidayCards(households)),
 		mcp.Read("list_holiday_cards",
-			"List a year's holiday card households, ordered by envelope name. Filter by sending (Spencer is sending), needs_address (sending without a mailing address), or received_not_sending (they sent and Spencer is not sending); omit filter for every household on that year's list. Omit year for the current year.",
+			"List a year's holiday card households, ordered by envelope name. Filter by sending (Spencer is sending), needs_address (sending with no mailing address or a stale address), or received_not_sending (they sent and Spencer is not sending); omit filter for every household on that year's list. Omit year for the current year.",
 			mcp.RequiresPermission(mcp.PermissionCRMRead), listHolidayCards(households)),
 		mcp.Read("export_holiday_cards",
 			"Export a year's holiday card mailing list as a CSV for uploading to a card printer, together with left_out (sending households with no mailing address) and warnings (exported households whose address may be stale). Raise any left_out or warnings households with Spencer before uploading the CSV. Omit year for the current year.",
