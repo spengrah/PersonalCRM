@@ -177,8 +177,8 @@ func historyStatus(a *repository.Assertion, now time.Time) string {
 type findContactsByFactInput struct {
 	mcp.Call
 	mcp.PageInput
-	Predicate *string `json:"predicate,omitempty" jsonschema:"Optional curated person predicate key to narrow the search, such as works_at, lives_in, interested_in, tagged_as, job_title or preference."`
-	Query     string  `json:"query" jsonschema:"Required non-empty substring to match case-insensitively against the fact value, entity label, or related contact name."`
+	Predicate *string `json:"predicate,omitempty" jsonschema:"Optional curated person predicate key to narrow the search, such as works_at, lives_in, interested_in, tagged_as, job_title, preference or job_seeking."`
+	Query     string  `json:"query" jsonschema:"Required non-empty substring to match case-insensitively against a fact's text, date (YYYY-MM-DD), or numeric value, entity label, or related contact name; for boolean predicates (job_seeking, on_sabbatical, traveling), pass \"true\" or \"false\"."`
 }
 
 // contactByFact is one find_contacts_by_fact item: a live contact with its

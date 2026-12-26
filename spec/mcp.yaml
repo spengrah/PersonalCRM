@@ -164,7 +164,7 @@ behaviors:
     when: it calls find_contacts_by_fact with a non-empty query and an optional predicate
     then:
       - key: matches-current-accepted
-        text: returns live contacts holding a current accepted curated person fact or edge whose text value, entity label or normalized name, or related live contact name matches query case-insensitively with LIKE metacharacters escaped, narrowed to predicate when given
+        text: returns live contacts holding a current accepted curated person fact or edge whose text, date, or numeric value, boolean value ("true" or "false" case-insensitively), entity label or normalized name, or related live contact name matches query case-insensitively with LIKE metacharacters escaped, narrowed to predicate when given
       - key: grouped-no-duplicates
         text: each matching contact appears at most once across paginated results in deterministic name-and-id order, carrying its id, name, primary method, location and every matching fact
       - key: excludes-non-current-and-deleted

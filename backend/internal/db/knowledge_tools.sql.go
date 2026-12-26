@@ -53,6 +53,11 @@ WHERE EXISTS (
           (a.object_node_id IS NULL AND (
               (a.value_text IS NOT NULL AND a.value_text ILIKE $3::text ESCAPE '\')
               OR (a.value_date IS NOT NULL AND to_char(a.value_date, 'YYYY-MM-DD') ILIKE $3::text ESCAPE '\')
+              OR (a.value_num IS NOT NULL AND a.value_num::text ILIKE $3::text ESCAPE '\')
+              OR (a.value_bool IS NOT NULL AND (
+                  (a.value_bool = TRUE AND LOWER($4::text) = 'true')
+                  OR (a.value_bool = FALSE AND LOWER($4::text) = 'false')
+              ))
           ))
           OR (a.object_node_id IS NOT NULL AND ob.id IS NOT NULL AND ob.deleted_at IS NULL AND (
               (ob.type = 'person' AND oc.id IS NOT NULL AND oc.full_name ILIKE $3::text ESCAPE '\')
@@ -64,13 +69,14 @@ WHERE EXISTS (
       )
 )
 ORDER BY LOWER(c.full_name) ASC, c.full_name ASC, c.id ASC
-LIMIT $5 OFFSET $4
+LIMIT $6 OFFSET $5
 `
 
 type FindContactsByFactParams struct {
 	Now       *time.Time `json:"now"`
 	Predicate *string    `json:"predicate"`
 	Pattern   string     `json:"pattern"`
+	RawQuery  string     `json:"raw_query"`
 	RowOffset int32      `json:"row_offset"`
 	RowLimit  int32      `json:"row_limit"`
 }
@@ -98,6 +104,7 @@ func (q *Queries) FindContactsByFact(ctx context.Context, arg FindContactsByFact
 		arg.Now,
 		arg.Predicate,
 		arg.Pattern,
+		arg.RawQuery,
 		arg.RowOffset,
 		arg.RowLimit,
 	)
@@ -464,6 +471,11 @@ WHERE c.id = ANY($1::uuid[])
       (a.object_node_id IS NULL AND (
           (a.value_text IS NOT NULL AND a.value_text ILIKE $4::text ESCAPE '\')
           OR (a.value_date IS NOT NULL AND to_char(a.value_date, 'YYYY-MM-DD') ILIKE $4::text ESCAPE '\')
+          OR (a.value_num IS NOT NULL AND a.value_num::text ILIKE $4::text ESCAPE '\')
+          OR (a.value_bool IS NOT NULL AND (
+              (a.value_bool = TRUE AND LOWER($5::text) = 'true')
+              OR (a.value_bool = FALSE AND LOWER($5::text) = 'false')
+          ))
       ))
       OR (a.object_node_id IS NOT NULL AND ob.id IS NOT NULL AND ob.deleted_at IS NULL AND (
           (ob.type = 'person' AND oc.id IS NOT NULL AND oc.full_name ILIKE $4::text ESCAPE '\')
@@ -481,6 +493,7 @@ type ListMatchingContactFactsParams struct {
 	Now        *time.Time  `json:"now"`
 	Predicate  *string     `json:"predicate"`
 	Pattern    string      `json:"pattern"`
+	RawQuery   string      `json:"raw_query"`
 }
 
 type ListMatchingContactFactsRow struct {
@@ -507,6 +520,7 @@ func (q *Queries) ListMatchingContactFacts(ctx context.Context, arg ListMatching
 		arg.Now,
 		arg.Predicate,
 		arg.Pattern,
+		arg.RawQuery,
 	)
 	if err != nil {
 		return nil, err

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"personal-crm/backend/internal/repository"
+	"personal-crm/backend/internal/service"
 	"personal-crm/backend/internal/synthetic/factory"
 
 	"github.com/google/uuid"
@@ -15,15 +17,15 @@ import (
 )
 
 type matchedContact struct {
-	ContactID     uuid.UUID `json:"contact_id"`
-	FullName      struct {
+	ContactID uuid.UUID `json:"contact_id"`
+	FullName  struct {
 		Text      string `json:"text"`
 		Truncated bool   `json:"truncated"`
 	} `json:"full_name"`
 	PrimaryMethod *struct {
-		ID        uuid.UUID `json:"id"`
-		Type      string    `json:"type"`
-		Value     struct {
+		ID    uuid.UUID `json:"id"`
+		Type  string    `json:"type"`
+		Value struct {
 			Text      string `json:"text"`
 			Truncated bool   `json:"truncated"`
 		} `json:"value"`
@@ -161,6 +163,57 @@ func TestFindContactsByFact(t *testing.T) {
 		assert.Equal(t, parent.ID, *res.Items[0].Matches[0].ObjectContactID)
 		require.NotNil(t, res.Items[0].Matches[0].ObjectLabel)
 		assert.Equal(t, parent.FullName, res.Items[0].Matches[0].ObjectLabel.Text)
+
+		// Symmetric edge (knows) matches from both subject and object sides.
+		f.generating.Lock()
+		symSpecA := f.h.Generator().Contact()
+		symSpecB := f.h.Generator().Contact()
+		f.generating.Unlock()
+		symSpecA.FullName = "SymA" + uuid.NewString()[:8]
+		symSpecB.FullName = "SymB" + uuid.NewString()[:8]
+		symA, err := f.h.SeedContact(f.ctx, symSpecA)
+		require.NoError(t, err)
+		symB, err := f.h.SeedContact(f.ctx, symSpecB)
+		require.NoError(t, err)
+
+		f.assertFact(t, symA.ID, `"predicate":"knows","object_contact_id":"`+symB.ID.String()+`"`)
+
+		fromObject := f.findByFact(t, `"predicate":"knows","query":"`+symA.FullName+`","limit":25`)
+		assert.Equal(t, []uuid.UUID{symB.ID}, matchedIDs(fromObject.Items))
+		require.Len(t, fromObject.Items[0].Matches, 1)
+		assert.Equal(t, "knows", fromObject.Items[0].Matches[0].Predicate)
+		require.NotNil(t, fromObject.Items[0].Matches[0].ObjectContactID)
+		assert.Equal(t, symA.ID, *fromObject.Items[0].Matches[0].ObjectContactID)
+
+		fromSubject := f.findByFact(t, `"predicate":"knows","query":"`+symB.FullName+`","limit":25`)
+		assert.Equal(t, []uuid.UUID{symA.ID}, matchedIDs(fromSubject.Items))
+	})
+
+	t.Run("boolean predicates match true and false case-insensitively without substring false positives", func(t *testing.T) {
+		// spec: MCP-057.matches-current-accepted
+		t.Parallel()
+		seeking := f.seed(t)
+		notSeeking := f.seed(t)
+		f.assertFact(t, seeking, `"predicate":"job_seeking","value":true`)
+		f.assertFact(t, notSeeking, `"predicate":"job_seeking","value":false`)
+
+		yes := f.findByFact(t, `"predicate":"job_seeking","query":"TRUE","limit":25`)
+		assert.Contains(t, matchedIDs(yes.Items), seeking)
+		assert.NotContains(t, matchedIDs(yes.Items), notSeeking)
+		for _, item := range yes.Items {
+			if item.ContactID == seeking {
+				require.Len(t, item.Matches, 1)
+				assert.JSONEq(t, `true`, string(item.Matches[0].Value))
+			}
+		}
+
+		no := f.findByFact(t, `"predicate":"job_seeking","query":"false","limit":25`)
+		assert.Contains(t, matchedIDs(no.Items), notSeeking)
+		assert.NotContains(t, matchedIDs(no.Items), seeking)
+
+		// Partial substring "al" must not spuriously match boolean false.
+		partial := f.findByFact(t, `"predicate":"job_seeking","query":"al","limit":25`)
+		assert.NotContains(t, matchedIDs(partial.Items), notSeeking)
 	})
 
 	t.Run("LIKE metacharacters are escaped", func(t *testing.T) {
@@ -197,6 +250,24 @@ func TestFindContactsByFact(t *testing.T) {
 		// Expired assertion (valid_to in the past): must not appear.
 		expiredContact := f.seed(t)
 		f.assertFact(t, expiredContact, `"predicate":"job_title","value":"Past `+token+`","valid_from":"2020-01-01","valid_to":"2020-06-01"`)
+
+		// Future assertion (valid_from in the future): must not appear.
+		futureContact := f.seed(t)
+		f.assertFact(t, futureContact, `"predicate":"job_title","value":"Future `+token+`","valid_from":"2099-01-01"`)
+
+		// Retracted assertion: must not appear.
+		retractedContact := f.seed(t)
+		retracted := f.assertFact(t, retractedContact, `"predicate":"job_title","value":"Retracted `+token+`"`)
+		_, err := f.assert.Retract(f.ctx, retracted.ID, service.RetractRequest{})
+		require.NoError(t, err)
+
+		// Deleted entity node: must not appear (KNW-019).
+		deletedEntityContact := f.seed(t)
+		deletedEntityEdge := f.assertFact(t, deletedEntityContact, `"predicate":"works_at","label":"DeletedOrg `+token+`"`)
+		edgeRow, err := repository.NewAssertionRepository(f.h.Database().Queries).GetAssertion(f.ctx, deletedEntityEdge.ID)
+		require.NoError(t, err)
+		require.NotNil(t, edgeRow.ObjectNodeID)
+		require.NoError(t, repository.NewNodeRepository(f.h.Database().Queries).SoftDeleteNode(f.ctx, *edgeRow.ObjectNodeID))
 
 		// Soft-deleted contact: must not appear.
 		deletedContact := f.seed(t)

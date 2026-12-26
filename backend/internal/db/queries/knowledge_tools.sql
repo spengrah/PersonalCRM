@@ -162,6 +162,11 @@ WHERE EXISTS (
           (a.object_node_id IS NULL AND (
               (a.value_text IS NOT NULL AND a.value_text ILIKE sqlc.arg(pattern)::text ESCAPE '\')
               OR (a.value_date IS NOT NULL AND to_char(a.value_date, 'YYYY-MM-DD') ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+              OR (a.value_num IS NOT NULL AND a.value_num::text ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+              OR (a.value_bool IS NOT NULL AND (
+                  (a.value_bool = TRUE AND LOWER(sqlc.arg(raw_query)::text) = 'true')
+                  OR (a.value_bool = FALSE AND LOWER(sqlc.arg(raw_query)::text) = 'false')
+              ))
           ))
           OR (a.object_node_id IS NOT NULL AND ob.id IS NOT NULL AND ob.deleted_at IS NULL AND (
               (ob.type = 'person' AND oc.id IS NOT NULL AND oc.full_name ILIKE sqlc.arg(pattern)::text ESCAPE '\')
@@ -229,6 +234,11 @@ WHERE c.id = ANY(sqlc.arg(contact_ids)::uuid[])
       (a.object_node_id IS NULL AND (
           (a.value_text IS NOT NULL AND a.value_text ILIKE sqlc.arg(pattern)::text ESCAPE '\')
           OR (a.value_date IS NOT NULL AND to_char(a.value_date, 'YYYY-MM-DD') ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+          OR (a.value_num IS NOT NULL AND a.value_num::text ILIKE sqlc.arg(pattern)::text ESCAPE '\')
+          OR (a.value_bool IS NOT NULL AND (
+              (a.value_bool = TRUE AND LOWER(sqlc.arg(raw_query)::text) = 'true')
+              OR (a.value_bool = FALSE AND LOWER(sqlc.arg(raw_query)::text) = 'false')
+          ))
       ))
       OR (a.object_node_id IS NOT NULL AND ob.id IS NOT NULL AND ob.deleted_at IS NULL AND (
           (ob.type = 'person' AND oc.id IS NOT NULL AND oc.full_name ILIKE sqlc.arg(pattern)::text ESCAPE '\')

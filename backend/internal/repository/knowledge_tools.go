@@ -223,11 +223,13 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // substring, LIKE metacharacters escaped), optionally narrowed to predicate,
 // ordered deterministically by LOWER(full_name), full_name, contact_id.
 func (r *KnowledgeToolRepository) FindContactsByFact(ctx context.Context, predicate *string, query string, now time.Time, limit, offset int32) ([]FactMatchedContact, error) {
-	pattern := "%" + likeEscaper.Replace(strings.TrimSpace(query)) + "%"
+	trimmed := strings.TrimSpace(query)
+	pattern := "%" + likeEscaper.Replace(trimmed) + "%"
 	rows, err := r.queries.FindContactsByFact(ctx, db.FindContactsByFactParams{
 		Now:       &now,
 		Predicate: predicate,
 		Pattern:   pattern,
+		RawQuery:  trimmed,
 		RowLimit:  limit,
 		RowOffset: offset,
 	})
@@ -266,6 +268,7 @@ func (r *KnowledgeToolRepository) FindContactsByFact(ctx context.Context, predic
 		Now:        &now,
 		Predicate:  predicate,
 		Pattern:    pattern,
+		RawQuery:   trimmed,
 	})
 	if err != nil {
 		return nil, err
