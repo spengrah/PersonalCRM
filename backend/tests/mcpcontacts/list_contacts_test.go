@@ -138,12 +138,6 @@ func TestListContacts(t *testing.T) {
 		require.GreaterOrEqual(t, len(cadAsc.Items), 2)
 		assert.Equal(t, noCadence.ID, cadAsc.Items[0].ID, "no-cadence is first under cadence asc")
 
-		for _, sortField := range []string{"location", "birthday", "last_contacted", "last_response_at"} {
-			var p listContactsPage
-			f.OK(t, "list_contacts", `{"intent":"sort check","sort":"`+sortField+`","order":"asc"}`, &p)
-			assert.Len(t, p.Items, 6, "sort=%s returns all 6 contacts", sortField)
-		}
-
 		// 8. Invalid filters, sort, order, within_days, cursor are refused as tool errors.
 		f.Refused(t, "list_contacts", `{"intent":"bad due","due":"tomorrow"}`)
 		f.Refused(t, "list_contacts", `{"intent":"bad cadence","cadence_filter":"weekly"}`)
@@ -188,6 +182,51 @@ func TestListContacts(t *testing.T) {
 		}
 		assert.Equal(t, seededIDs, gotIDs, "live contacts only, deterministic order across pages")
 	})
+
+	t.Run("sorts by location, birthday, last_contacted, and last_response_at", func(t *testing.T) {
+		// spec: MCP-043.filters-and-sorts
+		t.Parallel()
+		f := newFixture(t)
+		now := accelerated.GetCurrentTime()
+
+		c1 := f.seed(t, factory.WithExplicitName("One", "Sort"),
+			factory.WithLocation("Zurich"),
+			factory.WithBirthday(time.Date(1995, 6, 15, 0, 0, 0, 0, time.UTC)))
+		c2 := f.seed(t, factory.WithExplicitName("Two", "Sort"),
+			factory.WithLocation("Boston"),
+			factory.WithBirthday(time.Date(1985, 3, 10, 0, 0, 0, 0, time.UTC)))
+		c3 := f.seed(t, factory.WithExplicitName("Three", "Sort"),
+			factory.WithLocation("Miami"),
+			factory.WithBirthday(time.Date(1990, 9, 20, 0, 0, 0, 0, time.UTC)))
+
+		// c3 contacted earliest (-72h), c1 middle (-24h), c2 most recent (-1h);
+		// inbound responses: c1 earliest (-24h), c2 most recent (-1h), c3 has none (NULLS LAST).
+		_, err := f.h.ManualInteractionHandler().Run(f.ctx, c3.ID, repository.InteractionDirectionMutual, now.Add(-72*time.Hour), "Old coffee")
+		require.NoError(t, err)
+		_, err = f.h.ManualInteractionHandler().Run(f.ctx, c1.ID, repository.InteractionDirectionInbound, now.Add(-24*time.Hour), "Reply 1")
+		require.NoError(t, err)
+		_, err = f.h.ManualInteractionHandler().Run(f.ctx, c2.ID, repository.InteractionDirectionInbound, now.Add(-time.Hour), "Reply 2")
+		require.NoError(t, err)
+
+		idsOf := func(sortField, order string) []uuid.UUID {
+			var p listContactsPage
+			f.OK(t, "list_contacts", `{"intent":"sort check","sort":"`+sortField+`","order":"`+order+`"}`, &p)
+			ids := make([]uuid.UUID, len(p.Items))
+			for i, item := range p.Items {
+				ids[i] = item.ID
+			}
+			return ids
+		}
+
+		// location asc: Boston (c2), Miami (c3), Zurich (c1)
+		assert.Equal(t, []uuid.UUID{c2.ID, c3.ID, c1.ID}, idsOf("location", "asc"))
+		// birthday asc: 1985 (c2), 1990 (c3), 1995 (c1)
+		assert.Equal(t, []uuid.UUID{c2.ID, c3.ID, c1.ID}, idsOf("birthday", "asc"))
+		// last_contacted asc: -72h (c3), -24h (c1), -1h (c2)
+		assert.Equal(t, []uuid.UUID{c3.ID, c1.ID, c2.ID}, idsOf("last_contacted", "asc"))
+		// last_response_at desc (NULLS LAST): -1h (c2), -24h (c1), -72h mutual (c3)
+		assert.Equal(t, []uuid.UUID{c2.ID, c1.ID, c3.ID}, idsOf("last_response_at", "desc"))
+	})
 }
 
 // TestListContactsDueInZone observes list_contacts due=overdue and due=due_soon
@@ -206,6 +245,7 @@ func TestListContactsDueInZone(t *testing.T) {
 
 func TestListContactsDueInZoneChild(t *testing.T) {
 	loc := zonetest.Zone(t)
+	t.Parallel()
 	f := newFixture(t)
 	nowLocal := accelerated.GetCurrentTime().In(loc)
 	today := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, time.UTC)

@@ -349,8 +349,10 @@ func (s *ContactService) SkipCycle(ctx context.Context, id uuid.UUID) (contact *
 }
 
 // SkipCycleTx is SkipCycle inside the caller's transaction. It returns the
-// updated contact and the clock overwrite recorded under the contact's
-// cadence lock so MCP writes can log and revert it atomically.
+// updated contact and the overwrites recorded under the contact's cadence
+// lock — ContactFieldClock, ContactFieldAwaitingReplyUntil when an active
+// window was cleared, and ContactFieldFollowUpClosed when a pending follow-up
+// reminder was completed — so MCP writes can log and revert or refuse cleanly.
 func (s *ContactService) SkipCycleTx(ctx context.Context, tx pgx.Tx, id uuid.UUID) (*repository.Contact, []ContactOverwrite, error) {
 	if s.cadence == nil {
 		return nil, nil, errors.New("skip cycle: cadence updater not wired")
@@ -841,13 +843,15 @@ func (s *ContactService) RestoreAwaitingReplyUntilTx(ctx context.Context, tx pgx
 	return stored, s.cadence.ApplyAwaitingReplyUntilOverride(ctx, tx, id, until)
 }
 
-// ContactOverwrite is one contact field a patch changed. Field is
-// ContactFieldFullName, ContactFieldCadence or ContactFieldClock. Previous is
+// ContactOverwrite is one contact field a patch or skip changed. Field is
+// ContactFieldFullName, ContactFieldCadence, ContactFieldClock,
+// ContactFieldAwaitingReplyUntil or ContactFieldFollowUpClosed. Previous is
 // the stored value read under the contact row lock the update takes, and
-// Current the value written: a string, nil for a cadence that is unset, or a
-// ContactClock. A cadence change's clock overwrite comes before its cadence
-// overwrite, so a reversal that undoes them newest first sets the cadence
-// back before the clock.
+// Current the value written: a string, nil for a cadence or window that is
+// unset, a ContactClock, a *time.Time for awaiting_reply_until, or the closed
+// follow-up task's uuid.UUID. A cadence change's clock overwrite comes before
+// its cadence overwrite, so a reversal that undoes them newest first sets the
+// cadence back before the clock.
 type ContactOverwrite struct {
 	Field    string
 	Previous any

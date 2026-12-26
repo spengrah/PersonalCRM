@@ -159,6 +159,7 @@ func TestListBirthdaysInZone(t *testing.T) {
 
 func TestListBirthdaysInZoneChild(t *testing.T) {
 	loc := zonetest.Zone(t)
+	t.Parallel()
 	f := newFixture(t)
 	nowLocal := accelerated.GetCurrentTime().In(loc)
 	today := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, time.UTC)
