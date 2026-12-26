@@ -80,7 +80,7 @@ behaviors:
     type: invariant
     status: current
     surface: api
-    statement: each tool is declared once with an access policy (one required permission; any of a set the registry derives, for batch; or any agent, for send_feedback); tools/list returns exactly the tools the caller's valid grants satisfy, and tools/call of any other tool fails with the same JSON-RPC error as a tool that does not exist
+    statement: each tool is declared once with an access policy (one required permission; any of a declared set, such as list_calls and get_call; any of a set the registry derives, for batch; or any agent, for send_feedback); tools/list returns exactly the tools the caller's valid grants satisfy, and tools/call of any other tool fails with the same JSON-RPC error as a tool that does not exist
     provenance: [MCP server design (2026-12-13)]
     notes: Checks run in this order for each call — authenticate, look up the tool and check permission, validate the input schema, take the request-ID lock and check for a replay (writes), run the handler.
 
@@ -573,18 +573,46 @@ behaviors:
     provenance: [MCP server design (2026-12-13)]
 
   - id: MCP-030
-    title: The call log is read only with calls:read
+    title: The call log reads own calls with crm:read and every agent's calls with calls:read
     type: api
     status: current
     surface: api
-    given: an agent with calls:read
+    given: an agent with crm:read or calls:read
     when: it calls list_calls or get_call
     then:
       - key: list-filters
         text: list_calls filters by agent, tool, outcome and feedback only
       - key: get-whole
         text: get_call returns one call with its arguments, result and change rows whole
-    provenance: [MCP server design (2026-12-13)]
+      - key: all-agents-with-calls-read
+        text: with calls:read, list_calls lists every agent's calls and filters by any agent_id, and get_call reads any agent's call
+      - key: own-calls-with-crm-read
+        text: with crm:read without calls:read, list_calls returns only the calling agent's own calls (refusing another agent's agent_id as a tool error) and get_call returns only the calling agent's own calls (answering another agent's call_id with the same not_found tool error as a nonexistent id)
+      - key: neither-denied
+        text: an agent holding neither crm:read nor calls:read neither lists nor can call list_calls or get_call
+    provenance: [MCP server design (2026-12-13), MCP server next scope (2026-12-26)]
+
+  # --- Import queue ---
+
+  - id: MCP-063
+    title: Import candidates are read-only and sorted by match confidence
+    type: api
+    status: current
+    surface: api
+    given: an agent with crm:read
+    when: it calls list_import_candidates
+    then:
+      - key: confidence-sorted
+        text: unmatched external contacts are returned in confidence-descending, display-name-ascending, id-ascending order with identifying fields (display name, emails, phones, addresses, metadata) and any suggested contact match
+      - key: source-filter
+        text: source restricts the list to that source or source group (such as gmail)
+      - key: unresolved-telegram-opt-in
+        text: unresolved Telegram candidates are excluded by default and included when include_unresolved_telegram is true
+      - key: paginated-no-totals
+        text: results page by opaque cursor (default 10, max 25) with text fields over 2,000 characters truncated and flagged, and return no total or hidden counts (MCP-008)
+      - key: read-only-no-triage
+        text: list_import_candidates carries readOnlyHint, requires crm:read, and exposes no unmatched-identity or import/link/ignore write behavior
+    provenance: [MCP server next scope (2026-12-26), SuggestionService.BuildSortedCandidates]
 
   - id: MCP-031
     title: A category's contents are never filtered by who wrote them

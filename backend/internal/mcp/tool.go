@@ -71,6 +71,15 @@ func RequiresPermission(p Permission) Policy {
 	return Policy{kind: requiresPermission, permissions: []Permission{p}}
 }
 
+// RequiresAnyOf admits a caller holding any one of perms. It panics when
+// perms is empty.
+func RequiresAnyOf(perms ...Permission) Policy {
+	if len(perms) == 0 {
+		panic("mcp: RequiresAnyOf needs at least one permission")
+	}
+	return Policy{kind: requiresAnyOf, permissions: slices.Clone(perms)}
+}
+
 // AnyAgent admits every caller, one holding no permission included. Only
 // send_feedback has it.
 func AnyAgent() Policy {
@@ -92,8 +101,14 @@ func (p Policy) admits(perms []Permission) bool {
 
 // ReadEnv is what a read handler knows of its call.
 type ReadEnv struct {
-	CallID  uuid.UUID
-	AgentID uuid.UUID
+	CallID      uuid.UUID
+	AgentID     uuid.UUID
+	permissions []Permission
+}
+
+// Has reports whether the caller holds p.
+func (e ReadEnv) Has(p Permission) bool {
+	return slices.Contains(e.permissions, p)
 }
 
 // WriteEnv is what a write handler knows of its call. The handler writes

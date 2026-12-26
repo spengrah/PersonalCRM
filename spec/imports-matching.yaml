@@ -153,11 +153,10 @@ behaviors:
     given: unmatched external contacts
     when: the candidate list is requested
     then:
-      - candidates are sorted by suggestion confidence descending before pagination; unsuggested candidates order by name with empty names last
+      - candidates are sorted by suggestion confidence descending before pagination, breaking equal-confidence ties by display name ascending (empty names last) and then external contact id ascending; unsuggested candidates order by display name ascending (empty names last) and then external contact id ascending
       - unresolved telegram peers are hidden by default, with a count surfaced and an opt-in include flag
       - weak title-derived discovery rows never appear in this list; they surface only through the grouped names section
     provenance: [ListImportCandidates, SuggestionService.BuildSortedCandidates, external_contact.sql unmatched queries]
-    notes: Equal-confidence suggested candidates currently have no tie-breaker among themselves.
 
   - id: IMP-011
     title: Import-as-new is guarded

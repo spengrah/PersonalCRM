@@ -12,6 +12,7 @@ import (
 	"personal-crm/backend/internal/mcpagent"
 	"personal-crm/backend/internal/mcpcontacts"
 	"personal-crm/backend/internal/mcphouseholds"
+	"personal-crm/backend/internal/mcpimports"
 	"personal-crm/backend/internal/mcpinteractions"
 	"personal-crm/backend/internal/mcpknowledge"
 	"personal-crm/backend/internal/mcpnotes"
@@ -32,6 +33,7 @@ type ToolDeps struct {
 	Research     mcpresearch.ResearchToolDeps
 	Notes        *service.NoteService
 	Interactions mcpinteractions.InteractionToolDeps
+	Suggestions  *service.SuggestionService
 	// Corrections and Assert are what revert_call removes an interaction
 	// and ends a fact through.
 	Corrections *service.InteractionCorrectionService
@@ -51,6 +53,7 @@ func Tools(deps ToolDeps) []mcp.Tool {
 		mcpnotes.NoteTools(deps.Notes),
 		mcpinteractions.InteractionTools(deps.Interactions),
 		mcphouseholds.HouseholdTools(deps.Contacts.Households),
+		mcpimports.ImportTools(deps.Suggestions),
 	)
 	reverser := mcprevert.New(mcprevert.Deps{
 		Contacts:    deps.Contacts.Contacts,

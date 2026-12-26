@@ -25,11 +25,11 @@ func AgentTools(calls *repository.MCPRepository) []mcp.Tool {
 			"Tell Spencer that no tool fits what you need, or that a tool's result was not what you expected. Say what you were trying to do. Spencer reads feedback in the call log.",
 			mcp.AnyAgent(), false, sendFeedback),
 		mcp.Read("list_calls",
-			"List MCP tool calls, newest first: the agent, tool, intent, arguments, result and outcome of each. Fields over 2,000 characters are cut short and marked truncated; get_call returns one call whole.",
-			mcp.RequiresPermission(mcp.PermissionCallsRead), listCalls(calls)),
+			"List MCP tool calls, newest first: the agent, tool, intent, arguments, result and outcome of each. With crm:read alone, lists only your own calls; with calls:read, lists every agent's calls. Fields over 2,000 characters are cut short and marked truncated; get_call returns one call whole.",
+			mcp.RequiresAnyOf(mcp.PermissionCRMRead, mcp.PermissionCallsRead), listCalls(calls)),
 		mcp.Read("get_call",
-			"Read one call whole: its arguments, its result, the previous and current value of each field it changed, and for a batch each operation's call. An agent undoes one of its own writes with revert_call.",
-			mcp.RequiresPermission(mcp.PermissionCallsRead), getCall(calls)),
+			"Read one call whole: its arguments, its result, the previous and current value of each field it changed, and for a batch each operation's call. With crm:read alone, reads only your own calls. An agent undoes one of its own writes with revert_call.",
+			mcp.RequiresAnyOf(mcp.PermissionCRMRead, mcp.PermissionCallsRead), getCall(calls)),
 	}
 }
 
@@ -53,7 +53,7 @@ func sendFeedback(context.Context, mcp.WriteEnv, feedbackInput) (feedbackResult,
 type listCallsInput struct {
 	mcp.Call
 	mcp.PageInput
-	AgentID  uuid.UUID `json:"agent_id,omitzero" jsonschema:"Only calls by this agent."`
+	AgentID  uuid.UUID `json:"agent_id,omitzero" jsonschema:"Only calls by this agent. Requires calls:read to inspect another agent's calls."`
 	Tool     string    `json:"tool,omitempty" jsonschema:"Only calls of this tool."`
 	Outcome  string    `json:"outcome,omitempty" jsonschema:"Only calls with this outcome, as list_calls items name it, such as ok, tool_error, denied (an unknown or forbidden tool) or malformed (invalid arguments)."`
 	Feedback *bool     `json:"feedback,omitempty" jsonschema:"true for send_feedback calls only; false to leave them out."`
@@ -75,9 +75,18 @@ type listedCall struct {
 }
 
 func listCalls(calls *repository.MCPRepository) func(context.Context, mcp.ReadEnv, listCallsInput) (mcp.Page[listedCall], error) {
-	return func(ctx context.Context, _ mcp.ReadEnv, in listCallsInput) (mcp.Page[listedCall], error) {
+	return func(ctx context.Context, env mcp.ReadEnv, in listCallsInput) (mcp.Page[listedCall], error) {
 		f := repository.MCPCallFilter{Feedback: in.Feedback, Limit: int32(in.Size() + 1)}
-		if in.AgentID != uuid.Nil {
+		if !env.Has(mcp.PermissionCallsRead) {
+			if in.AgentID != uuid.Nil && in.AgentID != env.AgentID {
+				return mcp.Page[listedCall]{}, &mcp.ToolError{
+					Code:    "forbidden_agent",
+					Message: "You can only list your own calls. Omit agent_id or pass your own agent_id; inspecting another agent's calls requires calls:read.",
+				}
+			}
+			agentID := env.AgentID
+			f.AgentID = &agentID
+		} else if in.AgentID != uuid.Nil {
 			f.AgentID = &in.AgentID
 		}
 		if in.Tool != "" {
@@ -167,13 +176,16 @@ type change struct {
 }
 
 func getCall(calls *repository.MCPRepository) func(context.Context, mcp.ReadEnv, getCallInput) (callDetail, error) {
-	return func(ctx context.Context, _ mcp.ReadEnv, in getCallInput) (callDetail, error) {
+	return func(ctx context.Context, env mcp.ReadEnv, in getCallInput) (callDetail, error) {
 		d, err := calls.GetCall(ctx, in.CallID)
 		if errors.Is(err, db.ErrNotFound) {
 			return callDetail{}, &mcp.ToolError{Code: "not_found", Message: "No call has that call_id. Take ids from list_calls."}
 		}
 		if err != nil {
 			return callDetail{}, err
+		}
+		if !env.Has(mcp.PermissionCallsRead) && d.Call.AgentID != env.AgentID {
+			return callDetail{}, &mcp.ToolError{Code: "not_found", Message: "No call has that call_id. Take ids from list_calls."}
 		}
 		return detail(d), nil
 	}
