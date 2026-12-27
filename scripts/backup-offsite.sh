@@ -88,8 +88,10 @@ confirm_object() {
 upload_database() {
     # PG_EXEC is a configurable word-split command prefix so Podman's exec
     # arguments and the test database stub can share the same pipeline.
+    # --no-privileges: restore stops at the first error, so a grant to a role
+    # the target server lacks would make the dump unrestorable there.
     # shellcheck disable=SC2086
-    if ! $PG_EXEC pg_dump -U "$PG_USER" -Fp "$PG_DB" \
+    if ! $PG_EXEC pg_dump -U "$PG_USER" -Fp --no-privileges "$PG_DB" \
         | zstd -q -"$ZSTD_LEVEL_VALUE" \
         | age -r "$AGE_RECIPIENT" \
         | rclone rcat "$BACKUP_REMOTE_PATH/$DB_OBJECT"; then

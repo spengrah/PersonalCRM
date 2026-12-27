@@ -258,6 +258,10 @@ test_backup_happy_path() {
     if [[ "$env_object" =~ ^personalcrm-env-[0-9]{8}T[0-9]{6}Z\.age$ ]]; then ok
     else fail "environment object name has the wrong pattern: $env_object"; fi
 
+    # A grant to a role the target server lacks would stop a restore.
+    if grep -q '^pgstub \[pg_dump\].* \[--no-privileges\]' "$CALL_LOG"; then ok
+    else fail "pg_dump was not told to leave grants out"; fi
+
     if RCLONE_CONFIG="$RCLONE_CONFIG" rclone cat "$REMOTE_PATH/$db_object" \
         | age -d -i "$AGE_IDENTITY" | zstd -d -q > "$SANDBOX/db-round-trip.sql"; then
         if cmp -s "$FIXTURE_SQL" "$SANDBOX/db-round-trip.sql"; then ok

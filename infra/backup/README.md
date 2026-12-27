@@ -186,6 +186,8 @@ The restore script reads from the bucket only, so re-upload the recovered file w
 
 ## Restore to a fresh machine
 
+Dumps leave out grants, so a restore needs only the `PG_USER` role. If other roles read the database, grant them access again after any restore into a new database, the over-production sequence above included.
+
 Install PostgreSQL, `age`, `rclone`, and `zstd` on the replacement machine. Recover the age identity from the password manager, configure an rclone remote that can read the bucket, and copy `scripts/restore-offsite.sh` to the machine. Set `AGE_IDENTITY_FILE`, `BACKUP_REMOTE`, and `BACKUP_BUCKET` in the environment. Set `PG_EXEC=env` when the replacement uses a local `psql` command rather than Podman, then set `PG_USER` to the local PostgreSQL role. Run the script with a timestamped database object and a new target database name.
 
 ## Failure notifications
